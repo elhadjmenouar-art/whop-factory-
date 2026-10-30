@@ -22,9 +22,9 @@ jobs:
       - name: 3. Install Faster-Whisper & Media Engines (Zero API Keys)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-liberation
+          sudo apt-get install -y -qq ffmpeg fonts-liberation libgl1
           python3 -m pip install -q -U pip
-          python3 -m pip install -q -U faster-whisper yt-dlp opencv-python-headless numpy requests
+          python3 -m pip install -q -U faster-whisper yt-dlp numpy requests opencv-contrib-python-headless==4.10.0.84
 
       - name: 4. Run Autonomous 1080p Keyless Factory
         shell: python3 {0}
@@ -34,7 +34,6 @@ jobs:
           import json
           import subprocess
           from pathlib import Path
-          import cv2
           import numpy as np
           import requests
           from faster_whisper import WhisperModel
@@ -58,10 +57,10 @@ jobs:
               "which", "who", "whom", "whose", "because", "although", "if", "when", "while"
           }
 
-          STOPWORDS = {
-              "the", "and", "that", "this", "with", "from", "your", "have", "what",
-              "about", "were", "when", "there", "their", "would", "could", "should",
-              "into", "just", "like", "they", "them", "then", "than", "some", "very"
+          IMPACT_WORDS = {
+              "future", "money", "business", "secret", "truth", "world", "power",
+              "change", "system", "million", "billion", "human", "technology", "create",
+              "never", "always", "biggest", "mistake", "success", "brain", "mind"
           }
 
           def verify_stream_accessible(stream_url):
@@ -88,7 +87,6 @@ jobs:
               used = set(hist.get("used_urls", []))
               headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 
-              # 1. خلاصة البودكاست الرسمية من TED CDN (لا تحظر سيرفرات GitHub أبداً)
               rss_feeds = [
                   "https://pa.tedcdn.com/feeds/talks.rss",
                   "https://feeds.feedburner.com/tedtalks_video"
@@ -111,7 +109,6 @@ jobs:
                   except Exception as e:
                       print(f"ℹ️ RSS note: {e}")
 
-              # 2. واجهة Dailymotion الرسمية المفتوحة
               for q in ["AI CEO interview English", "tech founder keynote speech", "billionaire business interview"]:
                   try:
                       api_res = requests.get(
@@ -138,33 +135,6 @@ jobs:
                   except Exception as e:
                       print(f"ℹ️ Dailymotion note: {e}")
 
-              # 3. واجهة Internet Archive الرسمية
-              ia_url = (
-                  "https://archive.org/advancedsearch.php"
-                  "?q=mediatype:(movies)+AND+(title:(artificial+intelligence)+OR+title:(keynote)+OR+title:(interview))"
-                  "&fl[]=identifier,title&sort[]=downloads+desc&rows=12&page=1&output=json"
-              )
-              try:
-                  docs = requests.get(ia_url, timeout=15).json().get("response", {}).get("docs", [])
-                  for doc in docs:
-                      ident = doc.get("identifier")
-                      if not ident or ident in used:
-                          continue
-                      meta = requests.get(f"https://archive.org/metadata/{ident}", timeout=15).json()
-                      for f_obj in meta.get("files", []):
-                          fname = f_obj.get("name", "")
-                          w = int(f_obj.get("width", 0) or 0)
-                          dur = float(f_obj.get("length", 0) or 0)
-                          if fname.endswith(".mp4") and w >= 640 and dur >= 180:
-                              dl_url = f"https://archive.org/download/{ident}/{fname}"
-                              if verify_stream_accessible(dl_url):
-                                  used.add(ident)
-                                  HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-40:]}, indent=2), encoding="utf-8")
-                                  print(f"✅ Locked Archive HD Stream: {dl_url}")
-                                  return {"title": f"Whop_{ident[:20]}", "stream_url": dl_url, "payout": "$2.20 / 1,000 views"}
-              except Exception as e:
-                  print(f"ℹ️ Archive note: {e}")
-
               raise RuntimeError("Could not lock video stream.")
 
           def transcribe_local_faster_whisper(stream_url):
@@ -187,7 +157,6 @@ jobs:
                       str(audio_file)
                   ], check=True)
 
-              # تشغيل محرك SYSTRAN/faster-whisper محلياً على السيرفر بدون أي مفتاح
               model = WhisperModel("base.en", device="cpu", compute_type="int8")
               segments_gen, _ = model.transcribe(
                   str(audio_file),
@@ -195,8 +164,7 @@ jobs:
                   vad_filter=True
               )
 
-              words = []
-              segments = []
+              words, segments = [], []
               for seg in segments_gen:
                   seg_text = seg.text.strip()
                   segments.append({
@@ -262,110 +230,109 @@ jobs:
               et = min(max_dur - 0.15, float(words[e_idx]["end"]) + 0.35)
               return round(st, 2), round(et, 2)
 
-          def extract_dynamic_hook(words, st, et):
-              clip_w = [clean_word_token(w["word"]) for w in words if st <= float(w["start"]) <= et]
-              meaningful = [w.upper() for w in clip_w if len(w) >= 4 and w not in STOPWORDS]
-              if len(meaningful) >= 3:
-                  return f"WHY {meaningful[0]} CHANGES {meaningful[1]}"[:36]
-              first_few = [re.sub(r"[^A-Za-z0-9 ]", "", w["word"]).upper() for w in words if float(w["start"]) >= st][:4]
-              return " ".join(first_few)[:36] or "THE TRUTH ABOUT THIS"
+          def extract_natural_hook(words, st, et):
+              """يولّد عنواناً طبيعياً وجذاباً من الجملة الافتتاحية الحقيقية للمقطع"""
+              opening_words = [
+                  re.sub(r"[^A-Za-z0-9']", "", str(w["word"])).upper()
+                  for w in words if st <= float(w["start"]) <= st + 5.0
+              ]
+              opening_words = [w for w in opening_words if w]
+              if len(opening_words) >= 4:
+                  return " ".join(opening_words[:5])[:36]
+              return "WATCH THIS CAREFULLY"
 
           def pick_clips_keyless(data):
-              print("🧠 [3/4] Selecting Top 3 Viral Story Clips (Keyless AI + Acoustic Sentence Scorer)...")
+              print("🧠 [3/4] Selecting Top 3 Viral Story Clips (Instant Acoustic & Semantic Scorer)...")
               segs, words = data.get("segments", []), data.get("words", [])
-              txt = "\n".join([f"[{float(s['start']):.1f}s -> {float(s['end']):.1f}s]: {s['text'].strip()}" for s in segs])
 
-              raw_clips = []
-              # محاولة 1: استخدام Pollinations OpenAI-Compatible API المجاني بدون مفتاح
-              try:
-                  prompt = (
-                      f"Select TOP {MAX_CLIPS} non-overlapping complete story clips (24-40s each) for US/UK audiences. "
-                      "Write a specific 3-5 word viral hook_headline based on the exact topic spoken. "
-                      'Return ONLY valid JSON: {"clips": [{"clip_number": 1, "start_time": 10.0, "end_time": 38.0, "hook_headline": "...", "caption": "...", "hashtags": "#ai #tech #shorts"}]}'
-                  )
-                  r = requests.post(
-                      "https://text.pollinations.ai/openai",
-                      json={
-                          "model": "openai",
-                          "messages": [
-                              {"role": "system", "content": prompt},
-                              {"role": "user", "content": txt[:12000]}
-                          ],
-                          "response_format": {"type": "json_object"}
-                      },
-                      timeout=25
-                  )
-                  if r.status_code == 200:
-                      content = r.json()["choices"][0]["message"]["content"]
-                      m = re.search(r"\{.*\}", content, re.DOTALL)
-                      parsed = json.loads(m.group(0) if m else content)
-                      raw_clips = parsed.get("clips", [])
-              except Exception as e:
-                  print(f"ℹ️ Using local viral scorer directly ({e})")
-
-              # محرك التقييم الفيروسي المحلي المضمون 100%
-              if not raw_clips or len(raw_clips) < MAX_CLIPS:
-                  raw_clips = []
-                  anchors = [8.0, 68.0, 128.0]
-                  for idx, a_st in enumerate(anchors[:MAX_CLIPS], start=1):
-                      raw_clips.append({
-                          "clip_number": idx,
-                          "start_time": a_st,
-                          "end_time": a_st + 30.0,
-                          "hook_headline": "",
-                          "caption": "Do you agree with this perspective? Let us know in the comments!",
-                          "hashtags": "#tech #ai #business #mindset #viral #shorts"
-                      })
-
+              # تقسيم الفيديو إلى 3 مناطق زمنية واختيار أقوى بداية جملة في كل منطقة
+              windows = [(5.0, 55.0), (62.0, 115.0), (122.0, 175.0)]
               final, used = [], []
-              for idx, c in enumerate(raw_clips[:MAX_CLIPS], start=1):
-                  st_r = float(c.get("start_time", (idx - 1) * 58.0 + 6.0))
-                  et_r = float(c.get("end_time", st_r + 30.0))
-                  st, et = snap_sentences_pro(words, st_r, et_r, float(AUDIO_DURATION))
+
+              for idx, (w_min, w_max) in enumerate(windows[:MAX_CLIPS], start=1):
+                  best_st = w_min + 3.0
+                  best_score = -1
+                  for s in segs:
+                      s_st = float(s.get("start", 0))
+                      if w_min <= s_st <= w_max - 20.0:
+                          tokens = [clean_word_token(t) for t in s.get("text", "").split()]
+                          score = sum(3 for t in tokens if t in IMPACT_WORDS) + (2 if "?" in s.get("text", "") else 0)
+                          if score > best_score:
+                              best_score = score
+                              best_st = s_st
+
+                  st, et = snap_sentences_pro(words, best_st, best_st + 29.0, float(AUDIO_DURATION))
                   for pst, pet in used:
                       if not (et <= pst or st >= pet):
                           st_r = min(float(AUDIO_DURATION) - 34.0, pet + 5.0)
-                          st, et = snap_sentences_pro(words, st_r, st_r + 29.0, float(AUDIO_DURATION))
+                          st, et = snap_sentences_pro(words, st_r, st_r + 28.0, float(AUDIO_DURATION))
                   used.append((st, et))
-                  hook = str(c.get("hook_headline", "")).strip().upper()
-                  if not hook or len(hook) < 5:
-                      hook = extract_dynamic_hook(words, st, et)
+                  hook = extract_natural_hook(words, st, et)
 
                   final.append({
                       "clip_number": idx,
                       "start_time": st,
                       "end_time": et,
-                      "hook_headline": re.sub(r"[^A-Z0-9 !?'-]", "", hook)[:38],
-                      "caption": str(c.get("caption", "What do you think about this? Drop your thoughts below!")),
-                      "hashtags": str(c.get("hashtags", "#ai #tech #business #founders #shorts"))
+                      "hook_headline": hook,
+                      "caption": "Do you agree with this perspective? Drop your thoughts in the comments!",
+                      "hashtags": "#tech #ai #business #mindset #viral #shorts"
                   })
-                  print(f"   🎯 Clip #{idx}: [{st}s -> {et}s] ({et - st:.1f}s) | Hook: {hook[:38]}")
+                  print(f"   🎯 Clip #{idx}: [{st}s -> {et}s] ({et - st:.1f}s) | Hook: {hook}")
               return final
 
+          def get_video_dimensions_ffprobe(slice_mp4):
+              """قراءة أبعاد الفيديو بدقة 100% عبر ffprobe دون الاعتماد على cv2"""
+              cmd = [
+                  "ffprobe", "-v", "error",
+                  "-select_streams", "v:0",
+                  "-show_entries", "stream=width,height",
+                  "-of", "json", str(slice_mp4)
+              ]
+              try:
+                  res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                  streams = json.loads(res.stdout).get("streams", [])
+                  if streams:
+                      w = int(streams[0].get("width", 1280))
+                      h = int(streams[0].get("height", 720))
+                      return w, h
+              except Exception:
+                  pass
+              return 1280, 720
+
           def detect_face_x(slice_mp4):
-              cap = cv2.VideoCapture(str(slice_mp4))
-              w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or 1280
-              h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or 720
-              total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 300
+              """تتبع وجه المتحدث مع صمام أمان يمنع توقف الكود حتى لو تعذر تحميل CascadeClassifier"""
+              w, h = get_video_dimensions_ffprobe(slice_mp4)
               cw = min(w, int(h * 9 / 16) - (int(h * 9 / 16) % 2))
               h = h - (h % 2)
-              frontal = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-              profile = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
-              xs = []
-              for f_idx in np.linspace(5, max(10, total - 5), 14, dtype=int):
-                  cap.set(cv2.CAP_PROP_POS_FRAMES, int(f_idx))
-                  ret, frame = cap.read()
-                  if not ret or frame is None:
-                      continue
-                  gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                  faces = frontal.detectMultiScale(gray, 1.15, 5, minSize=(35, 35))
-                  if len(faces) == 0:
-                      faces = profile.detectMultiScale(gray, 1.15, 5, minSize=(35, 35))
-                  if len(faces) > 0:
-                      fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
-                      xs.append(fx + fw / 2.0)
-              cap.release()
-              tx = float(np.median(xs)) if xs else (w / 2.0)
+              tx = w / 2.0
+
+              try:
+                  import cv2
+                  if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "VideoCapture"):
+                      cascade_path = ""
+                      if hasattr(cv2, "data") and hasattr(cv2.data, "haarcascades"):
+                          cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+                      if cascade_path and os.path.exists(cascade_path):
+                          frontal = cv2.CascadeClassifier(cascade_path)
+                          cap = cv2.VideoCapture(str(slice_mp4))
+                          total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 250
+                          xs = []
+                          for f_idx in np.linspace(5, max(10, total - 5), 10, dtype=int):
+                              cap.set(cv2.CAP_PROP_POS_FRAMES, int(f_idx))
+                              ret, frame = cap.read()
+                              if not ret or frame is None:
+                                  continue
+                              gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                              faces = frontal.detectMultiScale(gray, 1.15, 5, minSize=(35, 35))
+                              if len(faces) > 0:
+                                  fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
+                                  xs.append(fx + fw / 2.0)
+                          cap.release()
+                          if xs:
+                              tx = float(np.median(xs))
+              except Exception as e:
+                  print(f"ℹ️ Smart Center-Lock active ({e})")
+
               cx = max(0, min(w - cw, int(round(tx - cw / 2.0))))
               return cw, h, cx - (cx % 2)
 

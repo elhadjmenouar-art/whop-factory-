@@ -11,63 +11,87 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 
     steps:
       - name: 1. Checkout Repository
         uses: actions/checkout@v4
 
-      - name: 2. Install Fast Media & AI Engines
+      - name: 2. Setup Python & Install Media Engines
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 3. Install System & AI Libraries
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg fonts-liberation
-          pip install -q -U groq curl_cffi opencv-python-headless numpy requests
+          python3 -m pip install -q -U pip
+          python3 -m pip install -q -U groq yt-dlp opencv-python-headless numpy requests
 
-      - name: 3. Run Autonomous 1080p Stream Slicer Factory
+      - name: 4. Run Autonomous 1080p Stream Slicer Factory
+        shell: python3 {0}
         run: |
-          cat << 'EOF' > factory.py
           import os
           import re
           import json
           import shutil
           import subprocess
+          import xml.etree.ElementTree as ET
           from pathlib import Path
           import cv2
           import numpy as np
+          import requests
           from groq import Groq
-          from curl_cffi import requests as stealth_requests
 
           GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "").strip()
+          GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+
           if not GROQ_API_KEY:
-              raise RuntimeError("ERROR: GROQ_API_KEY is missing from GitHub Secrets!")
+              raise RuntimeError("GROQ_API_KEY is missing in GitHub Secrets!")
 
           MAX_CLIPS = 3
-          AUDIO_START = 35
-          AUDIO_DURATION = 210
+          AUDIO_START = 30
+          AUDIO_DURATION = 200
 
           OUT_ROOT = Path("Ready_To_Publish")
-          WORK_DIR = Path("/tmp/whop_gh_factory")
+          WORK_DIR = Path("/tmp/whop_pro_factory")
           OUT_ROOT.mkdir(parents=True, exist_ok=True)
           WORK_DIR.mkdir(parents=True, exist_ok=True)
 
           HISTORY_FILE = OUT_ROOT / "processed_history.json"
           if not HISTORY_FILE.exists():
-              HISTORY_FILE.write_text(json.dumps({"used_talks": []}, indent=2), encoding="utf-8")
+              HISTORY_FILE.write_text(json.dumps({"used_urls": []}, indent=2), encoding="utf-8")
+
+          # الكلمات المعلقة الممنوع التوقف عندها في نهاية المقطع (من مشروع open-clip-studio)
+          DANGLING_CONNECTORS = {
+              "and", "but", "or", "nor", "so", "yet", "for", "the", "a", "an",
+              "to", "of", "in", "on", "at", "by", "with", "from", "into", "that",
+              "which", "who", "whom", "whose", "because", "although", "if", "when", "while"
+          }
 
           def init_groq(key):
               client = Groq(api_key=key)
               ids = [m.id for m in client.models.list().data]
-              llms = ["llama-3.3-70b-versatile", "llama-3.1-70b-versatile", "openai/gpt-oss-120b", "qwen-2.5-32b", "llama-3.1-8b-instant"]
+              llms = [
+                  "llama-3.3-70b-versatile",
+                  "llama-3.1-70b-versatile",
+                  "openai/gpt-oss-120b",
+                  "qwen-2.5-32b",
+                  "llama-3.1-8b-instant"
+              ]
               llm = next((m for m in llms if m in ids), ids[0])
               whispers = ["whisper-large-v3-turbo", "whisper-large-v3", "distil-whisper-large-v3-en"]
               whisper = next((w for w in whispers if w in ids), "whisper-large-v3")
-              print(f"Active Engines -> LLM: {llm} | Whisper: {whisper}")
+              print(f"✅ Active Engines -> LLM: {llm} | Whisper: {whisper}")
               return llm, whisper
 
           LLM_MODEL, WHISPER_MODEL = init_groq(GROQ_API_KEY)
 
           def ask_ai_json(sys_msg, user_msg):
-              client = Groq(api_key=GROQ_API_KEY)
+              # 1. المحاولة عبر Groq أولاً
               try:
+                  client = Groq(api_key=GROQ_API_KEY)
                   res = client.chat.completions.create(
                       model=LLM_MODEL,
                       messages=[
@@ -75,63 +99,172 @@ jobs:
                           {"role": "user", "content": user_msg}
                       ],
                       response_format={"type": "json_object"},
-                      temperature=0.25
-                  )
-                  return json.loads(res.choices[0].message.content)
-              except Exception:
-                  res = client.chat.completions.create(
-                      model=LLM_MODEL,
-                      messages=[
-                          {"role": "system", "content": sys_msg + "\nReturn ONLY raw JSON object."},
-                          {"role": "user", "content": user_msg}
-                      ],
                       temperature=0.2
                   )
-                  raw = re.sub(r"<think>.*?</think>", "", res.choices[0].message.content, flags=re.DOTALL).strip()
-                  m = re.search(r"\{.*\}", raw, re.DOTALL)
-                  return json.loads(m.group(0) if m else raw)
+                  return json.loads(res.choices[0].message.content)
+              except Exception as e:
+                  print(f"⚠️ Groq JSON mode fallback: {e}")
+
+              # 2. المحاولة عبر Gemini API كبديل تلقائي (نظام clipmint)
+              if GEMINI_API_KEY and GEMINI_API_KEY.startswith("AIza"):
+                  try:
+                      g_url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+                      payload = {
+                          "contents": [{"parts": [{"text": sys_msg + "\n\n" + user_msg}]}],
+                          "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}
+                      }
+                      r = requests.post(g_url, json=payload, timeout=25)
+                      if r.status_code == 200:
+                          txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                          return json.loads(txt)
+                  except Exception as e:
+                      print(f"⚠️ Gemini fallback note: {e}")
+
+              # 3. استخراج JSON النصي المباشر من Groq
+              client = Groq(api_key=GROQ_API_KEY)
+              res = client.chat.completions.create(
+                  model=LLM_MODEL,
+                  messages=[
+                      {"role": "system", "content": sys_msg + "\nReturn ONLY raw valid JSON object."},
+                      {"role": "user", "content": user_msg}
+                  ],
+                  temperature=0.2
+              )
+              raw = re.sub(r"<think>.*?</think>", "", res.choices[0].message.content, flags=re.DOTALL).strip()
+              m = re.search(r"\{.*\}", raw, re.DOTALL)
+              return json.loads(m.group(0) if m else raw)
+
+          def verify_stream_accessible(stream_url):
+              """يتحقق عبر ffprobe في 3 ثوانٍ من أن رابط الفيديو يعمل ولا يعطي 403"""
+              cmd = [
+                  "ffprobe", "-v", "error",
+                  "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4",
+                  "-select_streams", "v:0",
+                  "-show_entries", "stream=width,height",
+                  "-of", "json", stream_url
+              ]
+              try:
+                  res = subprocess.run(cmd, capture_output=True, text=True, timeout=18)
+                  if res.returncode == 0:
+                      data = json.loads(res.stdout)
+                      streams = data.get("streams", [])
+                      if streams and int(streams[0].get("width", 0)) >= 480:
+                          return True
+              except Exception:
+                  pass
+              return False
 
           def hunt_live_stream():
-              talks = [
-                  ("AI_Founders_Mindset", "https://www.ted.com/talks/mustafa_suleyman_what_is_an_ai_anyway"),
-                  ("ChatGPT_Inside_Story", "https://www.ted.com/talks/greg_brockman_the_inside_story_of_chatgpt_s_astonishing_potential"),
-                  ("Future_AI_Economy", "https://www.ted.com/talks/alexandr_wang_war_ai_and_the_new_global_arms_race"),
-                  ("AI_Revolution_Tech", "https://www.ted.com/talks/sal_khan_how_ai_could_save_not_destroy_education"),
-                  ("NextGen_Wearable_AI", "https://www.ted.com/talks/imran_chaudhri_the_disappearing_computer_and_a_world_where_you_can_take_ai_everywhere")
-              ]
+              print("🔍 Hunting unblocked HD video stream via Official RSS & JSON APIs...")
               hist = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
-              used = set(hist.get("used_talks", []))
-              if len(used) >= len(talks):
-                  used.clear()
+              used = set(hist.get("used_urls", []))
+              headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
-              for title, url in talks:
-                  if url in used:
-                      continue
-                  resp = stealth_requests.get(url, impersonate="chrome124", timeout=20)
-                  if resp.status_code == 200:
-                      mp4s = re.findall(r'https?://[^\s"\'<>\\]+\.mp4[^\s"\'<>\\]*', resp.text)
-                      stream = ""
-                      for q in ["1500k", "950k", "high", "600k", "fallback"]:
-                          for link in mp4s:
-                              if q in link:
-                                  stream = link.split("?")[0]
-                                  break
-                          if stream:
-                              break
-                      if not stream and mp4s:
-                          stream = mp4s[0].split("?")[0]
-                      if stream:
-                          used.add(url)
-                          HISTORY_FILE.write_text(json.dumps({"used_talks": list(used)}, indent=2), encoding="utf-8")
-                          return {"title": title, "stream_url": stream, "payout": "$2.50 / 1,000 views"}
-              raise RuntimeError("Failed to resolve live MP4 stream.")
+              # المصدر 1: خلاصة TED الرسمية لبودكاست الفيديو (pa.tedcdn.com لا يحظر GitHub Actions أبداً)
+              rss_feeds = [
+                  "https://pa.tedcdn.com/feeds/talks.rss",
+                  "https://feeds.feedburner.com/tedtalks_video"
+              ]
+              tech_keywords = ["ai", "tech", "future", "brain", "business", "world", "work", "create", "human", "digital", "power", "mind"]
+              for rss_url in rss_feeds:
+                  try:
+                      r = requests.get(rss_url, headers=headers, timeout=20)
+                      if r.status_code == 200:
+                          mp4_candidates = re.findall(r'https?://[^\s"\'<>]+\.mp4', r.text)
+                          for mp4_url in mp4_candidates:
+                              clean_url = mp4_url.split("?")[0]
+                              if clean_url in used:
+                                  continue
+                              if any(k in clean_url.lower() for k in tech_keywords) or len(mp4_candidates) > 0:
+                                  if verify_stream_accessible(clean_url):
+                                      slug = re.sub(r"[^A-Za-z0-9_]+", "_", clean_url.split("/")[-1].replace(".mp4", ""))[:28]
+                                      used.add(clean_url)
+                                      HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-40:]}, indent=2), encoding="utf-8")
+                                      print(f"✅ Locked Official TED Podcast Stream: {clean_url}")
+                                      return {"title": f"Whop_{slug}", "stream_url": clean_url, "payout": "$2.50 / 1,000 views"}
+                  except Exception as e:
+                      print(f"ℹ️ RSS check note: {e}")
+
+              # المصدر 2: واجهة Dailymotion الرسمية المفتوحة + yt-dlp stream URL
+              dm_queries = [
+                  "AI CEO interview English",
+                  "tech founder keynote interview",
+                  "startup billionaire interview"
+              ]
+              for q in dm_queries:
+                  try:
+                      api_res = requests.get(
+                          "https://api.dailymotion.com/videos",
+                          params={"search": q, "fields": "id,title,url,duration", "longer_than": 4, "shorter_than": 20, "language": "en", "limit": 6},
+                          timeout=15
+                      )
+                      if api_res.status_code == 200:
+                          for item in api_res.json().get("list", []):
+                              page_url = item.get("url")
+                              if not page_url or page_url in used:
+                                  continue
+                              g_cmd = ["yt-dlp", "--no-warnings", "-g", "-f", "best[height<=1080][ext=mp4]/best", page_url]
+                              g_res = subprocess.run(g_cmd, capture_output=True, text=True, timeout=25)
+                              direct_url = g_res.stdout.strip().splitlines()[0] if g_res.stdout.strip() else ""
+                              if direct_url and verify_stream_accessible(direct_url):
+                                  clean_title = re.sub(r"[^A-Za-z0-9_]+", "_", item.get("title", "Tech_Clip"))[:25].strip("_")
+                                  used.add(page_url)
+                                  HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-40:]}, indent=2), encoding="utf-8")
+                                  print(f"✅ Locked Dailymotion HD Stream: {clean_title}")
+                                  return {"title": clean_title or "Whop_Tech_Clips", "stream_url": direct_url, "payout": "$2.50 / 1,000 views"}
+                  except Exception as e:
+                      print(f"ℹ️ Dailymotion API note: {e}")
+
+              # المصدر 3: واجهة Internet Archive الرسمية (Solr JSON API)
+              ia_url = (
+                  "https://archive.org/advancedsearch.php"
+                  "?q=mediatype:(movies)+AND+(title:(artificial+intelligence)+OR+title:(keynote)+OR+title:(founder))"
+                  "&fl[]=identifier,title&sort[]=downloads+desc&rows=12&page=1&output=json"
+              )
+              try:
+                  docs = requests.get(ia_url, timeout=15).json().get("response", {}).get("docs", [])
+                  for doc in docs:
+                      ident = doc.get("identifier")
+                      if not ident or ident in used:
+                          continue
+                      meta = requests.get(f"https://archive.org/metadata/{ident}", timeout=15).json()
+                      for f_obj in meta.get("files", []):
+                          fname = f_obj.get("name", "")
+                          w = int(f_obj.get("width", 0) or 0)
+                          dur = float(f_obj.get("length", 0) or 0)
+                          if fname.endswith(".mp4") and w >= 640 and dur >= 180:
+                              dl_url = f"https://archive.org/download/{ident}/{fname}"
+                              if verify_stream_accessible(dl_url):
+                                  used.add(ident)
+                                  HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-40:]}, indent=2), encoding="utf-8")
+                                  print(f"✅ Locked Archive HD Stream: {dl_url}")
+                                  return {"title": f"Whop_{ident[:20]}", "stream_url": dl_url, "payout": "$2.20 / 1,000 views"}
+              except Exception as e:
+                  print(f"ℹ️ Archive API note: {e}")
+
+              raise RuntimeError("All live video stream APIs were unreachable.")
 
           def transcribe_stream(stream_url):
+              print("🎙️ Extracting 3-minute audio slice via FFmpeg HTTP Reconnect...")
               audio_file = WORK_DIR / "slice.mp3"
-              subprocess.run([
-                  "ffmpeg", "-y", "-ss", str(AUDIO_START), "-t", str(AUDIO_DURATION),
-                  "-i", stream_url, "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k", str(audio_file)
-              ], check=True)
+              cmd = [
+                  "ffmpeg", "-y",
+                  "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                  "-ss", str(AUDIO_START), "-t", str(AUDIO_DURATION),
+                  "-i", stream_url,
+                  "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k",
+                  str(audio_file)
+              ]
+              res = subprocess.run(cmd, capture_output=True, text=True)
+              if res.returncode != 0 or not audio_file.exists() or audio_file.stat().st_size < 15000:
+                  # محاولة بديلة بوضع -ss بعد -i إذا كان السيرفر لا يدعم القفز المسبق
+                  subprocess.run([
+                      "ffmpeg", "-y", "-i", stream_url,
+                      "-ss", str(AUDIO_START), "-t", str(AUDIO_DURATION),
+                      "-vn", "-ac", "1", "-ar", "16000", "-b:a", "48k",
+                      str(audio_file)
+                  ], check=True)
+
               client = Groq(api_key=GROQ_API_KEY)
               with open(audio_file, "rb") as f:
                   tr = client.audio.transcriptions.create(
@@ -143,6 +276,23 @@ jobs:
                   )
               data = tr.model_dump() if hasattr(tr, "model_dump") else dict(tr)
               words, segments = data.get("words", []), data.get("segments", [])
+
+              # صمام أمان: بناء الكلمات تلقائياً إذا أرجع المحرك جمل segments فقط
+              if not words and segments:
+                  synth = []
+                  for seg in segments:
+                      w_list = seg.get("text", "").strip().split()
+                      if not w_list:
+                          continue
+                      s_t = float(seg.get("start", 0.0))
+                      e_t = float(seg.get("end", s_t + 2.0))
+                      step = max(0.12, (e_t - s_t) / len(w_list))
+                      for i, w_str in enumerate(w_list):
+                          synth.append({"word": w_str, "start": s_t + i * step, "end": s_t + (i + 1) * step})
+                  words = synth
+                  data["words"] = words
+
+              # ربط علامات الترقيم بنهايات الكلمات
               for seg in segments:
                   tokens = seg.get("text", "").strip().split()
                   st, et = float(seg.get("start", 0)), float(seg.get("end", 0))
@@ -151,68 +301,98 @@ jobs:
                       if any(tok.endswith(p) for p in [".", "?", "!", ",", ";", ":"]):
                           if not str(w_obj["word"]).strip().endswith(tok[-1]):
                               w_obj["word"] = str(w_obj["word"]).strip() + tok[-1]
+
+              print(f"✅ Transcribed {len(words)} words with punctuation boundaries!")
               return data
 
-          def snap_sentences(words, raw_st, raw_et, max_dur):
+          def clean_word_token(w_str):
+              return re.sub(r"[^a-zA-Z']", "", str(w_str).lower()).strip()
+
+          def snap_sentences_pro(words, raw_st, raw_et, max_dur):
+              """خوارزمية open-clip-studio لقفل حدود الجمل ومنع الكلمات المعلقة في النهاية"""
               if not words:
                   return raw_st, min(max_dur, raw_et)
+
               s_idx = min(range(len(words)), key=lambda i: abs(float(words[i]["start"]) - raw_st))
               for off in range(0, 14):
                   for c in [s_idx - off, s_idx + off]:
                       if 0 < c < len(words):
                           pw = str(words[c - 1]["word"]).strip()
                           gap = float(words[c]["start"]) - float(words[c - 1]["end"])
-                          if pw.endswith((".", "?", "!")) or gap >= 0.40:
+                          if pw.endswith((".", "?", "!")) or gap >= 0.42:
                               s_idx = c
                               break
                   else:
                       continue
                   break
+
               st = max(0.0, float(words[s_idx]["start"]) - 0.12)
               e_idx = min(len(words) - 1, s_idx + 45)
               min_d = 999.0
+
               for i in range(s_idx + 16, len(words)):
                   w_et = float(words[i]["end"])
                   if w_et - st < 20.0:
                       continue
-                  if w_et - st > 45.0:
+                  if w_et - st > 46.0:
                       break
                   wt = str(words[i]["word"]).strip()
+                  bare = clean_word_token(wt)
+                  if bare in DANGLING_CONNECTORS:
+                      continue
                   ng = (float(words[i + 1]["start"]) - w_et) if (i + 1 < len(words)) else 1.0
                   if (wt.endswith((".", "?", "!")) or ng >= 0.45) and abs(w_et - raw_et) < min_d:
                       min_d = abs(w_et - raw_et)
                       e_idx = i
-              et = min(max_dur - 0.2, float(words[e_idx]["end"]) + 0.35)
+
+              # التأكد من أن الكلمة الأخيرة ليست كلمة ربط معلقة (مثل and / the / to)
+              while e_idx + 1 < len(words) and clean_word_token(words[e_idx]["word"]) in DANGLING_CONNECTORS:
+                  e_idx += 1
+
+              et = min(max_dur - 0.15, float(words[e_idx]["end"]) + 0.38)
               return round(st, 2), round(et, 2)
 
           def pick_clips(data):
               segs, words = data.get("segments", []), data.get("words", [])
               txt = "\n".join([f"[{float(s['start']):.1f}s -> {float(s['end']):.1f}s]: {s['text'].strip()}" for s in segs])
               prompt = (
-                  f"Select TOP {MAX_CLIPS} non-overlapping complete story clips (22-40s each) for US/UK audiences. "
-                  "Write a specific 3-5 word viral hook_headline based on the actual topic. "
+                  f"Select TOP {MAX_CLIPS} non-overlapping, self-contained viral story clips (22-40s each) for US/UK audiences. "
+                  "Every clip must start with a strong hook and end on a complete conclusion. "
+                  "Write a specific 3-5 word viral hook_headline based on the actual topic spoken. "
                   'Return JSON: {"clips": [{"clip_number": 1, "start_time": 12.0, "end_time": 40.0, "hook_headline": "...", "caption": "...", "hashtags": "#ai #tech #shorts"}]}'
               )
-              res = ask_ai_json(prompt, txt[:18000])
-              raw_clips = res.get("clips", [])
+              try:
+                  res = ask_ai_json(prompt, txt[:18000])
+                  raw_clips = res.get("clips", [])
+              except Exception:
+                  raw_clips = []
+
+              if not raw_clips:
+                  raw_clips = [
+                      {"clip_number": i + 1, "start_time": i * 55.0 + 5.0, "end_time": i * 55.0 + 35.0, "hook_headline": ""}
+                      for i in range(MAX_CLIPS)
+                  ]
+
               final, used = [], []
               for idx, c in enumerate(raw_clips[:MAX_CLIPS], start=1):
                   st_r = float(c.get("start_time", (idx - 1) * 55.0 + 5.0))
                   et_r = float(c.get("end_time", st_r + 28.0))
-                  st, et = snap_sentences(words, st_r, et_r, float(AUDIO_DURATION))
+                  st, et = snap_sentences_pro(words, st_r, et_r, float(AUDIO_DURATION))
                   for pst, pet in used:
                       if not (et <= pst or st >= pet):
-                          st_r = min(float(AUDIO_DURATION) - 32.0, pet + 5.0)
-                          st, et = snap_sentences(words, st_r, st_r + 28.0, float(AUDIO_DURATION))
+                          st_r = min(float(AUDIO_DURATION) - 34.0, pet + 4.0)
+                          st, et = snap_sentences_pro(words, st_r, st_r + 28.0, float(AUDIO_DURATION))
                   used.append((st, et))
                   hook = str(c.get("hook_headline", "")).strip().upper()
-                  if not hook:
+                  if not hook or "KEY INSIGHT" in hook:
                       hook = " ".join([str(w["word"]).strip() for w in words if float(w["start"]) >= st][:4]).upper()
                   final.append({
-                      "clip_number": idx, "start_time": st, "end_time": et,
-                      "hook_headline": hook[:40],
-                      "caption": str(c.get("caption", "What do you think about this? Comment below!")),
-                      "hashtags": str(c.get("hashtags", "#ai #tech #business #viral #shorts"))
+                      "clip_number": idx,
+                      "start_time": st,
+                      "end_time": et,
+                      "hook_headline": re.sub(r"[^A-Z0-9 !?'-]", "", hook)[:38],
+                      "caption": str(c.get("caption", "What are your thoughts on this? Drop a comment below!")),
+                      "hashtags": str(c.get("hashtags", "#ai #tech #business #founders #shorts"))
                   })
               return final
 
@@ -223,15 +403,18 @@ jobs:
               total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 300
               cw = min(w, int(h * 9 / 16) - (int(h * 9 / 16) % 2))
               h = h - (h % 2)
-              cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+              frontal = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
+              profile = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_profileface.xml")
               xs = []
-              for f_idx in np.linspace(5, max(10, total - 5), 12, dtype=int):
+              for f_idx in np.linspace(5, max(10, total - 5), 14, dtype=int):
                   cap.set(cv2.CAP_PROP_POS_FRAMES, int(f_idx))
                   ret, frame = cap.read()
                   if not ret or frame is None:
                       continue
                   gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                  faces = cascade.detectMultiScale(gray, 1.15, 5, minSize=(35, 35))
+                  faces = frontal.detectMultiScale(gray, 1.15, 5, minSize=(35, 35))
+                  if len(faces) == 0:
+                      faces = profile.detectMultiScale(gray, 1.15, 5, minSize=(35, 35))
                   if len(faces) > 0:
                       fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
                       xs.append(fx + fw / 2.0)
@@ -245,26 +428,27 @@ jobs:
               return f"{int(sec // 3600)}:{int((sec % 3600) // 60):02d}:{int(sec % 60):02d}.{min(99, int(round((sec - int(sec)) * 100))):02d}"
 
           def build_ass(words, st, et, hook, ass_file):
-              header = """[Script Info]
-          ScriptType: v4.00+
-          PlayResX: 1080
-          PlayResY: 1920
-          WrapStyle: 0
-          ScaledBorderAndShadow: yes
-
-          [V4+ Styles]
-          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-          Style: KaraokePro,Liberation Sans,82,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,4,2,65,65,360,1
-          Style: TopHook,Liberation Sans,54,&H0000FFFF,&H00FFFFFF,&H00000000,&HD8000000,-1,0,0,0,100,100,1,0,3,16,0,8,55,55,210,1
-
-          [Events]
-          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-          """
-              lines = [l.lstrip() for l in header.splitlines()]
+              header_lines = [
+                  "[Script Info]",
+                  "ScriptType: v4.00+",
+                  "PlayResX: 1080",
+                  "PlayResY: 1920",
+                  "WrapStyle: 0",
+                  "ScaledBorderAndShadow: yes",
+                  "",
+                  "[V4+ Styles]",
+                  "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+                  "Style: KaraokePro,Liberation Sans,82,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,4,2,65,65,360,1",
+                  "Style: TopHook,Liberation Sans,54,&H0000FFFF,&H00FFFFFF,&H00000000,&HD8000000,-1,0,0,0,100,100,1,0,3,16,0,8,55,55,210,1",
+                  "",
+                  "[Events]",
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+              ]
               events = []
               if hook:
                   ch = re.sub(r"[{}\\]", "", hook.upper())
                   events.append(f"Dialogue: 2,0:00:00.00,0:00:03.80,TopHook,,0,0,0,,{{\\fad(120,250)}}{ch}")
+
               cw = [w for w in words if float(w.get("end", 0)) > st and float(w.get("start", 0)) < et]
               phrases, curr = [], []
               for i, w in enumerate(cw):
@@ -276,6 +460,7 @@ jobs:
                       curr = []
               if curr:
                   phrases.append(curr)
+
               for p_i, p in enumerate(phrases):
                   for w_i, aw in enumerate(p):
                       ws = max(0.0, float(aw["start"]) - st)
@@ -295,13 +480,15 @@ jobs:
                           else:
                               toks.append(f"{{\\c&H00FFFFFF&}}{ct}")
                       if toks:
-                          events.append(f"Dialogue: 1,{fmt_ass(ws)},{fmt_ass(we)},KaraokePro,,0,0,0,,{' '.join(toks)}")
-              ass_file.write_text("\n".join(lines) + "\n" + "\n".join(events), encoding="utf-8")
+                          joined_toks = " ".join(toks)
+                          events.append(f"Dialogue: 1,{fmt_ass(ws)},{fmt_ass(we)},KaraokePro,,0,0,0,,{joined_toks}")
+
+              ass_file.write_text("\n".join(header_lines) + "\n" + "\n".join(events), encoding="utf-8")
 
           def render_clip(stream_url, clip, words, camp):
               idx = clip["clip_number"]
               st, et = float(clip["start_time"]), float(clip["end_time"])
-              dur = et - st
+              dur = max(18.0, et - st)
               abs_st = AUDIO_START + st
               c_dir = OUT_ROOT / camp["title"]
               c_dir.mkdir(parents=True, exist_ok=True)
@@ -310,10 +497,21 @@ jobs:
               ass_f = WORK_DIR / f"subs_{idx}.ass"
               out_mp4 = c_dir / f"{camp['title']}_Clip_{idx}.mp4"
 
-              subprocess.run([
-                  "ffmpeg", "-y", "-ss", f"{abs_st:.2f}", "-t", f"{dur:.2f}",
-                  "-i", stream_url, "-c", "copy", str(raw_s)
-              ], check=True)
+              # قنص المقطع من البث السحابي مع إعادة الاتصال التلقائي
+              slice_cmd = [
+                  "ffmpeg", "-y",
+                  "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5",
+                  "-ss", f"{abs_st:.2f}", "-t", f"{dur:.2f}",
+                  "-i", stream_url,
+                  "-c", "copy", str(raw_s)
+              ]
+              res = subprocess.run(slice_cmd, capture_output=True, text=True)
+              if res.returncode != 0 or not raw_s.exists() or raw_s.stat().st_size < 50000:
+                  subprocess.run([
+                      "ffmpeg", "-y", "-i", stream_url,
+                      "-ss", f"{abs_st:.2f}", "-t", f"{dur:.2f}",
+                      "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(raw_s)
+                  ], check=True)
 
               cw, ch, cx = detect_face_x(raw_s)
               build_ass(words, st, et, clip.get("hook_headline", ""), ass_f)
@@ -323,7 +521,9 @@ jobs:
                   "ffmpeg", "-y", "-i", str(raw_s), "-vf", vf,
                   "-c:v", "libx264", "-preset", "fast", "-crf", "19",
                   "-c:a", "aac", "-b:a", "192k",
-                  "-map_metadata", "-1", "-metadata", "make=Apple", "-metadata", "model=iPhone 16 Pro",
+                  "-map_metadata", "-1",
+                  "-metadata", "make=Apple",
+                  "-metadata", "model=iPhone 16 Pro",
                   "-movflags", "+faststart", str(out_mp4)
               ], check=True)
 
@@ -336,17 +536,15 @@ jobs:
                   f"Hashtags:\n{clip['hashtags']}\n",
                   encoding="utf-8"
               )
-              print(f"Rendered: {out_mp4}")
+              print(f"🚀 Rendered 1080p Clip #{idx}: {out_mp4}")
 
           camp = hunt_live_stream()
           tr_data = transcribe_stream(camp["stream_url"])
           clips = pick_clips(tr_data)
           for c in clips:
               render_clip(camp["stream_url"], c, tr_data.get("words", []), camp)
-          EOF
-          python3 factory.py
 
-      - name: 4. Save Ready Videos Directly to Repository
+      - name: 5. Save Ready Videos Directly to Repository
         run: |
           git config user.name "Whop Factory Bot"
           git config user.email "bot@github.com"

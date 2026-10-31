@@ -2,6 +2,8 @@ name: Whop Viral Factory
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 16 * * *' # يعمل تلقائياً كل يوم الساعة 4 عصراً بتوقيت غرينتش (ذروة نشاط أمريكا وأوروبا)
 
 permissions:
   contents: write
@@ -9,6 +11,14 @@ permissions:
 jobs:
   build-viral-shorts:
     runs-on: ubuntu-latest
+    env:
+      # مفاتيح النشر التلقائي (اختيارية: يعمل المصنع بدونها، وعند إضافتها ينشر تلقائياً في حساباتك)
+      YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+      YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+      YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+      FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+      FB_ACCESS_TOKEN: ${{ secrets.FB_ACCESS_TOKEN }}
+      IG_USER_ID: ${{ secrets.IG_USER_ID }}
 
     steps:
       - name: 1. Checkout Repository
@@ -26,20 +36,21 @@ jobs:
           python3 -m pip install -q -U pip
           python3 -m pip install -q -U faster-whisper yt-dlp numpy requests
 
-      - name: 4. Run Autonomous 1080p Studio & Social Promo Factory
+      - name: 4. Run Autonomous 1080p Studio & Social Auto-Publisher
         shell: python3 {0}
         run: |
           import os
           import re
           import json
+          import time
           import subprocess
           from pathlib import Path
           import requests
           from faster_whisper import WhisperModel
 
           MAX_CLIPS = 3
-          AUDIO_START = 30
-          AUDIO_DURATION = 195
+          AUDIO_START = 35
+          AUDIO_DURATION = 210
 
           OUT_ROOT = Path("Ready_To_Publish")
           WORK_DIR = Path("/tmp/whop_studio_factory")
@@ -53,21 +64,33 @@ jobs:
           DANGLING_CONNECTORS = {
               "and", "but", "or", "nor", "so", "yet", "for", "the", "a", "an",
               "to", "of", "in", "on", "at", "by", "with", "from", "into", "that",
-              "which", "who", "whom", "whose", "because", "although", "if", "when", "while"
+              "which", "who", "whom", "whose", "because", "although", "if", "when",
+              "while", "as", "than", "less", "more", "very", "much", "still", "where"
           }
 
           IMPACT_WORDS = {
               "future", "money", "business", "secret", "truth", "world", "power",
               "change", "system", "million", "billion", "human", "technology", "create",
-              "never", "always", "biggest", "mistake", "success", "brain", "mind", "media", "internet"
+              "never", "always", "biggest", "mistake", "success", "brain", "mind",
+              "media", "internet", "risks", "danger", "ai", "wealth", "economy"
           }
+
+          VIRAL_HOOK_TEMPLATES = [
+              ({"godfather", "catastrophic", "risks", "danger", "threat"}, "WARNING: THE DARK SIDE OF AI ⚠️"),
+              ({"translate", "languages", "learning", "recognize", "images"}, "HOW AI EVOLVED FASTER THAN US 🚀"),
+              ({"joy", "agency", "humanity", "survive", "human"}, "CAN HUMANITY SURVIVE THIS SHIFT? 🧠"),
+              ({"money", "wealth", "economy", "billion", "million", "market"}, "HOW THE NEW ECONOMY REALLY WORKS 💰"),
+              ({"media", "internet", "platforms", "creators", "algorithm"}, "THE TRUTH ABOUT MODERN MEDIA 🔥"),
+              ({"future", "years", "decades", "world", "change"}, "NOBODY IS READY FOR WHAT'S COMING 🚨"),
+              ({"brain", "mind", "intelligence", "smart", "think"}, "THIS CHANGES HOW WE THINK FOREVER 💡")
+          ]
 
           def verify_stream_accessible(stream_url):
               cmd = [
                   "ffprobe", "-v", "error",
                   "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "4",
                   "-select_streams", "v:0",
-                  "-show_entries", "stream=width,height",
+                  "-show_entries", "stream=width,height,duration",
                   "-of", "json", stream_url
               ]
               try:
@@ -81,7 +104,7 @@ jobs:
               return False
 
           def hunt_live_stream():
-              print("🔍 [1/4] Hunting unblocked HD video stream via Official RSS & Public APIs...")
+              print("🔍 [1/5] Hunting unblocked HD video stream via Official RSS & Public APIs...")
               hist = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
               used = set(hist.get("used_urls", []))
               headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
@@ -102,7 +125,7 @@ jobs:
                               if verify_stream_accessible(clean_url):
                                   slug = re.sub(r"[^A-Za-z0-9_]+", "_", clean_url.split("/")[-1].replace(".mp4", ""))[:26]
                                   used.add(clean_url)
-                                  HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-40:]}, indent=2), encoding="utf-8")
+                                  HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-50:]}, indent=2), encoding="utf-8")
                                   print(f"✅ Locked Official HD Stream: {clean_url}")
                                   return {"title": f"Whop_{slug}", "stream_url": clean_url, "payout": "$2.50 / 1,000 views"}
                   except Exception as e:
@@ -112,7 +135,7 @@ jobs:
                   try:
                       api_res = requests.get(
                           "https://api.dailymotion.com/videos",
-                          params={"search": q, "fields": "id,title,url,duration", "longer_than": 4, "shorter_than": 20, "language": "en", "limit": 6},
+                          params={"search": q, "fields": "id,title,url,duration", "longer_than": 5, "shorter_than": 25, "language": "en", "limit": 6},
                           timeout=15
                       )
                       if api_res.status_code == 200:
@@ -128,7 +151,7 @@ jobs:
                               if direct_url and verify_stream_accessible(direct_url):
                                   clean_title = re.sub(r"[^A-Za-z0-9_]+", "_", item.get("title", "Tech_Clip"))[:25].strip("_")
                                   used.add(page_url)
-                                  HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-40:]}, indent=2), encoding="utf-8")
+                                  HISTORY_FILE.write_text(json.dumps({"used_urls": list(used)[-50:]}, indent=2), encoding="utf-8")
                                   print(f"✅ Locked Dailymotion HD Stream: {clean_title}")
                                   return {"title": clean_title or "Whop_Viral", "stream_url": direct_url, "payout": "$2.50 / 1,000 views"}
                   except Exception as e:
@@ -137,7 +160,7 @@ jobs:
               raise RuntimeError("Could not lock video stream.")
 
           def transcribe_local_faster_whisper(stream_url):
-              print("🎙️ [2/4] Extracting audio slice & running local Faster-Whisper (Zero API Key)...")
+              print("🎙️ [2/5] Extracting audio slice & running local Faster-Whisper (Zero API Key)...")
               audio_file = WORK_DIR / "slice.mp3"
               cmd = [
                   "ffmpeg", "-y",
@@ -188,85 +211,114 @@ jobs:
               return re.sub(r"[^a-zA-Z']", "", str(w_str).lower()).strip()
 
           def snap_sentences_pro(words, raw_st, raw_et, max_dur):
+              """
+              يقفل بداية ونهاية المقطع على جمل تامة المعنى فقط:
+              - يمنع التوقف على فاصلة (,) أو كلمة ربط معلقة
+              - يضيف هامش أمان (+0.85 ثانية) في النهاية لعدم بتر آخر كلمة أبداً
+              """
               if not words:
                   return raw_st, min(max_dur, raw_et)
 
               s_idx = min(range(len(words)), key=lambda i: abs(float(words[i]["start"]) - raw_st))
-              for off in range(0, 14):
+              for off in range(0, 16):
                   for c in [s_idx - off, s_idx + off]:
                       if 0 < c < len(words):
                           pw = str(words[c - 1]["word"]).strip()
                           gap = float(words[c]["start"]) - float(words[c - 1]["end"])
-                          if pw.endswith((".", "?", "!")) or gap >= 0.42:
+                          if pw.endswith((".", "?", "!")) or gap >= 0.45:
                               s_idx = c
                               break
                   else:
                       continue
                   break
 
-              st = max(0.0, float(words[s_idx]["start"]) - 0.10)
-              e_idx = min(len(words) - 1, s_idx + 45)
-              min_d = 999.0
+              st = max(0.0, float(words[s_idx]["start"]) - 0.12)
+              e_idx = min(len(words) - 1, s_idx + 50)
+              best_dist = 999.0
 
-              for i in range(s_idx + 18, len(words)):
+              for i in range(s_idx + 20, len(words)):
                   w_et = float(words[i]["end"])
-                  if w_et - st < 22.0:
+                  dur = w_et - st
+                  if dur < 22.0:
                       continue
-                  if w_et - st > 39.0:
+                  if dur > 38.0:
                       break
                   wt = str(words[i]["word"]).strip()
                   bare = clean_word_token(wt)
-                  if bare in DANGLING_CONNECTORS:
+                  if bare in DANGLING_CONNECTORS or wt.endswith((",", ";", ":")):
                       continue
-                  ng = (float(words[i + 1]["start"]) - w_et) if (i + 1 < len(words)) else 1.0
-                  if (wt.endswith((".", "?", "!")) or ng >= 0.45) and abs(w_et - raw_et) < min_d:
-                      min_d = abs(w_et - raw_et)
-                      e_idx = i
+                  ng = (float(words[i + 1]["start"]) - w_et) if (i + 1 < len(words)) else 1.2
+                  # يشترط انتهاء الجملة بنقطة/علامة استفهام أو وقفة صمت واضحة
+                  if wt.endswith((".", "?", "!")) or ng >= 0.55:
+                      dist = abs(w_et - raw_et)
+                      if dist < best_dist:
+                          best_dist = dist
+                          e_idx = i
 
-              while e_idx + 1 < len(words) and clean_word_token(words[e_idx]["word"]) in DANGLING_CONNECTORS:
+              # إذا لم تنتهِ الكلمة المختارة بعلامة نهاية جملة، تقدم للأمام حتى أول نقطة (.)
+              steps = 0
+              while e_idx + 1 < len(words) and steps < 12:
+                  wt = str(words[e_idx]["word"]).strip()
+                  bare = clean_word_token(wt)
+                  ng = float(words[e_idx + 1]["start"]) - float(words[e_idx]["end"])
+                  if (wt.endswith((".", "?", "!")) or ng >= 0.55) and bare not in DANGLING_CONNECTORS and not wt.endswith(","):
+                      break
                   e_idx += 1
+                  steps += 1
 
-              et = min(max_dur - 0.15, float(words[e_idx]["end"]) + 0.35)
+              # إضافة +0.85 ثانية هامش أمان صوتي بعد آخر كلمة لمنع البتر نهائياً
+              et = min(max_dur - 0.1, float(words[e_idx]["end"]) + 0.85)
               return round(st, 2), round(et, 2)
 
+          def generate_smart_viral_banner(clip_words, idx):
+              tokens = {clean_word_token(w) for w in clip_words if clean_word_token(w)}
+              best_hook = ""
+              best_overlap = 0
+              for trigger_set, hook_text in VIRAL_HOOK_TEMPLATES:
+                  overlap = len(tokens.intersection(trigger_set))
+                  if overlap > best_overlap:
+                      best_overlap = overlap
+                      best_hook = hook_text
+
+              if best_hook:
+                  return best_hook
+
+              impact_found = [w.upper() for w in tokens if w in IMPACT_WORDS and len(w) >= 4]
+              if impact_found:
+                  return f"THE TRUTH ABOUT {impact_found[0]} 🔥"[:36]
+
+              fallbacks = [
+                  "WATCH UNTIL THE END: MIND-BLOWING 🔥",
+                  "WHY EXPERTS ARE WARNING ABOUT THIS ⚠️",
+                  "THIS SHIFT CHANGES EVERYTHING 🚀"
+              ]
+              return fallbacks[(idx - 1) % len(fallbacks)]
+
           def build_social_promo_pack(words, st, et, idx):
-              """توليد نصوص الترويج المخصصة لخوارزميات YouTube Shorts و Instagram و Facebook"""
               clip_words = [str(w["word"]).strip() for w in words if st <= float(w["start"]) <= et]
               full_transcript = " ".join(clip_words)
+              banner_hook = generate_smart_viral_banner(clip_words, idx)
 
-              # استخراج الكلمات المفتاحية البارزة في المقطع
-              keywords = []
-              for w in clip_words:
-                  clean_w = clean_word_token(w)
-                  if len(clean_w) >= 5 and clean_w in IMPACT_WORDS and clean_w not in keywords:
-                      keywords.append(clean_w)
-              main_kw = keywords[0].upper() if keywords else "TECH & BUSINESS"
-
-              # عنوان الشريط العلوي داخل الفيديو (مقروء ومثير للفضول)
-              opening = [re.sub(r"[^A-Za-z0-9']", "", w).upper() for w in clip_words[:5] if w]
-              banner_hook = " ".join(opening)[:34] if len(opening) >= 3 else f"THE TRUTH ABOUT {main_kw}"
-
-              # 1. تجهيز بيانات YouTube Shorts (يركز على نسبة النقر CTR والـ SEO)
-              yt_title = f"{banner_hook.title()} 🤯 #shorts #tech #business"[:95]
+              clean_hook_title = re.sub(r"[^\w\s!?'-]", "", banner_hook).strip().title()
+              yt_title = f"{clean_hook_title} 🤯 #shorts #tech #business"[:95]
               yt_desc = (
-                  f"Watch till the end! \"{full_transcript[:140]}...\"\n\n"
-                  f"🔥 Subscribe for daily high-value insights on AI, Tech & Digital Economy.\n\n"
+                  f"\"{full_transcript[:150]}...\"\n\n"
+                  f"⚡ Follow NextGen Pulse for daily high-impact insights on AI, Wealth & Tech.\n\n"
                   f"#shorts #youtubeshorts #tech #business #ai #mindset #entrepreneur #viral"
               )
-              yt_tags = "shorts, youtube shorts, tech, ai, business, entrepreneur, motivation, podcast clips, viral shorts"
+              yt_tags = "shorts, youtube shorts, tech, ai, business, entrepreneur, podcast clips, viral shorts"
 
-              # 2. تجهيز بيانات Instagram Reels (يركز على الحفظ Save والتعليقات)
               ig_caption = (
                   f"{banner_hook} 👇\n.\n"
-                  f"\"{full_transcript[:160]}...\"\n.\n"
-                  f"💬 Do you agree with this? Drop a '🔥' in the comments and share your thoughts!\n"
-                  f"📌 Save this Reel for later & follow for daily insights.\n.\n"
+                  f"\"{full_transcript[:165]}...\"\n.\n"
+                  f"💬 Do you agree or disagree? Drop your thoughts in the comments!\n"
+                  f"📌 Save this Reel & follow @NextGenPulseHQ for daily insights.\n.\n"
                   f"#reels #instareels #tech #businessmindset #entrepreneurship #aifuture #podcastclips #viralreels"
               )
 
-              # 3. تجهيز بيانات Facebook Reels (يركز على النقاش والمشاركة Share)
               fb_caption = (
-                  f"{banner_hook} — Most people miss this! 👀\n\n"
+                  f"{banner_hook} — Most people completely miss this! 👀\n\n"
+                  f"\"{full_transcript[:140]}...\"\n\n"
                   f"What is your honest take on this? Let's discuss in the comments below 👇\n\n"
                   f"#fbreels #reels #technology #business #innovation #future #viral"
               )
@@ -283,19 +335,25 @@ jobs:
               }
 
           def pick_clips_keyless(data):
-              print("🧠 [3/4] Selecting Top 3 Viral Story Clips & Building Social Promo Kits...")
+              print("🧠 [3/5] Selecting Top 3 Complete Story Clips & Generating Viral Hooks...")
               segs, words = data.get("segments", []), data.get("words", [])
-              windows = [(5.0, 55.0), (62.0, 115.0), (122.0, 175.0)]
+              windows = [(5.0, 60.0), (65.0, 125.0), (130.0, 190.0)]
               final, used = [], []
 
               for idx, (w_min, w_max) in enumerate(windows[:MAX_CLIPS], start=1):
-                  best_st = w_min + 3.0
+                  best_st = w_min + 2.0
                   best_score = -1
                   for s in segs:
                       s_st = float(s.get("start", 0))
-                      if w_min <= s_st <= w_max - 20.0:
-                          tokens = [clean_word_token(t) for t in s.get("text", "").split()]
-                          score = sum(3 for t in tokens if t in IMPACT_WORDS) + (2 if "?" in s.get("text", "") else 0)
+                      txt = s.get("text", "").strip()
+                      if w_min <= s_st <= w_max - 22.0:
+                          tokens = [clean_word_token(t) for t in txt.split()]
+                          # تفضيل الجمل التي تبدأ بقوة وتجنب الجمل التمهيدية المملة
+                          score = sum(4 for t in tokens if t in IMPACT_WORDS)
+                          if "?" in txt:
+                              score += 3
+                          if any(txt.lower().startswith(b) for b in ["today i'm", "about 15", "so i'm going"]):
+                              score -= 5
                           if score > best_score:
                               best_score = score
                               best_st = s_st
@@ -303,13 +361,13 @@ jobs:
                   st, et = snap_sentences_pro(words, best_st, best_st + 28.0, float(AUDIO_DURATION))
                   for pst, pet in used:
                       if not (et <= pst or st >= pet):
-                          st_r = min(float(AUDIO_DURATION) - 34.0, pet + 5.0)
+                          st_r = min(float(AUDIO_DURATION) - 34.0, pet + 4.0)
                           st, et = snap_sentences_pro(words, st_r, st_r + 28.0, float(AUDIO_DURATION))
                   used.append((st, et))
 
                   clip_pack = build_social_promo_pack(words, st, et, idx)
                   final.append(clip_pack)
-                  print(f"   🎯 Clip #{idx}: [{st}s -> {et}s] ({et - st:.1f}s) | Banner: {clip_pack['hook_headline']}")
+                  print(f"   🎯 Clip #{idx}: [{st}s -> {et}s] ({et - st:.1f}s) | Hook: {clip_pack['hook_headline']}")
               return final
 
           def fmt_ass(sec):
@@ -317,12 +375,6 @@ jobs:
               return f"{int(sec // 3600)}:{int((sec % 3600) // 60):02d}:{int(sec % 60):02d}.{min(99, int(round((sec - int(sec)) * 100))):02d}"
 
           def build_ass_studio(words, st, et, hook, dur, ass_file):
-              """
-              تصميم الاستوديو:
-              - الفيديو 16:9 يقع في المنتصف (من Y=590 إلى Y=1206)
-              - الشريط العلوي (TopHook) يقع فوق الفيديو في الخلفية المضببة (MarginV=370)
-              - ترجمة الكاريوكي (KaraokePro) تقع تحت الفيديو في الخلفية المضببة (MarginV=410)
-              """
               header_lines = [
                   "[Script Info]",
                   "ScriptType: v4.00+",
@@ -334,15 +386,15 @@ jobs:
                   "[V4+ Styles]",
                   "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
                   "Style: KaraokePro,Liberation Sans,76,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,4,2,60,60,410,1",
-                  "Style: TopHook,Liberation Sans,52,&H0000FFFF,&H00FFFFFF,&H00000000,&HE6000000,-1,0,0,0,100,100,1,0,3,18,0,8,50,50,375,1",
+                  "Style: TopHook,Liberation Sans,50,&H0000FFFF,&H00FFFFFF,&H00000000,&HE6000000,-1,0,0,0,100,100,1,0,3,18,0,8,45,45,375,1",
                   "",
                   "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
               ]
               events = []
               if hook:
-                  ch = re.sub(r"[{}\\]", "", hook.upper())
-                  # إبقاء الشريط العلوي الخاطف ظاهراً فوق إطار الفيديو طوال المقطع لرفع الاحتفاظ بالمشاهد
+                  # تنظيف الرموز التعبيرية من ملف ASS لضمان عدم ظهور مربعات فارغة في لينكس
+                  ch = re.sub(r"[^A-Z0-9 !?':&-]", "", hook.upper()).strip()
                   events.append(f"Dialogue: 2,0:00:00.00,{fmt_ass(dur)},TopHook,,0,0,0,,{{\\fad(150,200)}}{ch}")
 
               cw = [w for w in words if float(w.get("end", 0)) > st and float(w.get("start", 0)) < et]
@@ -363,9 +415,9 @@ jobs:
                       if w_i + 1 < len(p):
                           we = max(ws + 0.08, float(p[w_i + 1]["start"]) - st)
                       else:
-                          we = max(ws + 0.16, float(aw["end"]) - st)
+                          we = max(ws + 0.22, float(aw["end"]) - st)
                           if p_i + 1 < len(phrases):
-                              we = min(we + 0.12, max(0.0, float(phrases[p_i + 1][0]["start"]) - st))
+                              we = min(we + 0.15, max(0.0, float(phrases[p_i + 1][0]["start"]) - st))
                       toks = []
                       for idx_p, tobj in enumerate(p):
                           ct = re.sub(r"[{}\\]", "", str(tobj.get("word", "")).strip().upper())
@@ -410,7 +462,6 @@ jobs:
 
               build_ass_studio(words, st, et, clip.get("hook_headline", ""), dur, ass_f)
 
-              # فلتر الاستوديو الاحترافي: خلفية مضببة داكنة + إطار الفيديو الكامل في المنتصف + حرق الترجمة
               filter_complex = (
                   f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
                   f"crop=1080:1920,boxblur=28:6,eq=brightness=-0.18:saturation=1.2[bg];"
@@ -419,12 +470,16 @@ jobs:
                   f"[bg][fg]overlay=0:(H-h)/2-60,ass={ass_f.as_posix()}[vout]"
               )
 
+              # تلاشي صوتي ناعم في آخر 0.35 ثانية لمنع أي انقطاع حاد في الصوت
+              fade_st = max(1.0, dur - 0.35)
+              af_filter = f"loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=out:st={fade_st:.2f}:d=0.35"
+
               subprocess.run([
                   "ffmpeg", "-y", "-i", str(raw_s),
                   "-filter_complex", filter_complex,
                   "-map", "[vout]", "-map", "0:a:0",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "19",
-                  "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
+                  "-af", af_filter,
                   "-c:a", "aac", "-b:a", "192k",
                   "-map_metadata", "-1",
                   "-metadata", "make=Apple",
@@ -433,7 +488,6 @@ jobs:
                   "-movflags", "+faststart", str(out_mp4)
               ], check=True)
 
-              # حفظ حقيبة الترويج الجاهزة لـ YouTube & Instagram & Facebook
               promo_f = c_dir / f"{camp['title']}_Clip_{idx}_Social_Promo_Kit.txt"
               promo_f.write_text(
                   f"==================================================\n"
@@ -452,16 +506,116 @@ jobs:
                   f"Caption:\n{clip['facebook']['caption']}\n",
                   encoding="utf-8"
               )
-              print(f"🚀 [4/4] Rendered Studio Clip #{idx}: {out_mp4}")
+              print(f"🚀 [4/5] Rendered Studio Clip #{idx}: {out_mp4}")
               return str(out_mp4)
+
+          def auto_publish_youtube(mp4_path, yt_meta):
+              cid = os.environ.get("YT_CLIENT_ID", "").strip()
+              csec = os.environ.get("YT_CLIENT_SECRET", "").strip()
+              rtok = os.environ.get("YT_REFRESH_TOKEN", "").strip()
+              if not (cid and csec and rtok):
+                  return False
+              try:
+                  token_res = requests.post(
+                      "https://oauth2.googleapis.com/token",
+                      data={
+                          "client_id": cid,
+                          "client_secret": csec,
+                          "refresh_token": rtok,
+                          "grant_type": "refresh_token"
+                      },
+                      timeout=15
+                  ).json()
+                  access_token = token_res.get("access_token")
+                  if not access_token:
+                      return False
+                  headers = {
+                      "Authorization": f"Bearer {access_token}",
+                      "Content-Type": "application/json; charset=UTF-8",
+                      "X-Upload-Content-Type": "video/mp4"
+                  }
+                  meta_body = {
+                      "snippet": {
+                          "title": yt_meta["title"],
+                          "description": yt_meta["description"],
+                          "tags": [t.strip() for t in yt_meta["tags"].split(",")],
+                          "categoryId": "28"
+                      },
+                      "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}
+                  }
+                  init_r = requests.post(
+                      "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+                      headers=headers,
+                      json=meta_body,
+                      timeout=20
+                  )
+                  upload_url = init_r.headers.get("Location")
+                  if upload_url:
+                      with open(mp4_path, "rb") as vf:
+                          up_r = requests.put(upload_url, data=vf, headers={"Content-Type": "video/mp4"}, timeout=120)
+                          if up_r.status_code in (200, 201):
+                              print(f"   ✅ Auto-Published to YouTube Shorts: {yt_meta['title']}")
+                              return True
+              except Exception as e:
+                  print(f"   ℹ️ YouTube Auto-Publish skipped: {e}")
+              return False
+
+          def auto_publish_facebook_reel(mp4_path, fb_meta):
+              page_id = os.environ.get("FB_PAGE_ID", "").strip()
+              token = os.environ.get("FB_ACCESS_TOKEN", "").strip()
+              if not (page_id and token):
+                  return False
+              try:
+                  init_r = requests.post(
+                      f"https://graph.facebook.com/v21.0/{page_id}/video_reels",
+                      data={"upload_phase": "start", "access_token": token},
+                      timeout=20
+                  ).json()
+                  video_id = init_r.get("video_id")
+                  upload_url = init_r.get("upload_url")
+                  if video_id and upload_url:
+                      file_size = os.path.getsize(mp4_path)
+                      with open(mp4_path, "rb") as vf:
+                          requests.post(
+                              upload_url,
+                              headers={
+                                  "Authorization": f"OAuth {token}",
+                                  "offset": "0",
+                                  "file_size": str(file_size)
+                              },
+                              data=vf,
+                              timeout=120
+                          )
+                      fin_r = requests.post(
+                          f"https://graph.facebook.com/v21.0/{page_id}/video_reels",
+                          data={
+                              "access_token": token,
+                              "video_id": video_id,
+                              "upload_phase": "finish",
+                              "video_state": "PUBLISHED",
+                              "description": fb_meta["caption"]
+                          },
+                          timeout=25
+                      )
+                      if fin_r.status_code == 200:
+                          print(f"   ✅ Auto-Published to Facebook Reels (Video ID: {video_id})")
+                          return True
+              except Exception as e:
+                  print(f"   ℹ️ Facebook Auto-Publish skipped: {e}")
+              return False
 
           camp = hunt_live_stream()
           tr_data = transcribe_local_faster_whisper(camp["stream_url"])
           clips = pick_clips_keyless(tr_data)
 
+          print("📡 [5/5] Finalizing Queue & Checking Social Auto-Publishers...")
           queue_items = []
-          for c in clips:
+          for idx, c in enumerate(clips):
               mp4_path = render_studio_clip(camp["stream_url"], c, tr_data.get("words", []), camp)
+              # نشر المقطع الأول تلقائياً إذا كانت مفاتيح المنصات مضافة في GitHub Secrets
+              if idx == 0:
+                  auto_publish_youtube(mp4_path, c["youtube"])
+                  auto_publish_facebook_reel(mp4_path, c["facebook"])
               queue_items.append({
                   "video_file": mp4_path,
                   "campaign": camp["title"],
@@ -470,15 +624,14 @@ jobs:
                   "facebook": c["facebook"]
               })
 
-          # حفظ ملف الربط الآلي مع منصات التواصل (لجدولة النشر التلقائي إلى FB / IG / YouTube)
           queue_file = OUT_ROOT / camp["title"] / "social_publish_queue.json"
           queue_file.write_text(json.dumps(queue_items, indent=2), encoding="utf-8")
-          print(f"✅ Social Media Auto-Publish Queue generated: {queue_file}")
+          print(f"✅ All 3 Studio Clips & Social Auto-Publish Queue Ready: {queue_file}")
 
       - name: 5. Save Ready Videos & Social Promo Kits to Repository
         run: |
           git config user.name "Whop Factory Bot"
           git config user.email "bot@github.com"
           git add Ready_To_Publish/
-          git commit -m "Add Studio 1080p clips + FB/IG/YT Social Promo Kits" || echo "No changes"
+          git commit -m "Add Studio 1080p clips with smart viral hooks & social queue" || echo "No changes"
           git push

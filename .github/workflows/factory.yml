@@ -22,11 +22,11 @@ jobs:
       - name: 3. Install Faster-Whisper & Media Engines (Zero API Keys)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-liberation libgl1
+          sudo apt-get install -y -qq ffmpeg fonts-liberation
           python3 -m pip install -q -U pip
-          python3 -m pip install -q -U faster-whisper yt-dlp numpy requests opencv-contrib-python-headless==4.10.0.84
+          python3 -m pip install -q -U faster-whisper yt-dlp numpy requests
 
-      - name: 4. Run Autonomous 1080p Keyless Factory
+      - name: 4. Run Autonomous 1080p Studio & Social Promo Factory
         shell: python3 {0}
         run: |
           import os
@@ -34,7 +34,6 @@ jobs:
           import json
           import subprocess
           from pathlib import Path
-          import numpy as np
           import requests
           from faster_whisper import WhisperModel
 
@@ -43,7 +42,7 @@ jobs:
           AUDIO_DURATION = 195
 
           OUT_ROOT = Path("Ready_To_Publish")
-          WORK_DIR = Path("/tmp/whop_keyless_factory")
+          WORK_DIR = Path("/tmp/whop_studio_factory")
           OUT_ROOT.mkdir(parents=True, exist_ok=True)
           WORK_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -60,7 +59,7 @@ jobs:
           IMPACT_WORDS = {
               "future", "money", "business", "secret", "truth", "world", "power",
               "change", "system", "million", "billion", "human", "technology", "create",
-              "never", "always", "biggest", "mistake", "success", "brain", "mind"
+              "never", "always", "biggest", "mistake", "success", "brain", "mind", "media", "internet"
           }
 
           def verify_stream_accessible(stream_url):
@@ -213,7 +212,7 @@ jobs:
                   w_et = float(words[i]["end"])
                   if w_et - st < 22.0:
                       continue
-                  if w_et - st > 44.0:
+                  if w_et - st > 39.0:
                       break
                   wt = str(words[i]["word"]).strip()
                   bare = clean_word_token(wt)
@@ -230,22 +229,62 @@ jobs:
               et = min(max_dur - 0.15, float(words[e_idx]["end"]) + 0.35)
               return round(st, 2), round(et, 2)
 
-          def extract_natural_hook(words, st, et):
-              """يولّد عنواناً طبيعياً وجذاباً من الجملة الافتتاحية الحقيقية للمقطع"""
-              opening_words = [
-                  re.sub(r"[^A-Za-z0-9']", "", str(w["word"])).upper()
-                  for w in words if st <= float(w["start"]) <= st + 5.0
-              ]
-              opening_words = [w for w in opening_words if w]
-              if len(opening_words) >= 4:
-                  return " ".join(opening_words[:5])[:36]
-              return "WATCH THIS CAREFULLY"
+          def build_social_promo_pack(words, st, et, idx):
+              """توليد نصوص الترويج المخصصة لخوارزميات YouTube Shorts و Instagram و Facebook"""
+              clip_words = [str(w["word"]).strip() for w in words if st <= float(w["start"]) <= et]
+              full_transcript = " ".join(clip_words)
+
+              # استخراج الكلمات المفتاحية البارزة في المقطع
+              keywords = []
+              for w in clip_words:
+                  clean_w = clean_word_token(w)
+                  if len(clean_w) >= 5 and clean_w in IMPACT_WORDS and clean_w not in keywords:
+                      keywords.append(clean_w)
+              main_kw = keywords[0].upper() if keywords else "TECH & BUSINESS"
+
+              # عنوان الشريط العلوي داخل الفيديو (مقروء ومثير للفضول)
+              opening = [re.sub(r"[^A-Za-z0-9']", "", w).upper() for w in clip_words[:5] if w]
+              banner_hook = " ".join(opening)[:34] if len(opening) >= 3 else f"THE TRUTH ABOUT {main_kw}"
+
+              # 1. تجهيز بيانات YouTube Shorts (يركز على نسبة النقر CTR والـ SEO)
+              yt_title = f"{banner_hook.title()} 🤯 #shorts #tech #business"[:95]
+              yt_desc = (
+                  f"Watch till the end! \"{full_transcript[:140]}...\"\n\n"
+                  f"🔥 Subscribe for daily high-value insights on AI, Tech & Digital Economy.\n\n"
+                  f"#shorts #youtubeshorts #tech #business #ai #mindset #entrepreneur #viral"
+              )
+              yt_tags = "shorts, youtube shorts, tech, ai, business, entrepreneur, motivation, podcast clips, viral shorts"
+
+              # 2. تجهيز بيانات Instagram Reels (يركز على الحفظ Save والتعليقات)
+              ig_caption = (
+                  f"{banner_hook} 👇\n.\n"
+                  f"\"{full_transcript[:160]}...\"\n.\n"
+                  f"💬 Do you agree with this? Drop a '🔥' in the comments and share your thoughts!\n"
+                  f"📌 Save this Reel for later & follow for daily insights.\n.\n"
+                  f"#reels #instareels #tech #businessmindset #entrepreneurship #aifuture #podcastclips #viralreels"
+              )
+
+              # 3. تجهيز بيانات Facebook Reels (يركز على النقاش والمشاركة Share)
+              fb_caption = (
+                  f"{banner_hook} — Most people miss this! 👀\n\n"
+                  f"What is your honest take on this? Let's discuss in the comments below 👇\n\n"
+                  f"#fbreels #reels #technology #business #innovation #future #viral"
+              )
+
+              return {
+                  "clip_number": idx,
+                  "start_time": st,
+                  "end_time": et,
+                  "hook_headline": banner_hook,
+                  "transcript_excerpt": full_transcript,
+                  "youtube": {"title": yt_title, "description": yt_desc, "tags": yt_tags},
+                  "instagram": {"caption": ig_caption},
+                  "facebook": {"caption": fb_caption}
+              }
 
           def pick_clips_keyless(data):
-              print("🧠 [3/4] Selecting Top 3 Viral Story Clips (Instant Acoustic & Semantic Scorer)...")
+              print("🧠 [3/4] Selecting Top 3 Viral Story Clips & Building Social Promo Kits...")
               segs, words = data.get("segments", []), data.get("words", [])
-
-              # تقسيم الفيديو إلى 3 مناطق زمنية واختيار أقوى بداية جملة في كل منطقة
               windows = [(5.0, 55.0), (62.0, 115.0), (122.0, 175.0)]
               final, used = [], []
 
@@ -261,86 +300,29 @@ jobs:
                               best_score = score
                               best_st = s_st
 
-                  st, et = snap_sentences_pro(words, best_st, best_st + 29.0, float(AUDIO_DURATION))
+                  st, et = snap_sentences_pro(words, best_st, best_st + 28.0, float(AUDIO_DURATION))
                   for pst, pet in used:
                       if not (et <= pst or st >= pet):
                           st_r = min(float(AUDIO_DURATION) - 34.0, pet + 5.0)
                           st, et = snap_sentences_pro(words, st_r, st_r + 28.0, float(AUDIO_DURATION))
                   used.append((st, et))
-                  hook = extract_natural_hook(words, st, et)
 
-                  final.append({
-                      "clip_number": idx,
-                      "start_time": st,
-                      "end_time": et,
-                      "hook_headline": hook,
-                      "caption": "Do you agree with this perspective? Drop your thoughts in the comments!",
-                      "hashtags": "#tech #ai #business #mindset #viral #shorts"
-                  })
-                  print(f"   🎯 Clip #{idx}: [{st}s -> {et}s] ({et - st:.1f}s) | Hook: {hook}")
+                  clip_pack = build_social_promo_pack(words, st, et, idx)
+                  final.append(clip_pack)
+                  print(f"   🎯 Clip #{idx}: [{st}s -> {et}s] ({et - st:.1f}s) | Banner: {clip_pack['hook_headline']}")
               return final
-
-          def get_video_dimensions_ffprobe(slice_mp4):
-              """قراءة أبعاد الفيديو بدقة 100% عبر ffprobe دون الاعتماد على cv2"""
-              cmd = [
-                  "ffprobe", "-v", "error",
-                  "-select_streams", "v:0",
-                  "-show_entries", "stream=width,height",
-                  "-of", "json", str(slice_mp4)
-              ]
-              try:
-                  res = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
-                  streams = json.loads(res.stdout).get("streams", [])
-                  if streams:
-                      w = int(streams[0].get("width", 1280))
-                      h = int(streams[0].get("height", 720))
-                      return w, h
-              except Exception:
-                  pass
-              return 1280, 720
-
-          def detect_face_x(slice_mp4):
-              """تتبع وجه المتحدث مع صمام أمان يمنع توقف الكود حتى لو تعذر تحميل CascadeClassifier"""
-              w, h = get_video_dimensions_ffprobe(slice_mp4)
-              cw = min(w, int(h * 9 / 16) - (int(h * 9 / 16) % 2))
-              h = h - (h % 2)
-              tx = w / 2.0
-
-              try:
-                  import cv2
-                  if hasattr(cv2, "CascadeClassifier") and hasattr(cv2, "VideoCapture"):
-                      cascade_path = ""
-                      if hasattr(cv2, "data") and hasattr(cv2.data, "haarcascades"):
-                          cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-                      if cascade_path and os.path.exists(cascade_path):
-                          frontal = cv2.CascadeClassifier(cascade_path)
-                          cap = cv2.VideoCapture(str(slice_mp4))
-                          total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 250
-                          xs = []
-                          for f_idx in np.linspace(5, max(10, total - 5), 10, dtype=int):
-                              cap.set(cv2.CAP_PROP_POS_FRAMES, int(f_idx))
-                              ret, frame = cap.read()
-                              if not ret or frame is None:
-                                  continue
-                              gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                              faces = frontal.detectMultiScale(gray, 1.15, 5, minSize=(35, 35))
-                              if len(faces) > 0:
-                                  fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
-                                  xs.append(fx + fw / 2.0)
-                          cap.release()
-                          if xs:
-                              tx = float(np.median(xs))
-              except Exception as e:
-                  print(f"ℹ️ Smart Center-Lock active ({e})")
-
-              cx = max(0, min(w - cw, int(round(tx - cw / 2.0))))
-              return cw, h, cx - (cx % 2)
 
           def fmt_ass(sec):
               sec = max(0.0, sec)
               return f"{int(sec // 3600)}:{int((sec % 3600) // 60):02d}:{int(sec % 60):02d}.{min(99, int(round((sec - int(sec)) * 100))):02d}"
 
-          def build_ass(words, st, et, hook, ass_file):
+          def build_ass_studio(words, st, et, hook, dur, ass_file):
+              """
+              تصميم الاستوديو:
+              - الفيديو 16:9 يقع في المنتصف (من Y=590 إلى Y=1206)
+              - الشريط العلوي (TopHook) يقع فوق الفيديو في الخلفية المضببة (MarginV=370)
+              - ترجمة الكاريوكي (KaraokePro) تقع تحت الفيديو في الخلفية المضببة (MarginV=410)
+              """
               header_lines = [
                   "[Script Info]",
                   "ScriptType: v4.00+",
@@ -351,8 +333,8 @@ jobs:
                   "",
                   "[V4+ Styles]",
                   "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-                  "Style: KaraokePro,Liberation Sans,82,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,4,2,65,65,360,1",
-                  "Style: TopHook,Liberation Sans,54,&H0000FFFF,&H00FFFFFF,&H00000000,&HD8000000,-1,0,0,0,100,100,1,0,3,16,0,8,55,55,210,1",
+                  "Style: KaraokePro,Liberation Sans,76,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,4,2,60,60,410,1",
+                  "Style: TopHook,Liberation Sans,52,&H0000FFFF,&H00FFFFFF,&H00000000,&HE6000000,-1,0,0,0,100,100,1,0,3,18,0,8,50,50,375,1",
                   "",
                   "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
@@ -360,7 +342,8 @@ jobs:
               events = []
               if hook:
                   ch = re.sub(r"[{}\\]", "", hook.upper())
-                  events.append(f"Dialogue: 2,0:00:00.00,0:00:03.80,TopHook,,0,0,0,,{{\\fad(120,250)}}{ch}")
+                  # إبقاء الشريط العلوي الخاطف ظاهراً فوق إطار الفيديو طوال المقطع لرفع الاحتفاظ بالمشاهد
+                  events.append(f"Dialogue: 2,0:00:00.00,{fmt_ass(dur)},TopHook,,0,0,0,,{{\\fad(150,200)}}{ch}")
 
               cw = [w for w in words if float(w.get("end", 0)) > st and float(w.get("start", 0)) < et]
               phrases, curr = [], []
@@ -398,7 +381,7 @@ jobs:
 
               ass_file.write_text("\n".join(header_lines) + "\n" + "\n".join(events), encoding="utf-8")
 
-          def render_clip(stream_url, clip, words, camp):
+          def render_studio_clip(stream_url, clip, words, camp):
               idx = clip["clip_number"]
               st, et = float(clip["start_time"]), float(clip["end_time"])
               dur = max(20.0, et - st)
@@ -425,41 +408,77 @@ jobs:
                       "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(raw_s)
                   ], check=True)
 
-              cw, ch, cx = detect_face_x(raw_s)
-              build_ass(words, st, et, clip.get("hook_headline", ""), ass_f)
+              build_ass_studio(words, st, et, clip.get("hook_headline", ""), dur, ass_f)
 
-              vf = f"crop={cw}:{ch}:{cx}:0,scale=1080:1920:flags=lanczos,unsharp=5:5:0.65:5:5:0.0,ass={ass_f.as_posix()}"
+              # فلتر الاستوديو الاحترافي: خلفية مضببة داكنة + إطار الفيديو الكامل في المنتصف + حرق الترجمة
+              filter_complex = (
+                  f"[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
+                  f"crop=1080:1920,boxblur=28:6,eq=brightness=-0.18:saturation=1.2[bg];"
+                  f"[0:v]scale=1080:-2:flags=lanczos,unsharp=5:5:0.6:5:5:0.0,"
+                  f"pad=1080:ih+8:0:4:color=yellow@0.85[fg];"
+                  f"[bg][fg]overlay=0:(H-h)/2-60,ass={ass_f.as_posix()}[vout]"
+              )
+
               subprocess.run([
-                  "ffmpeg", "-y", "-i", str(raw_s), "-vf", vf,
+                  "ffmpeg", "-y", "-i", str(raw_s),
+                  "-filter_complex", filter_complex,
+                  "-map", "[vout]", "-map", "0:a:0",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "19",
+                  "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
                   "-c:a", "aac", "-b:a", "192k",
                   "-map_metadata", "-1",
                   "-metadata", "make=Apple",
                   "-metadata", "model=iPhone 16 Pro",
+                  "-metadata", f"title={clip['youtube']['title']}",
                   "-movflags", "+faststart", str(out_mp4)
               ], check=True)
 
-              info_f = c_dir / f"{camp['title']}_Clip_{idx}_Info.txt"
-              info_f.write_text(
-                  f"Campaign: {camp['title']} ({camp['payout']})\n"
-                  f"Hook: {clip['hook_headline']}\n"
-                  f"Duration: {dur:.1f}s\n\n"
-                  f"Caption:\n{clip['caption']}\n\n"
-                  f"Hashtags:\n{clip['hashtags']}\n",
+              # حفظ حقيبة الترويج الجاهزة لـ YouTube & Instagram & Facebook
+              promo_f = c_dir / f"{camp['title']}_Clip_{idx}_Social_Promo_Kit.txt"
+              promo_f.write_text(
+                  f"==================================================\n"
+                  f"🎯 WHOP CAMPAIGN: {camp['title']} ({camp['payout']})\n"
+                  f"⏱️ DURATION: {dur:.1f}s | HOOK: {clip['hook_headline']}\n"
+                  f"==================================================\n\n"
+                  f"🔴 [1] YOUTUBE SHORTS PROMO KIT:\n"
+                  f"Title:\n{clip['youtube']['title']}\n\n"
+                  f"Description:\n{clip['youtube']['description']}\n\n"
+                  f"Tags:\n{clip['youtube']['tags']}\n"
+                  f"--------------------------------------------------\n\n"
+                  f"🟣 [2] INSTAGRAM REELS PROMO KIT:\n"
+                  f"Caption:\n{clip['instagram']['caption']}\n"
+                  f"--------------------------------------------------\n\n"
+                  f"🔵 [3] FACEBOOK REELS PROMO KIT:\n"
+                  f"Caption:\n{clip['facebook']['caption']}\n",
                   encoding="utf-8"
               )
-              print(f"🚀 [4/4] Rendered 1080p Clip #{idx}: {out_mp4}")
+              print(f"🚀 [4/4] Rendered Studio Clip #{idx}: {out_mp4}")
+              return str(out_mp4)
 
           camp = hunt_live_stream()
           tr_data = transcribe_local_faster_whisper(camp["stream_url"])
           clips = pick_clips_keyless(tr_data)
-          for c in clips:
-              render_clip(camp["stream_url"], c, tr_data.get("words", []), camp)
 
-      - name: 5. Save Ready Videos Directly to Repository
+          queue_items = []
+          for c in clips:
+              mp4_path = render_studio_clip(camp["stream_url"], c, tr_data.get("words", []), camp)
+              queue_items.append({
+                  "video_file": mp4_path,
+                  "campaign": camp["title"],
+                  "youtube": c["youtube"],
+                  "instagram": c["instagram"],
+                  "facebook": c["facebook"]
+              })
+
+          # حفظ ملف الربط الآلي مع منصات التواصل (لجدولة النشر التلقائي إلى FB / IG / YouTube)
+          queue_file = OUT_ROOT / camp["title"] / "social_publish_queue.json"
+          queue_file.write_text(json.dumps(queue_items, indent=2), encoding="utf-8")
+          print(f"✅ Social Media Auto-Publish Queue generated: {queue_file}")
+
+      - name: 5. Save Ready Videos & Social Promo Kits to Repository
         run: |
           git config user.name "Whop Factory Bot"
           git config user.email "bot@github.com"
           git add Ready_To_Publish/
-          git commit -m "Add newly generated 1080p viral clips" || echo "No changes"
+          git commit -m "Add Studio 1080p clips + FB/IG/YT Social Promo Kits" || echo "No changes"
           git push

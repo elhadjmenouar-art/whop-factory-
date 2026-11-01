@@ -25,15 +25,17 @@ jobs:
       - name: Install Python Libraries
         run: |
           pip install --upgrade pip
-          pip install faster-whisper requests feedparser yt-dlp beautifulsoup4
+          pip install faster-whisper requests feedparser yt-dlp
 
       - name: Run Smart Campaign & Viral Factory
         run: |
           cat << 'EOF' > run_factory.py
           import os
+          import sys
           import re
           import json
           import random
+          import shutil
           import requests
           import feedparser
           import subprocess
@@ -46,21 +48,30 @@ jobs:
           HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_talks.txt")
           os.makedirs(OUTPUT_DIR, exist_ok=True)
 
+          HEADERS = {
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+          }
+
           # Load previously used talk IDs so speakers never repeat
           used_talks = set()
           if os.path.exists(HISTORY_FILE):
               with open(HISTORY_FILE, "r", encoding="utf-8") as f:
                   used_talks = set(line.strip() for line in f if line.strip())
 
-          # Clean old batch files
-          for fname in os.listdir(OUTPUT_DIR):
-              if fname.endswith(".mp4") or fname.endswith("_Social_Promo_Kit.txt"):
-                  try:
-                      os.remove(os.path.join(OUTPUT_DIR, fname))
-                  except Exception:
-                      pass
+          # Clean ALL old folders and old files inside Ready_To_Publish (keep only used_talks.txt)
+          for item in os.listdir(OUTPUT_DIR):
+              item_path = os.path.join(OUTPUT_DIR, item)
+              if item == "used_talks.txt":
+                  continue
+              try:
+                  if os.path.isdir(item_path):
+                      shutil.rmtree(item_path)
+                  else:
+                      os.remove(item_path)
+              except Exception as e:
+                  print(f"Cleanup warning for {item}: {e}")
 
-          # High-Paying Whop Campaigns & Bounties Database (Sorted by Payout & Niche Match)
+          # High-Paying Whop Campaigns & Bounties Database
           CAMPAIGN_MATRIX = [
               {
                   "niche": "AI & Future Technology",
@@ -160,28 +171,42 @@ jobs:
               viral_title = f"{best_campaign['title_prefix']} ({clean_talk_title[:36]})"
               return best_campaign, banner, viral_title
 
-          def fetch_distinct_talks(count=3):
-              print("Fetching unblocked HD talks from TED RSS feed...")
-              feed_url = "https://pa.tedcdn.com/feeds/talks.rss"
-              feed = feedparser.parse(feed_url)
+          def fetch_candidate_talks():
+              rss_urls = [
+                  "https://pa.tedcdn.com/feeds/talks.rss",
+                  "https://feeds.feedburner.com/tedtalks_video"
+              ]
+              entries = []
+              for url in rss_urls:
+                  try:
+                      print(f"Fetching RSS feed: {url}")
+                      resp = requests.get(url, headers=HEADERS, timeout=30)
+                      if resp.status_code == 200:
+                          parsed = feedparser.parse(resp.content)
+                          if parsed.entries:
+                              entries.extend(parsed.entries)
+                              break
+                  except Exception as e:
+                      print(f"RSS fetch warning: {e}")
 
               all_keywords = []
               for c in CAMPAIGN_MATRIX:
                   all_keywords.extend(c["keywords"])
 
               candidates = []
-              for entry in feed.entries:
+              seen_ids = set()
+              for entry in entries:
                   talk_id = entry.get("id", entry.get("link", ""))
                   title = entry.get("title", "Mindset & Future Tech")
                   summary = entry.get("summary", "")
 
-                  if not talk_id or talk_id in used_talks:
+                  if not talk_id or talk_id in used_talks or talk_id in seen_ids:
                       continue
 
                   mp4_url = None
                   for link in entry.get("links", []):
                       href = link.get("href", "")
-                      if ".mp4" in href and ("1080" in href or "720" in href or "480" in href or "download.ted.com" in href):
+                      if ".mp4" in href:
                           mp4_url = href
                           break
                   if not mp4_url and "enclosures" in entry:
@@ -193,6 +218,7 @@ jobs:
                   if not mp4_url:
                       continue
 
+                  seen_ids.add(talk_id)
                   combined = (title + " " + summary).lower()
                   score = sum(2 for kw in set(all_keywords) if kw in combined)
                   candidates.append({
@@ -203,31 +229,56 @@ jobs:
                   })
 
               candidates.sort(key=lambda x: x["score"], reverse=True)
+              print(f"Found {len(candidates)} valid HD talk candidates.")
+              return candidates
 
-              selected = []
-              seen_speakers = set()
-              for c in candidates:
-                  speaker_hint = c["title"].split(":")[-1].strip().lower() if ":" in c["title"] else c["title"][:20].lower()
-                  if speaker_hint in seen_speakers:
-                      continue
-                  seen_speakers.add(speaker_hint)
-                  selected.append(c)
-                  if len(selected) >= count:
-                      break
+          def get_video_duration(path):
+              cmd = [
+                  "ffprobe", "-v", "error",
+                  "-show_entries", "format=duration",
+                  "-of", "default=noprint_wrappers=1:nokey=1",
+                  path
+              ]
+              res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+              try:
+                  return float(res.stdout.strip())
+              except Exception:
+                  return 0.0
 
-              return selected
+          def download_and_extract_window(mp4_url, raw_clip_path, duration_sec=52):
+              temp_source = "temp_full_source.mp4"
+              if os.path.exists(temp_source):
+                  os.remove(temp_source)
 
-          def download_clip_window(mp4_url, out_path, start_sec=75, duration_sec=52):
+              print(f"Downloading video stream from: {mp4_url[:65]}...")
+              with requests.get(mp4_url, headers=HEADERS, stream=True, timeout=60, allow_redirects=True) as r:
+                  r.raise_for_status()
+                  with open(temp_source, "wb") as f:
+                      for chunk in r.iter_content(chunk_size=1024 * 512):
+                          if chunk:
+                              f.write(chunk)
+
+              total_dur = get_video_duration(temp_source)
+              print(f"Downloaded source duration: {total_dur:.1f}s")
+              if total_dur < 130:
+                  os.remove(temp_source)
+                  raise ValueError("Source talk is too short (<130s), skipping.")
+
+              max_start = min(160, int(total_dur - duration_sec - 15))
+              start_sec = random.randint(55, max(60, max_start))
+
               cmd = [
                   "ffmpeg", "-y",
                   "-ss", str(start_sec),
-                  "-i", mp4_url,
+                  "-i", temp_source,
                   "-t", str(duration_sec),
                   "-c:v", "libx264", "-preset", "fast", "-crf", "22",
                   "-c:a", "aac", "-b:a", "128k",
-                  out_path
+                  raw_clip_path
               ]
               subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+              if os.path.exists(temp_source):
+                  os.remove(temp_source)
 
           def find_smart_sentence_end(words, min_dur=28.0, max_dur=47.0, tail_buffer=0.85):
               if not words:
@@ -401,70 +452,90 @@ jobs:
                   f.write(content)
 
           def main():
-              talks = fetch_distinct_talks(count=3)
-              if not talks:
-                  print("No talks found!")
-                  return
+              candidates = fetch_candidate_talks()
+              if not candidates:
+                  print("ERROR: No candidate talks fetched from RSS feeds!")
+                  sys.exit(1)
 
               print("Loading local Faster-Whisper CPU model...")
               whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8")
 
               used_banners_today = set()
+              seen_speakers = set()
               newly_used_talk_ids = []
+              success_count = 0
 
-              for idx, talk in enumerate(talks, start=1):
-                  print(f"\n--- Processing Clip #{idx}: {talk['title']} ---")
-                  raw_mp4 = f"temp_raw_{idx}.mp4"
-                  ass_path = f"temp_subs_{idx}.ass"
+              for talk in candidates:
+                  if success_count >= 3:
+                      break
 
-                  start_offset = random.choice([65, 85, 105, 125])
+                  speaker_hint = talk["title"].split(":")[-1].strip().lower() if ":" in talk["title"] else talk["title"][:20].lower()
+                  if speaker_hint in seen_speakers:
+                      continue
+
+                  clip_num = success_count + 1
+                  print(f"\n--- Attempting Clip #{clip_num} from: {talk['title']} ---")
+                  raw_mp4 = f"temp_raw_{clip_num}.mp4"
+                  ass_path = f"temp_subs_{clip_num}.ass"
+
                   try:
-                      download_clip_window(talk["url"], raw_mp4, start_sec=start_offset, duration_sec=52)
+                      download_and_extract_window(talk["url"], raw_mp4, duration_sec=52)
                   except Exception as e:
-                      print(f"Download failed for talk {idx}: {e}")
+                      print(f"Skipping candidate due to download/duration issue: {e}")
                       continue
 
-                  segments, _ = whisper_model.transcribe(raw_mp4, word_timestamps=True)
-                  all_words = []
-                  for seg in segments:
-                      if seg.words:
-                          for w in seg.words:
-                              all_words.append({"word": w.word, "start": w.start, "end": w.end})
+                  try:
+                      segments, _ = whisper_model.transcribe(raw_mp4, word_timestamps=True)
+                      all_words = []
+                      for seg in segments:
+                          if seg.words:
+                              for w in seg.words:
+                                  all_words.append({"word": w.word, "start": w.start, "end": w.end})
 
-                  if len(all_words) < 12:
-                      print("Not enough speech detected, skipping...")
-                      continue
+                      if len(all_words) < 15:
+                          print("Not enough speech words detected, trying next talk...")
+                          continue
 
-                  # Smart sentence snapping + 0.85s tail buffer
-                  clip_duration = find_smart_sentence_end(all_words, min_dur=28.0, max_dur=47.0, tail_buffer=0.85)
-                  words = [w for w in all_words if float(w["end"]) <= clip_duration]
-                  transcript_text = " ".join(w["word"].strip() for w in words)
+                      clip_duration = find_smart_sentence_end(all_words, min_dur=28.0, max_dur=47.0, tail_buffer=0.85)
+                      words = [w for w in all_words if float(w["end"]) <= clip_duration]
+                      transcript_text = " ".join(w["word"].strip() for w in words)
 
-                  campaign, hook_banner, viral_title = match_best_whop_campaign(
-                      transcript_text, talk["title"], used_banners_today
-                  )
+                      campaign, hook_banner, viral_title = match_best_whop_campaign(
+                          transcript_text, talk["title"], used_banners_today
+                      )
 
-                  build_karaoke_ass(words, ass_path)
+                      build_karaoke_ass(words, ass_path)
 
-                  date_str = datetime.utcnow().strftime("%Y%m%d")
-                  base_name = f"Clip_{idx}_{date_str}"
-                  final_mp4 = os.path.join(OUTPUT_DIR, f"{base_name}.mp4")
-                  promo_txt = os.path.join(OUTPUT_DIR, f"{base_name}_Social_Promo_Kit.txt")
+                      date_str = datetime.utcnow().strftime("%Y%m%d")
+                      base_name = f"Clip_{clip_num}_{date_str}"
+                      final_mp4 = os.path.join(OUTPUT_DIR, f"{base_name}.mp4")
+                      promo_txt = os.path.join(OUTPUT_DIR, f"{base_name}_Social_Promo_Kit.txt")
 
-                  render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4, clip_duration)
-                  write_promo_kit(promo_txt, campaign, viral_title, hook_banner, transcript_text, clip_duration)
+                      render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4, clip_duration)
+                      write_promo_kit(promo_txt, campaign, viral_title, hook_banner, transcript_text, clip_duration)
 
-                  newly_used_talk_ids.append(talk["id"])
-                  print(f"Successfully generated: {final_mp4} ({clip_duration}s) -> Matched: {campaign['whop_search_primary']}")
-
-                  for tmp in [raw_mp4, ass_path]:
-                      if os.path.exists(tmp):
-                          os.remove(tmp)
+                      if os.path.exists(final_mp4) and os.path.getsize(final_mp4) > 100000:
+                          success_count += 1
+                          seen_speakers.add(speaker_hint)
+                          newly_used_talk_ids.append(talk["id"])
+                          print(f"✅ Successfully built {final_mp4} ({clip_duration}s) | Campaign: {campaign['whop_search_primary']}")
+                  except Exception as e:
+                      print(f"Render error on candidate: {e}")
+                  finally:
+                      for tmp in [raw_mp4, ass_path]:
+                          if os.path.exists(tmp):
+                              os.remove(tmp)
 
               if newly_used_talk_ids:
                   with open(HISTORY_FILE, "a", encoding="utf-8") as f:
                       for tid in newly_used_talk_ids:
                           f.write(tid + "\n")
+
+              if success_count == 0:
+                  print("CRITICAL ERROR: 0 clips were generated!")
+                  sys.exit(1)
+
+              print(f"\n🎉 Batch complete! Generated {success_count} studio clips.")
 
           if __name__ == "__main__":
               main()
@@ -476,6 +547,6 @@ jobs:
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Whop Factory Bot"
-          git add Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Auto-generate 3 campaign-matched viral clips + Whop Action Cards"
+          git add -A Ready_To_Publish/
+          git diff --staged --quiet || git commit -m "Clean old folders & generate 3 fresh campaign-matched clips"
           git push

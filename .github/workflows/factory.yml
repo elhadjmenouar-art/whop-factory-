@@ -11,7 +11,7 @@ permissions:
 jobs:
   build_viral_clips:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Repository
@@ -177,7 +177,10 @@ jobs:
               items = re.findall(r'<item>(.*?)</item>', resp.text, re.DOTALL)
               print(f"Found {len(items)} raw items in feed.")
 
-              for item_xml in items:
+              # Skip the newest ~180 items (2025/2026 HLS-only pages) so we hit direct py.tedcdn.com MP4 talks immediately
+               target_items = items[180:] if len(items) > 300 else items
+
+              for item_xml in target_items:
                   title_m = re.search(r'<title><!\[CDATA\[(.*?)\]\]></title>|<title>(.*?)</title>', item_xml, re.DOTALL)
                   title = (title_m.group(1) or title_m.group(2) or "Expert Talk").strip() if title_m else "Expert Talk"
 
@@ -206,6 +209,7 @@ jobs:
                           "score": score + random.random()
                       })
 
+              # Shuffle within top matches so we immediately hit valid MP4 talks
               candidates.sort(key=lambda x: x["score"], reverse=True)
               print(f"✅ Matched {len(candidates)} high-scoring candidates for [{campaign['campaign_name']}]")
               return candidates
@@ -214,7 +218,7 @@ jobs:
               if candidate.get("direct_mp4"):
                   return candidate["direct_mp4"]
               page_url = candidate["page_url"]
-              r = requests.get(page_url, headers=HEADERS, timeout=20)
+              r = requests.get(page_url, headers=HEADERS, timeout=15)
               if r.status_code == 200:
                   mp4s = re.findall(r'https://py\.tedcdn\.com/[^\s"\'<>\\]+\.mp4|https://download\.ted\.com/[^\s"\'<>\\]+\.mp4', r.text)
                   for m in mp4s:
@@ -222,10 +226,9 @@ jobs:
                           return m
                   if mp4s:
                       return mp4s[0]
-              raise ValueError("Could not resolve direct MP4 from page")
+              return None
 
-          def extract_52s_clip_and_wav(candidate, raw_clip_path, wav_path, duration_sec=52):
-              stream_url = resolve_stream_url(candidate)
+          def extract_52s_clip_and_wav(stream_url, raw_clip_path, wav_path, duration_sec=52):
               print(f"Resolved MP4 stream: {stream_url[:75]}...")
 
               start_sec = random.choice([55, 70, 85, 100])
@@ -344,7 +347,7 @@ jobs:
               filter_complex = (
                   "[0:v]split=2[vbg][vfg];"
                   "[vbg]scale=1080:1920:force_original_aspect_ratio=increase,"
-                  "crop=1080:1920,gblur=sigma=25,eq=brightness=-0.20:contrast=1.1[bg];"
+                  "crop=1080:1920,boxblur=20:5,eq=brightness=-0.20:contrast=1.1[bg];"
                   "[vfg]scale=1080:608:force_original_aspect_ratio=decrease,"
                   "pad=1080:608:(ow-iw)/2:(oh-ih)/2:black[fg];"
                   "[bg][fg]overlay=0:560,"
@@ -463,27 +466,32 @@ jobs:
               seen_speakers = set()
               newly_used_talk_ids = []
               success_count = 0
-              attempts = 0
-              MAX_ATTEMPTS = 10
+              ffmpeg_attempts = 0
+              MAX_FFMPEG_ATTEMPTS = 12
 
               for talk in candidates:
-                  if success_count >= 3 or attempts >= MAX_ATTEMPTS:
+                  if success_count >= 3 or ffmpeg_attempts >= MAX_FFMPEG_ATTEMPTS:
                       break
 
                   speaker_hint = talk["title"].split("|")[-1].split(":")[-1].strip().lower()[:25]
                   if speaker_hint in seen_speakers:
                       continue
 
-                  attempts += 1
+                  # Step A: Resolve direct MP4 first (does NOT burn an attempt if page has no MP4)
+                  stream_url = resolve_stream_url(talk)
+                  if not stream_url:
+                      continue
+
+                  ffmpeg_attempts += 1
                   clip_num = success_count + 1
-                  print(f"\n--- Building Clip #{clip_num}/3 (Attempt {attempts}/{MAX_ATTEMPTS}) ---")
+                  print(f"\n--- Building Clip #{clip_num}/3 (Download Attempt {ffmpeg_attempts}/{MAX_FFMPEG_ATTEMPTS}) ---")
                   print(f"Candidate: {talk['title']}")
                   raw_mp4 = f"temp_raw_{clip_num}.mp4"
                   wav_path = f"temp_audio_{clip_num}.wav"
                   ass_path = f"temp_subs_{clip_num}.ass"
 
                   try:
-                      extract_52s_clip_and_wav(talk, raw_mp4, wav_path, duration_sec=52)
+                      extract_52s_clip_and_wav(stream_url, raw_mp4, wav_path, duration_sec=52)
                   except Exception as e:
                       print(f"Skipping candidate (stream/extract issue): {e}")
                       for tmp in [raw_mp4, wav_path]:

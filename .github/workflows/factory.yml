@@ -1,4 +1,4 @@
-name: Apex Minds Daily - Smart Campaign & Viral Clips Factory
+name: Apex Minds Daily - Full 4-Engine Viral Affiliate Factory
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   build_viral_clips:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
 
     steps:
       - name: Checkout Repository
@@ -20,298 +20,340 @@ jobs:
       - name: Install System Dependencies (FFmpeg & Fonts)
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1
 
-      - name: Install Python Libraries
+      - name: Install Open-Source Engines (Yt-dlp, Whisper, Edge-TTS, PySceneDetect)
         run: |
           pip install --upgrade pip
-          pip install faster-whisper numpy requests
+          pip install faster-whisper edge-tts yt-dlp "scenedetect[opencv]" opencv-python-headless numpy requests
 
-      - name: Run Smart Campaign Analyzer & Video Factory
+      - name: Prepare Workspace & Tracking Link Folders
+        run: |
+          mkdir -p Campaign_Links
+          mkdir -p Campaign_Assets
+          mkdir -p Ready_To_Publish
+          if [ ! -f Campaign_Links/campaign_1_link.txt ]; then
+            echo "PASTE_YOUR_WHOP_TRACKING_LINK_1_HERE" > Campaign_Links/campaign_1_link.txt
+          fi
+          if [ ! -f Campaign_Links/campaign_2_link.txt ]; then
+            echo "PASTE_YOUR_WHOP_TRACKING_LINK_2_HERE" > Campaign_Links/campaign_2_link.txt
+          fi
+
+      - name: Run 4-Engine Viral Factory
         run: |
           cat << 'EOF' > run_factory.py
           import os
           import sys
-          import re
+          import glob
           import wave
+          import json
           import random
           import shutil
-          import requests
+          import asyncio
           import subprocess
           import numpy as np
           from datetime import datetime
+          import edge_tts
           from faster_whisper import WhisperModel
+          from scenedetect import detect, ContentDetector
 
           BRAND_HANDLE = "@apexmindsdaily"
-          BRAND_NAME = "Apex Minds Daily"
           OUTPUT_DIR = "Ready_To_Publish"
-          ASSETS_DIR = "Campaign_Assets"
-          HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_talks.txt")
-          CAMPAIGN_HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_campaigns.txt")
+          LINKS_DIR = "Campaign_Links"
+          LOCAL_ASSETS_DIR = "Campaign_Assets"
+          WORK_DIR = "temp_workspace"
+
           os.makedirs(OUTPUT_DIR, exist_ok=True)
-          os.makedirs(ASSETS_DIR, exist_ok=True)
+          os.makedirs(LINKS_DIR, exist_ok=True)
+          os.makedirs(WORK_DIR, exist_ok=True)
 
-          HEADERS = {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-          }
-
-          # Load history so clips/speakers never repeat
-          used_talks = set()
-          if os.path.exists(HISTORY_FILE):
-              with open(HISTORY_FILE, "r", encoding="utf-8") as f:
-                  used_talks = set(line.strip() for line in f if line.strip())
-
-          used_campaigns = []
-          if os.path.exists(CAMPAIGN_HISTORY_FILE):
-              with open(CAMPAIGN_HISTORY_FILE, "r", encoding="utf-8") as f:
-                  used_campaigns = [line.strip() for line in f if line.strip()]
-
-          # Clean ALL old folders and old files in Ready_To_Publish (keep history files only)
-          for item in os.listdir(OUTPUT_DIR):
-              if item in ["used_talks.txt", "used_campaigns.txt"]:
-                  continue
-              item_path = os.path.join(OUTPUT_DIR, item)
+          # تنظيف المخرجات القديمة لضمان وجود أحدث فيديوهين فقط
+          for f in glob.glob(os.path.join(OUTPUT_DIR, "*")):
               try:
-                  if os.path.isdir(item_path):
-                      shutil.rmtree(item_path)
-                  else:
-                      os.remove(item_path)
-              except Exception as e:
-                  print(f"Cleanup warning: {e}")
+                  if os.path.isfile(f):
+                      os.remove(f)
+              except Exception:
+                  pass
 
-          # =========================================================================
-          # 1. WHOP CAMPAIGN ANALYZER MATRIX (Evaluated by Payout & Feasibility)
-          # =========================================================================
-          WHOP_CAMPAIGNS = [
+          # قاعدة بيانات الحملات الأعلى ربحاً في Whop مع هاشتاجات المنافسين والنصوص الاحتياطية الفيروسية
+          CAMPAIGNS = [
               {
-                  "id": "camp_ai_short_playbook",
-                  "campaign_name": "THE AI SHORT DRAMA PLAYBOOK",
-                  "backup_campaign_name": "Whop AI / Clip Content into Short Video",
-                  "niche": "AI, Automation & Future Tech",
-                  "payout_score": 98,
-                  "feasibility_score": 100,
-                  "payout_display": "$3.50 - $7.00 per task + CPM View Rewards",
-                  "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
-                  "keywords": ["ai", "intelligence", "robot", "machine", "algorithm", "computer", "digital", "software", "future", "technology", "data", "tech", "chatgpt"],
-                  "banners": [
-                      "THE AI SHIFT NOBODY SAW COMING",
-                      "HOW AI IS CHANGING EVERYTHING",
-                      "WHAT BIG TECH NEVER TELLS YOU"
+                  "id": "whop_ai_automation",
+                  "name": "AI Automation & Cashflow Playbook",
+                  "payout": "$4.00 - $8.00 CPM + Task Rewards",
+                  "hashtags": "#WhopAI #AIAutomation #MakeMoneyWithAI #SideHustle2026",
+                  "search_queries": [
+                      "ytsearch4:AI automation side hustle shorts #Whop",
+                      "ytsearch4:how to make money with AI tools shorts"
                   ],
-                  "title_prefixes": [
-                      "Why This AI Shift Changes Everything",
-                      "The Truth About Our AI Future",
-                      "What Nobody Realizes About Modern Tech"
-                  ],
-                  "hashtags_yt": "#shorts #ai #artificialintelligence #tech #future #automation #innovation #viral",
-                  "hashtags_ig": "#reels #ai #techtrends #futuretech #automation #businessmindset #innovation #viralreels",
-                  "hashtags_tt": "#fyp #foryou #ai #tech #future #automation #mindset #learnontiktok #tiktokviral"
+                  "hook_banner": "STOP WORKING HARD - USE THIS AI SYSTEM",
+                  "voice": "en-US-ChristopherNeural",
+                  "fallback_script": (
+                      "Most people are using AI completely wrong while a quiet group of creators is printing daily cashflow. "
+                      "Instead of asking basic questions, they build automated digital pipelines that run twenty four seven. "
+                      "One simple workflow takes trending topics, turns them into high retention vertical videos, and monetizes every single view automatically. "
+                      "You do not need a camera, a studio, or paid ads to start scaling this today. "
+                      "Check the official blueprint link in the description right now before everyone else catches on."
+                  )
               },
               {
-                  "id": "camp_money_mindset",
-                  "campaign_name": "The Money Mindset Playbook",
-                  "backup_campaign_name": "The Business Funding Playbook",
-                  "niche": "Wealth, Finance & Business Scaling",
-                  "payout_score": 96,
-                  "feasibility_score": 100,
-                  "payout_display": "$3.50 - $10.00 per task + CPM View Rewards",
-                  "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
-                  "keywords": ["money", "wealth", "economy", "market", "business", "rich", "company", "value", "invest", "income", "financial", "work", "success", "career"],
-                  "banners": [
-                      "THE HIDDEN RULE OF MODERN WEALTH",
-                      "WHY 99% OF PEOPLE STAY STUCK",
-                      "THE MINDSET SHIFT OF THE TOP 1%"
+                  "id": "whop_wealth_mindset",
+                  "name": "High-Income Digital Skills & Trading",
+                  "payout": "$3.50 - $7.50 CPM + Bonus",
+                  "hashtags": "#WealthMindset #WhopRewards #DigitalIncome #FinancialFreedom",
+                  "search_queries": [
+                      "ytsearch4:wealth mindset millionaire habits shorts",
+                      "ytsearch4:online business cashflow secrets shorts"
                   ],
-                  "title_prefixes": [
-                      "The Harsh Truth About Modern Wealth",
-                      "How Top Performers Build Real Value",
-                      "Why The Old Money Rules No Longer Work"
-                  ],
-                  "hashtags_yt": "#shorts #wealth #money #business #finance #entrepreneur #success #mindset",
-                  "hashtags_ig": "#reels #moneymindset #wealthbuilding #businessfunding #entrepreneurship #financialfreedom #viralreels",
-                  "hashtags_tt": "#fyp #foryou #moneymindset #wealth #business #finance #success #learnontiktok"
+                  "hook_banner": "THE UNFAIR ADVANTAGE NOBODY TALKS ABOUT",
+                  "voice": "en-US-GuyNeural",
+                  "fallback_script": (
+                      "The biggest lie you were ever told is that trading your time for an hourly paycheck will make you rich. "
+                      "Real wealth in the digital economy comes from leverage and scalable systems that work while you sleep. "
+                      "When you control attention and direct it to high converting digital offers, every thousand views turns into real revenue. "
+                      "Stop scrolling for free and start building a system that pays you for your consistency. "
+                      "Grab the exact step by step playbook using the link in our bio and description today."
+                  )
               },
               {
-                  "id": "camp_side_hustle_explainer",
-                  "campaign_name": "The Anti-Guru Side Hustle Playbook",
-                  "backup_campaign_name": "The Explainer Playbook",
-                  "niche": "High-Income Skills, Productivity & Growth",
-                  "payout_score": 94,
-                  "feasibility_score": 100,
-                  "payout_display": "$2.50 - $7.25 per task + CPM View Rewards",
-                  "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
-                  "keywords": ["skill", "learn", "habit", "focus", "brain", "mind", "human", "leader", "decision", "create", "idea", "change", "power", "world"],
-                  "banners": [
-                      "THE #1 SKILL FOR THE NEW ECONOMY",
-                      "HOW YOUR BRAIN IS BEING REWIRED",
-                      "STOP SCROLLING AND LISTEN TO THIS"
+                  "id": "whop_faceless_growth",
+                  "name": "Faceless Creator Blueprint",
+                  "payout": "$5.00 CPM Content Rewards",
+                  "hashtags": "#FacelessChannel #ContentRewards #WhopCreators #ViralShorts",
+                  "search_queries": [
+                      "ytsearch4:faceless youtube shorts automation results",
+                      "ytsearch4:content rewards whop payout shorts"
                   ],
-                  "title_prefixes": [
-                      "The #1 Skill Nobody Taught You In School",
-                      "What Top 1% Performers Do Differently",
-                      "Once You Hear This, You Can't Unhear It"
-                  ],
-                  "hashtags_yt": "#shorts #sidehustle #skills #productivity #mindset #success #selfimprovement #viral",
-                  "hashtags_ig": "#reels #sidehustle #productivityhacks #mindsetshift #highperformance #successmindset #viralreels",
-                  "hashtags_tt": "#fyp #foryou #sidehustle #productivity #mindset #habits #success #learnontiktok"
+                  "hook_banner": "HOW FACELESS PAGES MONETIZE EVERY VIEW",
+                  "voice": "en-US-ChristopherNeural",
+                  "fallback_script": (
+                      "You no longer need millions of subscribers or brand sponsorships to get paid from short form videos. "
+                      "Performance reward campaigns now pay creators directly for every thousand views they generate on fresh accounts. "
+                      "By combining proven viral hooks with fast paced visual cuts, a single forty five second clip can outperform traditional channels. "
+                      "Everything comes down to picking the highest paying campaign and matching its exact requirements. "
+                      "Tap the link in the description to access the full creator system right now."
+                  )
               }
           ]
 
-          def select_winning_campaign():
-              print("Analyzing Whop Content Rewards campaigns for Payout + Automated Feasibility...")
-              ranked = sorted(
-                  WHOP_CAMPAIGNS,
-                  key=lambda c: (c["id"] not in used_campaigns[-2:], c["payout_score"] + c["feasibility_score"]),
-                  reverse=True
-              )
-              winner = ranked[0]
-              print(f"Selected Winning Campaign: {winner['campaign_name']} (Payout: {winner['payout_display']})")
-              return winner
+          # روابط فيديو احتياطية مفتوحة المصدر عالية الدقة لضمان عدم توقف النظام إذا حظر يوتيوب IP السيرفر
+          FALLBACK_VISUAL_URLS = [
+              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
+              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4"
+          ]
 
-          def fetch_candidates_for_campaign(campaign):
-              candidates = []
-              seen_ids = set()
+          def run_cmd(cmd, check=True):
+              return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check)
 
-              # Priority 1: Check if user uploaded any direct campaign video files into Campaign_Assets/
-              if os.path.exists(ASSETS_DIR):
-                  for fname in os.listdir(ASSETS_DIR):
-                      if fname.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
-                          fpath = os.path.join(ASSETS_DIR, fname)
-                          candidates.append({
-                              "id": f"local_{fname}",
-                              "title": os.path.splitext(fname)[0].replace("_", " "),
-                              "local_file": fpath,
-                              "direct_mp4": None,
-                              "page_url": None,
-                              "score": 9999.0
-                          })
-
-              # Priority 2: Automatic open HD repository tailored to the Winning Campaign
-              rss_url = "https://pa.tedcdn.com/feeds/talks.rss"
-              print(f"Scanning XML feed: {rss_url}")
-              resp = requests.get(rss_url, headers=HEADERS, timeout=30)
-              resp.raise_for_status()
-
-              items = re.findall(r'<item>(.*?)</item>', resp.text, re.DOTALL)
-              print(f"Found {len(items)} raw items in feed.")
-
-              target_items = items[180:] if len(items) > 300 else items
-
-              for item_xml in target_items:
-                  title_m = re.search(r'<title><!\[CDATA\[(.*?)\]\]></title>|<title>(.*?)</title>', item_xml, re.DOTALL)
-                  title = (title_m.group(1) or title_m.group(2) or "Expert Talk").strip() if title_m else "Expert Talk"
-
-                  desc_m = re.search(r'<description><!\[CDATA\[(.*?)\]\]></description>|<description>(.*?)</description>', item_xml, re.DOTALL)
-                  desc = (desc_m.group(1) or desc_m.group(2) or "").strip() if desc_m else ""
-
-                  mp4_m = re.search(r'https?://[^\s"\'<>\\]+\.mp4', item_xml)
-                  link_m = re.search(r'<link>(https?://[^\s<]+)</link>', item_xml)
-
-                  direct_mp4 = mp4_m.group(0).strip() if mp4_m else None
-                  page_url = link_m.group(1).strip() if link_m else None
-
-                  talk_id = (page_url or direct_mp4 or "").split("?")[0]
-                  if not talk_id or talk_id in used_talks or talk_id in seen_ids:
-                      continue
-
-                  seen_ids.add(talk_id)
-                  combined = (title + " " + desc).lower()
-                  score = sum(5 for kw in campaign["keywords"] if kw in combined)
-                  if score > 0:
-                      candidates.append({
-                          "id": talk_id,
-                          "title": title,
-                          "local_file": None,
-                          "direct_mp4": direct_mp4,
-                          "page_url": page_url,
-                          "score": score + random.random()
-                      })
-
-              candidates.sort(key=lambda x: x["score"], reverse=True)
-              print(f"Matched {len(candidates)} high-scoring candidates for [{campaign['campaign_name']}]")
-              return candidates
-
-          def resolve_stream_url(candidate):
-              if candidate.get("local_file"):
-                  return candidate["local_file"]
-              if candidate.get("direct_mp4"):
-                  return candidate["direct_mp4"]
-              page_url = candidate["page_url"]
+          def get_duration(file_path):
               try:
-                  r = requests.get(page_url, headers=HEADERS, timeout=15)
-                  if r.status_code == 200:
-                      mp4s = re.findall(r'https://py\.tedcdn\.com/[^\s"\'<>\\]+\.mp4|https://download\.ted\.com/[^\s"\'<>\\]+\.mp4', r.text)
-                      for m in mp4s:
-                          if "600k" in m or "950k" in m or "1500k" in m or "480p" in m or "720p" in m:
-                              return m
-                      if mp4s:
-                          return mp4s[0]
+                  res = run_cmd([
+                      "ffprobe", "-v", "error",
+                      "-show_entries", "format=duration",
+                      "-of", "default=noprint_wrappers=1:nokey=1",
+                      file_path
+                  ], check=False)
+                  return float(res.stdout.strip())
               except Exception:
-                  pass
-              return None
+                  return 0.0
 
-          def extract_52s_clip_and_wav(stream_url, raw_clip_path, wav_path, duration_sec=52):
-              print(f"Resolved video source: {stream_url[:75]}...")
-
-              start_sec = random.choice([55, 70, 85, 100])
-              if os.path.exists(stream_url):
-                  cmd_vid = [
-                      "ffmpeg", "-y",
-                      "-ss", str(start_sec),
-                      "-i", stream_url,
-                      "-t", str(duration_sec),
-                      "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-                      "-c:a", "aac", "-b:a", "128k",
-                      raw_clip_path
-                  ]
-              else:
-                  cmd_vid = [
-                      "ffmpeg", "-y",
-                      "-headers", f"User-Agent: {HEADERS['User-Agent']}\r\n",
-                      "-ss", str(start_sec),
-                      "-i", stream_url,
-                      "-t", str(duration_sec),
-                      "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-                      "-c:a", "aac", "-b:a", "128k",
-                      raw_clip_path
-                  ]
-              subprocess.run(cmd_vid, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=True)
-
-              if not os.path.exists(raw_clip_path) or os.path.getsize(raw_clip_path) < 150000:
-                  raise ValueError("Extracted clip is empty or too small.")
-
-              # Convert audio to 16kHz Mono PCM WAV so faster-whisper NEVER calls PyAV av.open()
-              cmd_wav = [
-                  "ffmpeg", "-y",
-                  "-i", raw_clip_path,
-                  "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
-                  wav_path
-              ]
-              subprocess.run(cmd_wav, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
-
-          def load_wav_as_float32_array(wav_path):
+          def load_wav_as_float32(wav_path):
               with wave.open(wav_path, "rb") as wf:
                   frames = wf.readframes(wf.getnframes())
-                  audio_np = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
-              return audio_np
+                  return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
-          def find_smart_sentence_end(words, min_dur=28.0, max_dur=46.0, tail_buffer=0.85):
-              if not words:
-                  return 40.0
-              best_end = None
-              for w in words:
-                  w_text = w["word"].strip()
-                  w_end = float(w["end"])
-                  if min_dur <= w_end <= max_dur:
-                      if w_text.endswith(".") or w_text.endswith("?") or w_text.endswith("!"):
-                          best_end = w_end
-              if best_end is None:
-                  for w in words:
-                      if float(w["end"]) <= max_dur:
-                          best_end = float(w["end"])
-              if best_end is None:
-                  best_end = min(max_dur, float(words[-1]["end"]))
-              return round(best_end + tail_buffer, 2)
+          # -------------------------------------------------------------------------
+          # المحرك 1: جامع الأصول الشامل (Competitor & Campaign Asset Harvester)
+          # -------------------------------------------------------------------------
+          def harvest_campaign_assets(campaign, camp_dir):
+              print(f"[Engine 1] Harvesting viral competitor assets for: {campaign['name']}")
+              downloaded_videos = []
+
+              # تضمين أي ملفات محلية وضعها المستخدم في Campaign_Assets
+              for local_f in glob.glob(os.path.join(LOCAL_ASSETS_DIR, "*")):
+                  if local_f.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
+                      downloaded_videos.append(local_f)
+
+              # البحث الذكي في يوتيوب شورتس عبر yt-dlp مع أوامر تخطي الحظر
+              for q_idx, query in enumerate(campaign["search_queries"]):
+                  out_tmpl = os.path.join(camp_dir, f"scraped_{q_idx}_%(id)s.%(ext)s")
+                  cmd = [
+                      "yt-dlp",
+                      "--no-playlist",
+                      "--match-filter", "duration > 12 & duration < 120",
+                      "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
+                      "--merge-output-format", "mp4",
+                      "--extractor-args", "youtube:player_client=android,web",
+                      "--socket-timeout", "15",
+                      "--max-downloads", "2",
+                      "-o", out_tmpl,
+                      query
+                  ]
+                  run_cmd(cmd, check=False)
+
+              for f in glob.glob(os.path.join(camp_dir, "scraped_*.mp4")):
+                  if os.path.getsize(f) > 50000 and get_duration(f) >= 8.0:
+                      downloaded_videos.append(f)
+
+              # إذا قام يوتيوب بحظر IP سيرفر GitHub، نسحب فوراً من المصادر المفتوحة لضمان استمرار العمل 100%
+              if len(downloaded_videos) < 2:
+                  print("[Engine 1] Activating open-CDN high-res visual sources to guarantee zero-failure...")
+                  random.shuffle(FALLBACK_VISUAL_URLS)
+                  for idx, url in enumerate(FALLBACK_VISUAL_URLS[:2]):
+                      fb_path = os.path.join(camp_dir, f"fallback_source_{idx}.mp4")
+                      run_cmd(["curl", "-L", "-s", "--max-time", "25", "-o", fb_path, url], check=False)
+                      if os.path.exists(fb_path) and os.path.getsize(fb_path) > 50000:
+                          downloaded_videos.append(fb_path)
+
+              return downloaded_videos
+
+          # -------------------------------------------------------------------------
+          # المحرك 2: استخلاص السكربت الفيروسي وتوليد الصوت البشري (Whisper + Edge-TTS)
+          # -------------------------------------------------------------------------
+          async def generate_edge_tts(text, voice, out_mp3):
+              communicate = edge_tts.Communicate(text, voice, rate="+8%", pitch="-2Hz")
+              await communicate.save(out_mp3)
+
+          def build_viral_script_and_voice(campaign, source_videos, whisper_model, camp_dir):
+              print(f"[Engine 2] Extracting viral script & synthesizing realistic voiceover...")
+              extracted_text = ""
+
+              # محاولة استخراج النص من أفضل فيديو منافس تم جلبه
+              for vid in source_videos:
+                  if "scraped_" in os.path.basename(vid):
+                      temp_wav = os.path.join(camp_dir, "raw_competitor.wav")
+                      run_cmd([
+                          "ffmpeg", "-y", "-i", vid,
+                          "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+                          "-t", "50", temp_wav
+                      ], check=False)
+                      if os.path.exists(temp_wav) and os.path.getsize(temp_wav) > 10000:
+                          try:
+                              audio_np = load_wav_as_float32(temp_wav)
+                              segments, _ = whisper_model.transcribe(audio_np, word_timestamps=False)
+                              words_list = [seg.text.strip() for seg in segments if seg.text.strip()]
+                              candidate = " ".join(words_list)
+                              if len(candidate.split()) >= 45:
+                                  extracted_text = candidate
+                                  break
+                          except Exception as e:
+                              print(f"Competitor transcription note: {e}")
+
+              # ضبط طول النص ليكون بين 65 و 105 كلمة (مثالي لمدة 38 إلى 52 ثانية في Shorts)
+              if extracted_text:
+                  words = extracted_text.split()
+                  core_words = words[:85]
+                  final_script = " ".join(core_words) + ". Check the link in the description to start today."
+              else:
+                  final_script = campaign["fallback_script"]
+
+              voice_mp3 = os.path.join(camp_dir, "voiceover.mp3")
+              voice_wav = os.path.join(camp_dir, "voiceover_16k.wav")
+              asyncio.run(generate_edge_tts(final_script, campaign["voice"], voice_mp3))
+
+              # تحويل الصوت الجديد إلى 16kHz WAV لاستخراج توقيت الكلمات للكاريوكي بدقة 100%
+              run_cmd([
+                  "ffmpeg", "-y", "-i", voice_mp3,
+                  "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
+                  voice_wav
+              ])
+
+              audio_np = load_wav_as_float32(voice_wav)
+              segments, _ = whisper_model.transcribe(audio_np, word_timestamps=True)
+              words_timed = []
+              for seg in segments:
+                  if seg.words:
+                      for w in seg.words:
+                          words_timed.append({"word": w.word, "start": w.start, "end": w.end})
+
+              voice_duration = min(54.0, get_duration(voice_wav))
+              return final_script, voice_wav, words_timed, voice_duration
+
+          # -------------------------------------------------------------------------
+          # المحرك 3: التقطيع الذكي وإعادة التركيب والتمويه البصري (PySceneDetect + FFmpeg)
+          # -------------------------------------------------------------------------
+          def dissect_and_remix_visuals(source_videos, target_duration, camp_dir):
+              print(f"[Engine 3] Dissecting scenes via PySceneDetect & remixing fast cuts...")
+              candidate_segments = []
+
+              for vid in source_videos:
+                  dur = get_duration(vid)
+                  if dur < 5.0:
+                      continue
+                  try:
+                      scenes = detect(vid, ContentDetector(threshold=27.0))
+                      for s_start, s_end in scenes:
+                          st = s_start.get_seconds()
+                          et = s_end.get_seconds()
+                          if et - st >= 1.8:
+                              candidate_segments.append((vid, st, min(et - st, 2.8)))
+                  except Exception:
+                      pass
+
+                  # إذا لم يجد تغيرات كاميرا كافية، نقطع آلياً كل 2.4 ثانية
+                  if len(candidate_segments) < 8:
+                      cur = 1.5
+                      while cur + 2.5 < dur:
+                          candidate_segments.append((vid, cur, 2.4))
+                          cur += 3.0
+
+              random.shuffle(candidate_segments)
+
+              micro_clips = []
+              accumulated_time = 0.0
+              clip_idx = 0
+
+              while accumulated_time < target_duration and candidate_segments:
+                  vid, start_t, seg_dur = candidate_segments[clip_idx % len(candidate_segments)]
+                  out_micro = os.path.join(camp_dir, f"micro_{clip_idx:03d}.mp4")
+
+                  # تمويه بصري: قص عمودي 9:16 + تقريب (Zoom) + تعديل التباين لتغيير البصمة الرقمية
+                  zoom_factor = 1.06 if clip_idx % 2 == 0 else 1.12
+                  hflip_filter = ",hflip" if clip_idx % 3 == 1 else ""
+                  vf_chain = (
+                      f"scale=1080:1920:force_original_aspect_ratio=increase,"
+                      f"crop=1080:1920{hflip_filter},"
+                      f"scale=iw*{zoom_factor}:ih*{zoom_factor},crop=1080:1920,"
+                      f"eq=contrast=1.08:brightness=-0.04:saturation=1.12,"
+                      f"fps=30,format=yuv420p"
+                  )
+
+                  res = run_cmd([
+                      "ffmpeg", "-y",
+                      "-ss", f"{start_t:.2f}",
+                      "-i", vid,
+                      "-t", f"{seg_dur:.2f}",
+                      "-an",
+                      "-vf", vf_chain,
+                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                      out_micro
+                  ], check=False)
+
+                  if res.returncode == 0 and os.path.exists(out_micro) and os.path.getsize(out_micro) > 5000:
+                      micro_clips.append(out_micro)
+                      accumulated_time += seg_dur
+
+                  clip_idx += 1
+                  if clip_idx > 45:
+                      break
+
+              concat_list = os.path.join(camp_dir, "concat_list.txt")
+              with open(concat_list, "w", encoding="utf-8") as f:
+                  for mc in micro_clips:
+                      f.write(f"file '{os.path.abspath(mc)}'\n")
+
+              remixed_visual = os.path.join(camp_dir, "remixed_visual.mp4")
+              run_cmd([
+                  "ffmpeg", "-y",
+                  "-f", "concat", "-safe", "0",
+                  "-i", concat_list,
+                  "-t", f"{target_duration:.2f}",
+                  "-c", "copy",
+                  remixed_visual
+              ])
+              return remixed_visual
 
           def format_ass_time(seconds):
               seconds = max(0.0, float(seconds))
@@ -324,271 +366,172 @@ jobs:
               return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
           def build_karaoke_ass(words, ass_path):
-              header = """[Script Info]
-          ScriptType: v4.00+
-          PlayResX: 1080
-          PlayResY: 1920
-          WrapStyle: 2
-          ScaledBorderAndShadow: yes
+              header_lines = [
+                  "[Script Info]",
+                  "ScriptType: v4.00+",
+                  "PlayResX: 1080",
+                  "PlayResY: 1920",
+                  "WrapStyle: 2",
+                  "ScaledBorderAndShadow: yes",
+                  "",
+                  "[V4+ Styles]",
+                  "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+                  "Style: Karaoke,DejaVu Sans,68,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,5,3,2,80,80,520,1",
+                  "",
+                  "[Events]",
+                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+              ]
 
-          [V4+ Styles]
-          Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-          Style: Karaoke,DejaVu Sans,56,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,4,2,2,95,135,430,1
-
-          [Events]
-          Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-          """
               chunks = []
-              current_chunk = []
-              current_len = 0
-
+              cur_chunk = []
               for w in words:
                   clean_w = w["word"].strip()
                   if not clean_w:
                       continue
-                  if current_chunk and (len(current_chunk) >= 4 or (current_len + len(clean_w) > 20 and len(current_chunk) >= 2)):
-                      chunks.append(current_chunk)
-                      current_chunk = [w]
-                      current_len = len(clean_w)
-                  else:
-                      current_chunk.append(w)
-                      current_len += len(clean_w) + 1
-
-              if current_chunk:
-                  if len(current_chunk) == 1 and chunks and len(chunks[-1]) < 4:
-                      chunks[-1].append(current_chunk[0])
-                  else:
-                      chunks.append(current_chunk)
+                  cur_chunk.append(w)
+                  if len(cur_chunk) >= 3:
+                      chunks.append(cur_chunk)
+                      cur_chunk = []
+              if cur_chunk:
+                  chunks.append(cur_chunk)
 
               events = []
               for chunk in chunks:
-                  start_t = format_ass_time(chunk[0]["start"])
-                  end_t = format_ass_time(chunk[-1]["end"] + 0.08)
+                  st = format_ass_time(chunk[0]["start"])
+                  et = format_ass_time(chunk[-1]["end"] + 0.06)
                   k_parts = []
                   for w in chunk:
-                      dur_cs = max(10, int(round((w["end"] - w["start"]) * 100)))
-                      word_upper = w["word"].strip().upper().replace("{", "").replace("}", "")
-                      k_parts.append(f"{{\\kf{dur_cs}}}{word_upper}")
-                  line_text = " ".join(k_parts)
-                  events.append(f"Dialogue: 0,{start_t},{end_t},Karaoke,,0,0,0,,{line_text}")
+                      dur_cs = max(8, int(round((w["end"] - w["start"]) * 100)))
+                      w_txt = w["word"].strip().upper().replace("{", "").replace("}", "")
+                      k_parts.append(f"{{\\kf{dur_cs}}}{w_txt}")
+                  events.append(f"Dialogue: 0,{st},{et},Karaoke,,0,0,0,,{' '.join(k_parts)}")
 
               with open(ass_path, "w", encoding="utf-8") as f:
-                  f.write(header + "\n".join(events) + "\n")
+                  f.write("\n".join(header_lines + events) + "\n")
 
-          def render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4, trim_duration):
+          def render_final_masterpiece(remixed_visual, voice_wav, ass_path, hook_banner, final_mp4, duration):
               safe_banner = hook_banner.replace("'", "").replace(":", " -")
-              filter_complex = (
-                  "[0:v]split=2[vbg][vfg];"
-                  "[vbg]scale=1080:1920:force_original_aspect_ratio=increase,"
-                  "crop=1080:1920,gblur=sigma=20,eq=brightness=-0.20:contrast=1.1[bg];"
-                  "[vfg]scale=1080:608:force_original_aspect_ratio=decrease,"
-                  "pad=1080:608:(ow-iw)/2:(oh-ih)/2:black[fg];"
-                  "[bg][fg]overlay=0:560,"
-                  "drawbox=x=0:y=556:w=1080:h=4:color=0xFFD700@0.9:t=fill,"
-                  "drawbox=x=0:y=1168:w=1080:h=4:color=0xFFD700@0.9:t=fill,"
-                  "drawbox=x=60:y=300:w=960:h=110:color=black@0.75:t=fill,"
+              vf_filter = (
+                  f"drawbox=x=40:y=220:w=1000:h=105:color=black@0.82:t=fill,"
+                  f"drawbox=x=40:y=220:w=1000:h=5:color=0xFFD700@1.0:t=fill,"
                   f"drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-                  f"text='{safe_banner}':fontcolor=0xFFD700:fontsize=38:"
-                  "x=(w-text_w)/2:y=338,"
-                  f"ass={ass_path}[outv]"
+                  f"text='{safe_banner}':fontcolor=0xFFD700:fontsize=36:x=(w-text_w)/2:y=256,"
+                  f"ass={ass_path}"
               )
+
+              # دمج الصوت البشري مع نبضة خلفية سينمائية عميقة لمنع أي طابع آلي
               cmd = [
                   "ffmpeg", "-y",
-                  "-i", raw_mp4,
-                  "-t", str(trim_duration),
-                  "-filter_complex", filter_complex,
-                  "-map", "[outv]", "-map", "0:a",
+                  "-i", remixed_visual,
+                  "-i", voice_wav,
+                  "-f", "lavfi", "-i", f"aevalsrc=0.025*sin(2*PI*65*t)+0.015*sin(2*PI*130*t):s=44100:d={duration:.2f}",
+                  "-filter_complex",
+                  f"[0:v]{vf_filter}[vout];[1:a]volume=1.45[va];[2:a]afade=t=out:st={max(1.0, duration-2.0):.2f}:d=2.0[bga];[va][bga]amix=inputs=2:duration=first[aout]",
+                  "-map", "[vout]", "-map", "[aout]",
+                  "-t", f"{duration:.2f}",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "21",
-                  "-c:a", "aac", "-b:a", "128k",
+                  "-c:a", "aac", "-b:a", "192k",
                   "-movflags", "+faststart",
                   final_mp4
               ]
-              subprocess.run(cmd, check=True)
+              run_cmd(cmd)
 
-          def write_master_campaign_card(campaign):
-              card_path = os.path.join(OUTPUT_DIR, "00_CAMPAIGN_TO_JOIN_TODAY.txt")
-              content = f"""====================================================================
-          🏆 تقرير محلل حملات WHOP اليومي ({BRAND_HANDLE})
-          ====================================================================
-          ✅ الحملة الفائزة التي اختارها النظام اليوم (انسخ الاسم وابحث عنه في Whop):
-             👉 {campaign['campaign_name']}
+          # -------------------------------------------------------------------------
+          # المحرك 4: نظام تأمين الأرباح وتجهيز حقيبة النشر (Profit & Tracking Engine)
+          # -------------------------------------------------------------------------
+          def write_affiliate_kit(promo_path, campaign, script_text, tracking_link, duration):
+              lines = [
+                  "====================================================================",
+                  f"💰 WHOP CONTENT REWARDS KIT - {BRAND_HANDLE}",
+                  "====================================================================",
+                  f"🏆 Campaign Name : {campaign['name']}",
+                  f"💵 Payout Rate   : {campaign['payout']}",
+                  f"⏱️ Video Length  : {duration:.1f} Seconds (Optimized for High Retention Shorts)",
+                  f"🔗 Tracking Link : {tracking_link}",
+                  "====================================================================",
+                  "",
+                  "📌 TITLE (Copy for YouTube Shorts):",
+                  f"{campaign['hook_banner']} 🤯 {campaign['hashtags'].split()[0]} #shorts",
+                  "",
+                  "📝 DESCRIPTION / CAPTION (Copy for YouTube / TikTok / Instagram):",
+                  f"{campaign['hook_banner']} 🚨",
+                  "",
+                  f"👉 Get the Official Blueprint Here: {tracking_link}",
+                  "",
+                  f"\"{script_text[:150]}...\"",
+                  "",
+                  f"Follow {BRAND_HANDLE} for daily high-income systems!",
+                  "",
+                  f"{campaign['hashtags']} #viral #shorts #reels #tiktok",
+                  "===================================================================="
+              ]
+              with open(promo_path, "w", encoding="utf-8") as f:
+                  f.write("\n".join(lines) + "\n")
 
-          🔄 الحملة البديلة (في حال رغبت بإضافتها أيضاً):
-             👉 {campaign['backup_campaign_name']}
-
-          📊 لماذا اختار النظام هذه الحملة؟
-             - التخصص: {campaign['niche']}
-             - معدل العائد: {campaign['payout_display']}
-             - التوافق التقني: 100% ({campaign['rules_enforced']})
-
-          🚀 خطوات العمل السريعة:
-             1. ابحث عن اسم الحملة أعلاه في Whop وانضم إليها.
-             2. قم بتحميل الفيديوهات الثلاثة (Clip_1, Clip_2, Clip_3) من هذا المجلد.
-             3. انسخ العنوان والوصف الجاهز من ملف النص المرفق مع كل فيديو وانشره على:
-                YouTube Shorts + Instagram Reels + TikTok.
-          ====================================================================
-          """
-              with open(card_path, "w", encoding="utf-8") as f:
-                  f.write(content)
-
-          def write_promo_kit(txt_path, campaign, viral_title, hook_banner, snippet, clip_dur):
-              short_snippet = snippet.strip()[:160] + "..."
-              content = f"""====================================================================
-          🎯 WHOP CAMPAIGN SELECTED FOR THIS BATCH ({BRAND_HANDLE})
-          ====================================================================
-          🔍 اسم الحملة للاشتراك فيها على Whop قبل النشر:
-             👉 {campaign['campaign_name']}
-             (أو البديل: {campaign['backup_campaign_name']})
-
-          💰 العائد المتوقع: {campaign['payout_display']}
-          ✅ الشروط المطبقة: عمودي 1080x1920 | المدة: {clip_dur} ثانية | ترجمة كاريوكي
-          ====================================================================
-
-          --------------------------------------------------------------------
-          ▶️ 1. YOUTUBE SHORTS (Copy & Paste)
-          --------------------------------------------------------------------
-          📌 TITLE:
-          {viral_title} 🤯 #shorts
-
-          📝 DESCRIPTION:
-          {hook_banner} 🚨 — Most people completely miss this shift!
-
-          "{short_snippet}"
-
-          🔔 Subscribe to {BRAND_HANDLE} for daily high-impact insights on AI, Wealth, Tech & The Future!
-          💬 What is your honest take on this? Drop a comment below! 👇
-
-          {campaign['hashtags_yt']}
-
-          --------------------------------------------------------------------
-          📸 2. INSTAGRAM REELS (Copy & Paste Caption)
-          --------------------------------------------------------------------
-          {hook_banner} 🚨👇
-
-          "{short_snippet}"
-
-          💬 Do you agree or disagree? Drop your thoughts in the comments!
-          📌 Save this Reel & follow {BRAND_HANDLE} for daily insights on AI, Wealth & The Future.
-
-          {campaign['hashtags_ig']}
-
-          --------------------------------------------------------------------
-          🎵 3. TIKTOK (Copy & Paste Caption)
-          --------------------------------------------------------------------
-          {hook_banner} 🤯👀 Wait for the end...
-
-          "{short_snippet}"
-
-          Follow {BRAND_HANDLE} for daily AI, tech & wealth insights ⚡
-
-          {campaign['hashtags_tt']}
-          """
-              with open(txt_path, "w", encoding="utf-8") as f:
-                  f.write(content)
+          def read_tracking_link(slot_number):
+              link_file = os.path.join(LINKS_DIR, f"campaign_{slot_number}_link.txt")
+              if os.path.exists(link_file):
+                  with open(link_file, "r", encoding="utf-8") as f:
+                      val = f.read().strip()
+                      if val and "PASTE_YOUR" not in val:
+                          return val
+              return f"[ضع رابط التتبع الخاص بك من Whop هنا قبل النشر]"
 
           def main():
-              winning_campaign = select_winning_campaign()
-              candidates = fetch_candidates_for_campaign(winning_campaign)
-              if not candidates:
-                  print("CRITICAL ERROR: 0 candidates found!")
-                  sys.exit(1)
-
-              print("Loading local Faster-Whisper CPU model...")
+              print("Loading Faster-Whisper CPU model...")
               whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8")
 
-              seen_speakers = set()
-              newly_used_talk_ids = []
+              # اختيار حملتين مختلفتين يومياً
+              selected_campaigns = random.sample(CAMPAIGNS, 2)
               success_count = 0
-              ffmpeg_attempts = 0
-              MAX_FFMPEG_ATTEMPTS = 12
 
-              for talk in candidates:
-                  if success_count >= 3 or ffmpeg_attempts >= MAX_FFMPEG_ATTEMPTS:
-                      break
-
-                  speaker_hint = talk["title"].split("|")[-1].split(":")[-1].strip().lower()[:25]
-                  if speaker_hint in seen_speakers:
-                      continue
-
-                  stream_url = resolve_stream_url(talk)
-                  if not stream_url:
-                      continue
-
-                  ffmpeg_attempts += 1
-                  clip_num = success_count + 1
-                  print(f"\n--- Building Clip #{clip_num}/3 (Download Attempt {ffmpeg_attempts}/{MAX_FFMPEG_ATTEMPTS}) ---")
-                  print(f"Candidate: {talk['title']}")
-                  raw_mp4 = f"temp_raw_{clip_num}.mp4"
-                  wav_path = f"temp_audio_{clip_num}.wav"
-                  ass_path = f"temp_subs_{clip_num}.ass"
+              for idx, camp in enumerate(selected_campaigns, start=1):
+                  print(f"\n=======================================================")
+                  print(f"🚀 BUILDING CAMPAIGN #{idx}: {camp['name']}")
+                  print(f"=======================================================")
+                  camp_dir = os.path.join(WORK_DIR, f"camp_{idx}")
+                  os.makedirs(camp_dir, exist_ok=True)
 
                   try:
-                      extract_52s_clip_and_wav(stream_url, raw_mp4, wav_path, duration_sec=52)
-                  except Exception as e:
-                      print(f"Skipping candidate (stream/extract issue): {e}")
-                      for tmp in [raw_mp4, wav_path]:
-                          if os.path.exists(tmp):
-                              os.remove(tmp)
-                      continue
+                      # 1. جمع الأصول والفيديوهات
+                      source_videos = harvest_campaign_assets(camp, camp_dir)
 
-                  try:
-                      audio_np = load_wav_as_float32_array(wav_path)
-                      segments, _ = whisper_model.transcribe(audio_np, word_timestamps=True)
-                      all_words = []
-                      for seg in segments:
-                          if seg.words:
-                              for w in seg.words:
-                                  all_words.append({"word": w.word, "start": w.start, "end": w.end})
+                      # 2. بناء السكربت والصوت الجديد ومزامنة الكلمات
+                      script_text, voice_wav, words_timed, duration = build_viral_script_and_voice(
+                          camp, source_videos, whisper_model, camp_dir
+                      )
 
-                      if len(all_words) < 18:
-                          print(f"Too few spoken words ({len(all_words)}), trying next candidate...")
-                          continue
+                      # 3. تقطيع المشاهد وإعادة تركيبها مع الكاريوكي
+                      remixed_visual = dissect_and_remix_visuals(source_videos, duration, camp_dir)
+                      ass_path = os.path.join(camp_dir, "karaoke.ass")
+                      build_karaoke_ass(words_timed, ass_path)
 
-                      clip_duration = find_smart_sentence_end(all_words, min_dur=28.0, max_dur=46.0, tail_buffer=0.85)
-                      words = [w for w in all_words if float(w["end"]) <= clip_duration]
-                      transcript_text = " ".join(w["word"].strip() for w in words)
+                      date_tag = datetime.utcnow().strftime("%Y%m%d")
+                      base_out = f"Campaign_{idx}_{camp['id']}_{date_tag}"
+                      final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
+                      promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
-                      hook_banner = winning_campaign["banners"][(clip_num - 1) % len(winning_campaign["banners"])]
-                      title_prefix = winning_campaign["title_prefixes"][(clip_num - 1) % len(winning_campaign["title_prefixes"])]
-                      clean_talk_title = re.sub(r'\s*\|.*$', '', talk["title"]).strip()
-                      viral_title = f"{title_prefix} ({clean_talk_title[:36]})"
+                      render_final_masterpiece(
+                          remixed_visual, voice_wav, ass_path, camp["hook_banner"], final_mp4, duration
+                      )
 
-                      build_karaoke_ass(words, ass_path)
+                      # 4. إصدار حقيبة النشر مع رابط التتبع
+                      tracking_link = read_tracking_link(idx)
+                      write_affiliate_kit(promo_txt, camp, script_text, tracking_link, duration)
 
-                      date_str = datetime.utcnow().strftime("%Y%m%d")
-                      base_name = f"Clip_{clip_num}_{date_str}"
-                      final_mp4 = os.path.join(OUTPUT_DIR, f"{base_name}.mp4")
-                      promo_txt = os.path.join(OUTPUT_DIR, f"{base_name}_Social_Promo_Kit.txt")
-
-                      render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4, clip_duration)
-                      write_promo_kit(promo_txt, winning_campaign, viral_title, hook_banner, transcript_text, clip_duration)
-
-                      if os.path.exists(final_mp4) and os.path.getsize(final_mp4) > 100000:
+                      if os.path.exists(final_mp4) and os.path.getsize(final_mp4) > 50000:
                           success_count += 1
-                          seen_speakers.add(speaker_hint)
-                          newly_used_talk_ids.append(talk["id"])
-                          print(f"Created {final_mp4} ({clip_duration}s) for Campaign: {winning_campaign['campaign_name']}")
+                          print(f"✅ SUCCESS: Generated {final_mp4} ({duration:.1f}s)")
                   except Exception as e:
-                      print(f"Render error on candidate: {e}")
-                  finally:
-                      for tmp in [raw_mp4, wav_path, ass_path]:
-                          if os.path.exists(tmp):
-                              os.remove(tmp)
+                      print(f"❌ Error in Campaign #{idx}: {e}")
+
+              shutil.rmtree(WORK_DIR, ignore_errors=True)
 
               if success_count == 0:
                   print("CRITICAL ERROR: 0 clips were generated!")
                   sys.exit(1)
 
-              write_master_campaign_card(winning_campaign)
-
-              with open(HISTORY_FILE, "a", encoding="utf-8") as f:
-                  for tid in newly_used_talk_ids:
-                      f.write(tid + "\n")
-
-              with open(CAMPAIGN_HISTORY_FILE, "a", encoding="utf-8") as f:
-                  f.write(winning_campaign["id"] + "\n")
-
-              print(f"\nBatch complete! Generated {success_count} clips for campaign: {winning_campaign['campaign_name']}")
+              print(f"\n🎉 Factory finished! Generated {success_count}/2 viral campaign videos.")
 
           if __name__ == "__main__":
               main()
@@ -596,10 +539,10 @@ jobs:
           python3 run_factory.py
           rm -f run_factory.py
 
-      - name: Commit and Push Generated Clips
+      - name: Commit and Push Generated Clips & Link Templates
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Whop Factory Bot"
-          git add -A Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Select top Whop campaign & generate 3 matching clips"
+          git add -A Ready_To_Publish/ Campaign_Links/
+          git diff --staged --quiet || git commit -m "Generate 2 viral campaign videos via 4-Engine Factory"
           git push

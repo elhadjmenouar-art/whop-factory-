@@ -45,9 +45,11 @@ jobs:
           BRAND_HANDLE = "@apexmindsdaily"
           BRAND_NAME = "Apex Minds Daily"
           OUTPUT_DIR = "Ready_To_Publish"
+          ASSETS_DIR = "Campaign_Assets"
           HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_talks.txt")
           CAMPAIGN_HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_campaigns.txt")
           os.makedirs(OUTPUT_DIR, exist_ok=True)
+          os.makedirs(ASSETS_DIR, exist_ok=True)
 
           HEADERS = {
               "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -163,12 +165,28 @@ jobs:
                   reverse=True
               )
               winner = ranked[0]
-              print(f"✅ Selected Winning Campaign: {winner['campaign_name']} (Payout: {winner['payout_display']})")
+              print(f"Selected Winning Campaign: {winner['campaign_name']} (Payout: {winner['payout_display']})")
               return winner
 
           def fetch_candidates_for_campaign(campaign):
               candidates = []
               seen_ids = set()
+
+              # Priority 1: Check if user uploaded any direct campaign video files into Campaign_Assets/
+              if os.path.exists(ASSETS_DIR):
+                  for fname in os.listdir(ASSETS_DIR):
+                      if fname.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
+                          fpath = os.path.join(ASSETS_DIR, fname)
+                          candidates.append({
+                              "id": f"local_{fname}",
+                              "title": os.path.splitext(fname)[0].replace("_", " "),
+                              "local_file": fpath,
+                              "direct_mp4": None,
+                              "page_url": None,
+                              "score": 9999.0
+                          })
+
+              # Priority 2: Automatic open HD repository tailored to the Winning Campaign
               rss_url = "https://pa.tedcdn.com/feeds/talks.rss"
               print(f"Scanning XML feed: {rss_url}")
               resp = requests.get(rss_url, headers=HEADERS, timeout=30)
@@ -177,8 +195,7 @@ jobs:
               items = re.findall(r'<item>(.*?)</item>', resp.text, re.DOTALL)
               print(f"Found {len(items)} raw items in feed.")
 
-              # Skip the newest ~180 items (2025/2026 HLS-only pages) so we hit direct py.tedcdn.com MP4 talks immediately
-               target_items = items[180:] if len(items) > 300 else items
+              target_items = items[180:] if len(items) > 300 else items
 
               for item_xml in target_items:
                   title_m = re.search(r'<title><!\[CDATA\[(.*?)\]\]></title>|<title>(.*?)</title>', item_xml, re.DOTALL)
@@ -204,44 +221,60 @@ jobs:
                       candidates.append({
                           "id": talk_id,
                           "title": title,
+                          "local_file": None,
                           "direct_mp4": direct_mp4,
                           "page_url": page_url,
                           "score": score + random.random()
                       })
 
-              # Shuffle within top matches so we immediately hit valid MP4 talks
               candidates.sort(key=lambda x: x["score"], reverse=True)
-              print(f"✅ Matched {len(candidates)} high-scoring candidates for [{campaign['campaign_name']}]")
+              print(f"Matched {len(candidates)} high-scoring candidates for [{campaign['campaign_name']}]")
               return candidates
 
           def resolve_stream_url(candidate):
+              if candidate.get("local_file"):
+                  return candidate["local_file"]
               if candidate.get("direct_mp4"):
                   return candidate["direct_mp4"]
               page_url = candidate["page_url"]
-              r = requests.get(page_url, headers=HEADERS, timeout=15)
-              if r.status_code == 200:
-                  mp4s = re.findall(r'https://py\.tedcdn\.com/[^\s"\'<>\\]+\.mp4|https://download\.ted\.com/[^\s"\'<>\\]+\.mp4', r.text)
-                  for m in mp4s:
-                      if "600k" in m or "950k" in m or "1500k" in m or "480p" in m or "720p" in m:
-                          return m
-                  if mp4s:
-                      return mp4s[0]
+              try:
+                  r = requests.get(page_url, headers=HEADERS, timeout=15)
+                  if r.status_code == 200:
+                      mp4s = re.findall(r'https://py\.tedcdn\.com/[^\s"\'<>\\]+\.mp4|https://download\.ted\.com/[^\s"\'<>\\]+\.mp4', r.text)
+                      for m in mp4s:
+                          if "600k" in m or "950k" in m or "1500k" in m or "480p" in m or "720p" in m:
+                              return m
+                      if mp4s:
+                          return mp4s[0]
+              except Exception:
+                  pass
               return None
 
           def extract_52s_clip_and_wav(stream_url, raw_clip_path, wav_path, duration_sec=52):
-              print(f"Resolved MP4 stream: {stream_url[:75]}...")
+              print(f"Resolved video source: {stream_url[:75]}...")
 
               start_sec = random.choice([55, 70, 85, 100])
-              cmd_vid = [
-                  "ffmpeg", "-y",
-                  "-headers", f"User-Agent: {HEADERS['User-Agent']}\r\n",
-                  "-ss", str(start_sec),
-                  "-i", stream_url,
-                  "-t", str(duration_sec),
-                  "-c:v", "libx264", "-preset", "fast", "-crf", "22",
-                  "-c:a", "aac", "-b:a", "128k",
-                  raw_clip_path
-              ]
+              if os.path.exists(stream_url):
+                  cmd_vid = [
+                      "ffmpeg", "-y",
+                      "-ss", str(start_sec),
+                      "-i", stream_url,
+                      "-t", str(duration_sec),
+                      "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                      "-c:a", "aac", "-b:a", "128k",
+                      raw_clip_path
+                  ]
+              else:
+                  cmd_vid = [
+                      "ffmpeg", "-y",
+                      "-headers", f"User-Agent: {HEADERS['User-Agent']}\r\n",
+                      "-ss", str(start_sec),
+                      "-i", stream_url,
+                      "-t", str(duration_sec),
+                      "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                      "-c:a", "aac", "-b:a", "128k",
+                      raw_clip_path
+                  ]
               subprocess.run(cmd_vid, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, check=True)
 
               if not os.path.exists(raw_clip_path) or os.path.getsize(raw_clip_path) < 150000:
@@ -347,7 +380,7 @@ jobs:
               filter_complex = (
                   "[0:v]split=2[vbg][vfg];"
                   "[vbg]scale=1080:1920:force_original_aspect_ratio=increase,"
-                  "crop=1080:1920,boxblur=20:5,eq=brightness=-0.20:contrast=1.1[bg];"
+                  "crop=1080:1920,gblur=sigma=20,eq=brightness=-0.20:contrast=1.1[bg];"
                   "[vfg]scale=1080:608:force_original_aspect_ratio=decrease,"
                   "pad=1080:608:(ow-iw)/2:(oh-ih)/2:black[fg];"
                   "[bg][fg]overlay=0:560,"
@@ -477,7 +510,6 @@ jobs:
                   if speaker_hint in seen_speakers:
                       continue
 
-                  # Step A: Resolve direct MP4 first (does NOT burn an attempt if page has no MP4)
                   stream_url = resolve_stream_url(talk)
                   if not stream_url:
                       continue
@@ -500,7 +532,6 @@ jobs:
                       continue
 
                   try:
-                      # Pass numpy float32 array directly so PyAV av.open() is NEVER called!
                       audio_np = load_wav_as_float32_array(wav_path)
                       segments, _ = whisper_model.transcribe(audio_np, word_timestamps=True)
                       all_words = []
@@ -536,7 +567,7 @@ jobs:
                           success_count += 1
                           seen_speakers.add(speaker_hint)
                           newly_used_talk_ids.append(talk["id"])
-                          print(f"✅ Created {final_mp4} ({clip_duration}s) for Campaign: {winning_campaign['campaign_name']}")
+                          print(f"Created {final_mp4} ({clip_duration}s) for Campaign: {winning_campaign['campaign_name']}")
                   except Exception as e:
                       print(f"Render error on candidate: {e}")
                   finally:
@@ -557,7 +588,7 @@ jobs:
               with open(CAMPAIGN_HISTORY_FILE, "a", encoding="utf-8") as f:
                   f.write(winning_campaign["id"] + "\n")
 
-              print(f"\n🎉 Batch complete! Generated {success_count} clips for campaign: {winning_campaign['campaign_name']}")
+              print(f"\nBatch complete! Generated {success_count} clips for campaign: {winning_campaign['campaign_name']}")
 
           if __name__ == "__main__":
               main()

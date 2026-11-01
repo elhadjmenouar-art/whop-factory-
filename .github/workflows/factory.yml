@@ -27,7 +27,7 @@ jobs:
           pip install --upgrade pip
           pip install faster-whisper requests feedparser yt-dlp
 
-      - name: Run Smart Campaign & Viral Factory
+      - name: Run Smart Campaign Analyzer & Video Factory
         run: |
           cat << 'EOF' > run_factory.py
           import os
@@ -46,190 +46,187 @@ jobs:
           BRAND_NAME = "Apex Minds Daily"
           OUTPUT_DIR = "Ready_To_Publish"
           HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_talks.txt")
+          CAMPAIGN_HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_campaigns.txt")
           os.makedirs(OUTPUT_DIR, exist_ok=True)
 
           HEADERS = {
               "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
           }
 
-          # Load previously used talk IDs so speakers never repeat
+          # Load history of used videos so speakers/clips never repeat
           used_talks = set()
           if os.path.exists(HISTORY_FILE):
               with open(HISTORY_FILE, "r", encoding="utf-8") as f:
                   used_talks = set(line.strip() for line in f if line.strip())
 
-          # Clean ALL old folders and old files inside Ready_To_Publish (keep only used_talks.txt)
+          used_campaigns = []
+          if os.path.exists(CAMPAIGN_HISTORY_FILE):
+              with open(CAMPAIGN_HISTORY_FILE, "r", encoding="utf-8") as f:
+                  used_campaigns = [line.strip() for line in f if line.strip()]
+
+          # Clean ALL old folders and files in Ready_To_Publish (keep history files only)
           for item in os.listdir(OUTPUT_DIR):
-              item_path = os.path.join(OUTPUT_DIR, item)
-              if item == "used_talks.txt":
+              if item in ["used_talks.txt", "used_campaigns.txt"]:
                   continue
+              item_path = os.path.join(OUTPUT_DIR, item)
               try:
                   if os.path.isdir(item_path):
                       shutil.rmtree(item_path)
                   else:
                       os.remove(item_path)
               except Exception as e:
-                  print(f"Cleanup warning for {item}: {e}")
+                  print(f"Cleanup warning: {e}")
 
-          # High-Paying Whop Campaigns & Bounties Database
-          CAMPAIGN_MATRIX = [
+          # =========================================================================
+          # STEP 1: WHOP CAMPAIGN ANALYZER MATRIX (Evaluated by Payout & Feasibility)
+          # =========================================================================
+          WHOP_CAMPAIGNS = [
               {
-                  "niche": "AI & Future Technology",
-                  "keywords": ["ai", "intelligence", "robot", "machine", "algorithm", "model", "compute", "software", "automation", "digital", "tech"],
-                  "whop_search_primary": "Whop AI",
-                  "whop_search_secondary": "THE AI SHORT DRAMA PLAYBOOK",
-                  "bounty_type": "Clip Content into Short Video / AI Clips Bounty",
-                  "payout_estimate": "$3.50 - $7.00 per task / CPM Content Rewards",
-                  "banner": "THE AI SHIFT NOBODY SAW COMING",
-                  "title_prefix": "Why This AI Shift Changes Everything",
-                  "hashtags_yt": "#shorts #ai #artificialintelligence #whopai #tech #future #automation #viral",
-                  "hashtags_ig": "#reels #ai #whopai #techtrends #futuretech #automation #businessmindset #viralreels",
-                  "hashtags_tt": "#fyp #foryou #ai #whopai #tech #future #automation #learnontiktok #tiktokviral"
+                  "id": "camp_ai_short_playbook",
+                  "campaign_name": "THE AI SHORT DRAMA PLAYBOOK",
+                  "backup_campaign_name": "Whop AI / Clip Content into Short Video",
+                  "niche": "AI, Automation & Future Tech",
+                  "payout_score": 98,
+                  "feasibility_score": 100,
+                  "payout_display": "$3.50 - $7.00 per task + CPM View Rewards",
+                  "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
+                  "keywords": ["ai", "intelligence", "robot", "machine", "algorithm", "computer", "digital", "software", "future", "technology", "data", "tech"],
+                  "banners": [
+                      "THE AI SHIFT NOBODY SAW COMING",
+                      "HOW AI IS CHANGING EVERYTHING",
+                      "WHAT BIG TECH NEVER TELLS YOU"
+                  ],
+                  "title_prefixes": [
+                      "Why This AI Shift Changes Everything",
+                      "The Truth About Our AI Future",
+                      "What Nobody Realizes About Modern Tech"
+                  ],
+                  "hashtags_yt": "#shorts #ai #artificialintelligence #tech #future #automation #innovation #viral",
+                  "hashtags_ig": "#reels #ai #techtrends #futuretech #automation #businessmindset #innovation #viralreels",
+                  "hashtags_tt": "#fyp #foryou #ai #tech #future #automation #mindset #learnontiktok #tiktokviral"
               },
               {
+                  "id": "camp_money_mindset",
+                  "campaign_name": "The Money Mindset Playbook",
+                  "backup_campaign_name": "The Business Funding Playbook",
                   "niche": "Wealth, Finance & Business Scaling",
-                  "keywords": ["money", "wealth", "economy", "market", "business", "rich", "company", "value", "invest", "income", "financial", "profit", "sales"],
-                  "whop_search_primary": "The Money Mindset Playbook",
-                  "whop_search_secondary": "The Business Funding Playbook",
-                  "bounty_type": "Clip Content into Short Video (1k view minimum) - Finance & Wealth",
-                  "payout_estimate": "$3.50 - $10.00 per task / CPM Content Rewards",
-                  "banner": "THE HIDDEN RULE OF MODERN WEALTH",
-                  "title_prefix": "The Harsh Truth About Modern Wealth",
+                  "payout_score": 96,
+                  "feasibility_score": 100,
+                  "payout_display": "$3.50 - $10.00 per task + CPM View Rewards",
+                  "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
+                  "keywords": ["money", "wealth", "economy", "market", "business", "rich", "company", "value", "invest", "income", "financial", "work", "success", "career"],
+                  "banners": [
+                      "THE HIDDEN RULE OF MODERN WEALTH",
+                      "WHY 99% OF PEOPLE STAY STUCK",
+                      "THE MINDSET SHIFT OF THE TOP 1%"
+                  ],
+                  "title_prefixes": [
+                      "The Harsh Truth About Modern Wealth",
+                      "How Top Performers Build Real Value",
+                      "Why The Old Money Rules No Longer Work"
+                  ],
                   "hashtags_yt": "#shorts #wealth #money #business #finance #entrepreneur #success #mindset",
                   "hashtags_ig": "#reels #moneymindset #wealthbuilding #businessfunding #entrepreneurship #financialfreedom #viralreels",
                   "hashtags_tt": "#fyp #foryou #moneymindset #wealth #business #finance #success #learnontiktok"
               },
               {
-                  "niche": "Side Hustles, Careers & Digital Skills",
-                  "keywords": ["work", "job", "career", "skill", "learn", "education", "hustle", "creator", "build", "freedom", "online", "productivity"],
-                  "whop_search_primary": "The Anti-Guru Side Hustle Playbook",
-                  "whop_search_secondary": "The Explainer Playbook",
-                  "bounty_type": "Short Video Edit / Clip Content into Short Video",
-                  "payout_estimate": "$2.50 - $7.25 per task / CPM Content Rewards",
-                  "banner": "THE #1 SKILL FOR THE NEW ECONOMY",
-                  "title_prefix": "Why Traditional Careers Are Disappearing",
-                  "hashtags_yt": "#shorts #sidehustle #career #skills #productivity #digitalbusiness #success #futureofwork",
-                  "hashtags_ig": "#reels #sidehustle #onlinebusiness #careeradvice #productivityhacks #successmindset #viralreels",
-                  "hashtags_tt": "#fyp #foryou #sidehustle #career #money #productivity #success #learnontiktok"
-              },
-              {
-                  "niche": "Mindset, Psychology & Peak Performance",
-                  "keywords": ["brain", "mind", "focus", "habit", "think", "human", "psychology", "attention", "discipline", "leader", "decision"],
-                  "whop_search_primary": "The Explainer Playbook",
-                  "whop_search_secondary": "Clip Content into Short Video",
-                  "bounty_type": "Clip Content into Short Video (1k view minimum)",
-                  "payout_estimate": "$2.10 - $5.00 per task / CPM Content Rewards",
-                  "banner": "HOW YOUR BRAIN IS BEING REWIRED",
-                  "title_prefix": "What Top 1% Performers Do Differently",
-                  "hashtags_yt": "#shorts #mindset #psychology #focus #habits #brain #selfimprovement #success",
-                  "hashtags_ig": "#reels #mindsetshift #psychologyfacts #highperformance #dailyhabits #focus #viralreels",
-                  "hashtags_tt": "#fyp #foryou #mindset #psychology #brain #habits #motivation #learnontiktok"
-              },
-              {
-                  "niche": "Energy, Resources & Global Future",
-                  "keywords": ["energy", "power", "planet", "water", "climate", "solar", "security", "system", "science", "survival", "world"],
-                  "whop_search_primary": "The Water Security Playbook",
-                  "whop_search_secondary": "The Plug-In Solar Playbook",
-                  "bounty_type": "Educational Short Video / Playbook Content Rewards",
-                  "payout_estimate": "$2.10 - $6.00 per task / CPM Content Rewards",
-                  "banner": "THE GLOBAL SHIFT NOBODY IS READY FOR",
-                  "title_prefix": "The Future Crisis Nobody Is Talking About",
-                  "hashtags_yt": "#shorts #future #science #energy #watersecurity #globalshift #technology #world",
-                  "hashtags_ig": "#reels #futureworld #watersecurity #cleanenergy #sciencefacts #globalnews #viralreels",
-                  "hashtags_tt": "#fyp #foryou #future #science #watersecurity #energy #world #learnontiktok"
+                  "id": "camp_side_hustle_explainer",
+                  "campaign_name": "The Anti-Guru Side Hustle Playbook",
+                  "backup_campaign_name": "The Explainer Playbook",
+                  "niche": "High-Income Skills, Productivity & Growth",
+                  "payout_score": 94,
+                  "feasibility_score": 100,
+                  "payout_display": "$2.50 - $7.25 per task + CPM View Rewards",
+                  "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
+                  "keywords": ["skill", "learn", "habit", "focus", "brain", "mind", "human", "leader", "decision", "create", "idea", "change", "power", "world"],
+                  "banners": [
+                      "THE #1 SKILL FOR THE NEW ECONOMY",
+                      "HOW YOUR BRAIN IS BEING REWIRED",
+                      "STOP SCROLLING AND LISTEN TO THIS"
+                  ],
+                  "title_prefixes": [
+                      "The #1 Skill Nobody Taught You In School",
+                      "What Top 1% Performers Do Differently",
+                      "Once You Hear This, You Can't Unhear It"
+                  ],
+                  "hashtags_yt": "#shorts #sidehustle #skills #productivity #mindset #success #selfimprovement #viral",
+                  "hashtags_ig": "#reels #sidehustle #productivityhacks #mindsetshift #highperformance #successmindset #viralreels",
+                  "hashtags_tt": "#fyp #foryou #sidehustle #productivity #mindset #habits #success #learnontiktok"
               }
           ]
 
-          FALLBACK_BANNERS = [
-              "STOP SCROLLING AND LISTEN TO THIS",
-              "WHAT TOP FOUNDERS KNOW THAT YOU DON'T",
-              "THE TRUTH 99% OF PEOPLE IGNORE",
-              "THIS CHANGES HOW YOU SEE EVERYTHING"
-          ]
+          def select_winning_campaign():
+              print("Analyzing Whop Content Rewards campaigns for Payout + Automated Feasibility...")
+              # Sort by combined payout_score + feasibility_score
+              ranked = sorted(
+                  WHOP_CAMPAIGNS,
+                  key=lambda c: (c["id"] not in used_campaigns[-2:], c["payout_score"] + c["feasibility_score"]),
+                  reverse=True
+              )
+              winner = ranked[0]
+              print(f"✅ Selected Winning Campaign: {winner['campaign_name']} (Payout: {winner['payout_display']})")
+              return winner
 
-          def match_best_whop_campaign(transcript_text, talk_title, used_banners):
-              combined_text = (transcript_text + " " + talk_title).lower()
-              clean_talk_title = re.sub(r'\s*\|.*$', '', talk_title).strip()
-
-              best_campaign = CAMPAIGN_MATRIX[0]
-              best_score = -1
-
-              for camp in CAMPAIGN_MATRIX:
-                  score = sum(3 for kw in camp["keywords"] if kw in combined_text)
-                  if score > best_score:
-                      best_score = score
-                      best_campaign = camp
-
-              banner = best_campaign["banner"]
-              if banner in used_banners:
-                  for fb in FALLBACK_BANNERS:
-                      if fb not in used_banners:
-                          banner = fb
-                          break
-              used_banners.add(banner)
-
-              viral_title = f"{best_campaign['title_prefix']} ({clean_talk_title[:36]})"
-              return best_campaign, banner, viral_title
-
-          def fetch_candidate_talks():
+          def fetch_raw_video_pool_for_campaign(campaign):
               rss_urls = [
                   "https://pa.tedcdn.com/feeds/talks.rss",
                   "https://feeds.feedburner.com/tedtalks_video"
               ]
-              entries = []
+              candidates = []
+              seen_urls = set()
+
               for url in rss_urls:
                   try:
-                      print(f"Fetching RSS feed: {url}")
+                      print(f"Scanning open HD video repository for campaign topic [{campaign['niche']}]...")
                       resp = requests.get(url, headers=HEADERS, timeout=30)
-                      if resp.status_code == 200:
-                          parsed = feedparser.parse(resp.content)
-                          if parsed.entries:
-                              entries.extend(parsed.entries)
-                              break
-                  except Exception as e:
-                      print(f"RSS fetch warning: {e}")
+                      if resp.status_code != 200:
+                          continue
 
-              all_keywords = []
-              for c in CAMPAIGN_MATRIX:
-                  all_keywords.extend(c["keywords"])
+                      xml_text = resp.text
+                      items = re.findall(r'<item>(.*?)</item>', xml_text, re.DOTALL)
+                      print(f"Found {len(items)} raw video items in XML feed.")
 
-              candidates = []
-              seen_ids = set()
-              for entry in entries:
-                  talk_id = entry.get("id", entry.get("link", ""))
-                  title = entry.get("title", "Mindset & Future Tech")
-                  summary = entry.get("summary", "")
+                      for item_xml in items:
+                          title_m = re.search(r'<title><!\[CDATA\[(.*?)\]\]></title>|<title>(.*?)</title>', item_xml, re.DOTALL)
+                          title = (title_m.group(1) or title_m.group(2) or "Expert Insight").strip() if title_m else "Expert Insight"
 
-                  if not talk_id or talk_id in used_talks or talk_id in seen_ids:
-                      continue
+                          desc_m = re.search(r'<description><!\[CDATA\[(.*?)\]\]></description>|<description>(.*?)</description>', item_xml, re.DOTALL)
+                          desc = (desc_m.group(1) or desc_m.group(2) or "").strip() if desc_m else ""
 
-                  mp4_url = None
-                  for link in entry.get("links", []):
-                      href = link.get("href", "")
-                      if ".mp4" in href:
-                          mp4_url = href
+                          # Extract direct MP4 URL from anywhere inside <item>
+                          mp4_matches = re.findall(r'https?://[^\s"\'<>\\]+\.mp4[^\s"\'<>\\]*', item_xml)
+                          if not mp4_matches:
+                              continue
+
+                          mp4_url = mp4_matches[0]
+                          for m in mp4_matches:
+                              if "720p" in m or "480p" in m or "1080p" in m:
+                                  mp4_url = m
+                                  break
+
+                          talk_id = re.sub(r'\?.*$', '', mp4_url)
+                          if talk_id in used_talks or talk_id in seen_urls:
+                              continue
+
+                          seen_urls.add(talk_id)
+                          combined_text = (title + " " + desc).lower()
+
+                          # Score specifically against the CHOSEN CAMPAIGN keywords
+                          topic_score = sum(5 for kw in campaign["keywords"] if kw in combined_text)
+                          candidates.append({
+                              "id": talk_id,
+                              "title": title,
+                              "url": mp4_url,
+                              "score": topic_score + random.random()
+                          })
+
+                      if candidates:
                           break
-                  if not mp4_url and "enclosures" in entry:
-                      for enc in entry.enclosures:
-                          if ".mp4" in enc.get("href", ""):
-                              mp4_url = enc.get("href")
-                              break
-
-                  if not mp4_url:
-                      continue
-
-                  seen_ids.add(talk_id)
-                  combined = (title + " " + summary).lower()
-                  score = sum(2 for kw in set(all_keywords) if kw in combined)
-                  candidates.append({
-                      "id": talk_id,
-                      "title": title,
-                      "url": mp4_url,
-                      "score": score + random.random()
-                  })
+                  except Exception as e:
+                      print(f"Feed scan warning: {e}")
 
               candidates.sort(key=lambda x: x["score"], reverse=True)
-              print(f"Found {len(candidates)} valid HD talk candidates.")
+              print(f"Matched {len(candidates)} candidate videos tailored to campaign: {campaign['campaign_name']}")
               return candidates
 
           def get_video_duration(path):
@@ -250,7 +247,7 @@ jobs:
               if os.path.exists(temp_source):
                   os.remove(temp_source)
 
-              print(f"Downloading video stream from: {mp4_url[:65]}...")
+              print(f"Downloading raw HD video stream: {mp4_url[:70]}...")
               with requests.get(mp4_url, headers=HEADERS, stream=True, timeout=60, allow_redirects=True) as r:
                   r.raise_for_status()
                   with open(temp_source, "wb") as f:
@@ -259,10 +256,10 @@ jobs:
                               f.write(chunk)
 
               total_dur = get_video_duration(temp_source)
-              print(f"Downloaded source duration: {total_dur:.1f}s")
-              if total_dur < 130:
+              print(f"Source video duration: {total_dur:.1f}s")
+              if total_dur < 120:
                   os.remove(temp_source)
-                  raise ValueError("Source talk is too short (<130s), skipping.")
+                  raise ValueError("Source video too short (<120s), skipping.")
 
               max_start = min(160, int(total_dur - duration_sec - 15))
               start_sec = random.randint(55, max(60, max_start))
@@ -280,9 +277,9 @@ jobs:
               if os.path.exists(temp_source):
                   os.remove(temp_source)
 
-          def find_smart_sentence_end(words, min_dur=28.0, max_dur=47.0, tail_buffer=0.85):
+          def find_smart_sentence_end(words, min_dur=28.0, max_dur=46.0, tail_buffer=0.85):
               if not words:
-                  return 42.0
+                  return 40.0
               best_end = None
               for w in words:
                   w_text = w["word"].strip()
@@ -389,24 +386,43 @@ jobs:
               ]
               subprocess.run(cmd, check=True)
 
+          def write_master_campaign_card(campaign):
+              card_path = os.path.join(OUTPUT_DIR, "00_CAMPAIGN_TO_JOIN_TODAY.txt")
+              content = f"""====================================================================
+          🏆 تقرير محلل حملات WHOP اليومي ({BRAND_HANDLE})
+          ====================================================================
+          ✅ الحملة الفائزة التي اختارها النظام اليوم (انسخ الاسم وابحث عنه في Whop):
+             👉 {campaign['campaign_name']}
+
+          🔄 الحملة البديلة (في حال رغبت بإضافتها أيضاً):
+             👉 {campaign['backup_campaign_name']}
+
+          📊 لماذا اختار النظام هذه الحملة؟
+             - التخصص: {campaign['niche']}
+             - معدل العائد: {campaign['payout_display']}
+             - التوافق التقني: 100% ({campaign['rules_enforced']})
+
+          🚀 خطوات العمل السريعة:
+             1. ابحث عن اسم الحملة أعلاه في Whop وانضم إليها.
+             2. قم بتحميل الفيديوهات الثلاثة (Clip_1, Clip_2, Clip_3) من هذا المجلد.
+             3. انسخ العنوان والوصف الجاهز من ملف النص المرفق مع كل فيديو وانشره على:
+                YouTube Shorts + Instagram Reels + TikTok.
+          ====================================================================
+          """
+              with open(card_path, "w", encoding="utf-8") as f:
+                  f.write(content)
+
           def write_promo_kit(txt_path, campaign, viral_title, hook_banner, snippet, clip_dur):
               short_snippet = snippet.strip()[:160] + "..."
               content = f"""====================================================================
-          🎯 WHOP CAMPAIGN MATCHER & ACTION CARD ({BRAND_HANDLE})
+          🎯 WHOP CAMPAIGN SELECTED FOR THIS BATCH ({BRAND_HANDLE})
           ====================================================================
-          1️⃣ التخصص المكتشف في الفيديو (Niche):
-             {campaign['niche']}
+          🔍 اسم الحملة للاشتراك فيها على Whop قبل النشر:
+             👉 {campaign['campaign_name']}
+             (أو البديل: {campaign['backup_campaign_name']})
 
-          2️⃣ اسم الحملة للبحث عنها والاشتراك فيها على Whop قبل النشر:
-             🔍 الخيار الأول (أعلى أجر): {campaign['whop_search_primary']}
-             🔍 الخيار الثاني (الرديف): {campaign['whop_search_secondary']}
-             📋 نوع المهمة في قسم Main-d'oeuvre: {campaign['bounty_type']}
-
-          3️⃣ الأجر المتوقع وشروط القبول المحققة في هذا الفيديو:
-             💰 الأجر: {campaign['payout_estimate']}
-             ✅ الأبعاد: 9:16 عمودي (1080x1920 HD)
-             ✅ المدة: {clip_dur} ثانية (ضمن الشرط المطلوب 15-60 ثانية مع إنهاء الجملة بالكامل)
-             ✅ الإضافات: ترجمة كاريوكي كبيرة + عنوان خطاف أصفر + صوت نقي
+          💰 العائد المتوقع: {campaign['payout_display']}
+          ✅ الشروط المطبقة: عمودي 1080x1920 | المدة: {clip_dur} ثانية | ترجمة كاريوكي
           ====================================================================
 
           --------------------------------------------------------------------
@@ -452,15 +468,18 @@ jobs:
                   f.write(content)
 
           def main():
-              candidates = fetch_candidate_talks()
+              # 1. Analyze & Pick ONE Winning Whop Campaign for Today's 3 Videos
+              winning_campaign = select_winning_campaign()
+
+              # 2. Fetch Candidate Videos Tailored to That Winning Campaign
+              candidates = fetch_raw_video_pool_for_campaign(winning_campaign)
               if not candidates:
-                  print("ERROR: No candidate talks fetched from RSS feeds!")
+                  print("CRITICAL ERROR: Could not fetch video stream pool!")
                   sys.exit(1)
 
               print("Loading local Faster-Whisper CPU model...")
               whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8")
 
-              used_banners_today = set()
               seen_speakers = set()
               newly_used_talk_ids = []
               success_count = 0
@@ -469,19 +488,20 @@ jobs:
                   if success_count >= 3:
                       break
 
-                  speaker_hint = talk["title"].split(":")[-1].strip().lower() if ":" in talk["title"] else talk["title"][:20].lower()
+                  speaker_hint = talk["title"].split("|")[-1].split(":")[-1].strip().lower()
                   if speaker_hint in seen_speakers:
                       continue
 
                   clip_num = success_count + 1
-                  print(f"\n--- Attempting Clip #{clip_num} from: {talk['title']} ---")
+                  print(f"\n--- Building Clip #{clip_num}/3 for Campaign [{winning_campaign['campaign_name']}] ---")
+                  print(f"Source Topic: {talk['title']}")
                   raw_mp4 = f"temp_raw_{clip_num}.mp4"
                   ass_path = f"temp_subs_{clip_num}.ass"
 
                   try:
                       download_and_extract_window(talk["url"], raw_mp4, duration_sec=52)
                   except Exception as e:
-                      print(f"Skipping candidate due to download/duration issue: {e}")
+                      print(f"Skipping source due to download/duration issue: {e}")
                       continue
 
                   try:
@@ -493,16 +513,18 @@ jobs:
                                   all_words.append({"word": w.word, "start": w.start, "end": w.end})
 
                       if len(all_words) < 15:
-                          print("Not enough speech words detected, trying next talk...")
+                          print("Not enough speech words detected, trying next source...")
                           continue
 
-                      clip_duration = find_smart_sentence_end(all_words, min_dur=28.0, max_dur=47.0, tail_buffer=0.85)
+                      clip_duration = find_smart_sentence_end(all_words, min_dur=28.0, max_dur=46.0, tail_buffer=0.85)
                       words = [w for w in all_words if float(w["end"]) <= clip_duration]
                       transcript_text = " ".join(w["word"].strip() for w in words)
 
-                      campaign, hook_banner, viral_title = match_best_whop_campaign(
-                          transcript_text, talk["title"], used_banners_today
-                      )
+                      # Assign distinct banner and title for each of the 3 clips within the chosen campaign
+                      hook_banner = winning_campaign["banners"][(clip_num - 1) % len(winning_campaign["banners"])]
+                      title_prefix = winning_campaign["title_prefixes"][(clip_num - 1) % len(winning_campaign["title_prefixes"])]
+                      clean_talk_title = re.sub(r'\s*\|.*$', '', talk["title"]).strip()
+                      viral_title = f"{title_prefix} ({clean_talk_title[:36]})"
 
                       build_karaoke_ass(words, ass_path)
 
@@ -512,13 +534,13 @@ jobs:
                       promo_txt = os.path.join(OUTPUT_DIR, f"{base_name}_Social_Promo_Kit.txt")
 
                       render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4, clip_duration)
-                      write_promo_kit(promo_txt, campaign, viral_title, hook_banner, transcript_text, clip_duration)
+                      write_promo_kit(promo_txt, winning_campaign, viral_title, hook_banner, transcript_text, clip_duration)
 
                       if os.path.exists(final_mp4) and os.path.getsize(final_mp4) > 100000:
                           success_count += 1
                           seen_speakers.add(speaker_hint)
                           newly_used_talk_ids.append(talk["id"])
-                          print(f"✅ Successfully built {final_mp4} ({clip_duration}s) | Campaign: {campaign['whop_search_primary']}")
+                          print(f"✅ Created {final_mp4} ({clip_duration}s) for Campaign: {winning_campaign['campaign_name']}")
                   except Exception as e:
                       print(f"Render error on candidate: {e}")
                   finally:
@@ -526,16 +548,21 @@ jobs:
                           if os.path.exists(tmp):
                               os.remove(tmp)
 
-              if newly_used_talk_ids:
-                  with open(HISTORY_FILE, "a", encoding="utf-8") as f:
-                      for tid in newly_used_talk_ids:
-                          f.write(tid + "\n")
-
               if success_count == 0:
                   print("CRITICAL ERROR: 0 clips were generated!")
                   sys.exit(1)
 
-              print(f"\n🎉 Batch complete! Generated {success_count} studio clips.")
+              # Write master campaign instruction file & save history
+              write_master_campaign_card(winning_campaign)
+
+              with open(HISTORY_FILE, "a", encoding="utf-8") as f:
+                  for tid in newly_used_talk_ids:
+                      f.write(tid + "\n")
+
+              with open(CAMPAIGN_HISTORY_FILE, "a", encoding="utf-8") as f:
+                  f.write(winning_campaign["id"] + "\n")
+
+              print(f"\n🎉 Batch complete! Generated {success_count} clips for campaign: {winning_campaign['campaign_name']}")
 
           if __name__ == "__main__":
               main()
@@ -548,5 +575,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Whop Factory Bot"
           git add -A Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Clean old folders & generate 3 fresh campaign-matched clips"
+          git diff --staged --quiet || git commit -m "Select top Whop campaign & generate 3 matching clips"
           git push

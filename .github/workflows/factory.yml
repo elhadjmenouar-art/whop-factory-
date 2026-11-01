@@ -46,7 +46,6 @@ jobs:
           import sys
           import glob
           import wave
-          import json
           import random
           import shutil
           import asyncio
@@ -75,7 +74,6 @@ jobs:
               except Exception:
                   pass
 
-          # قاعدة بيانات الحملات الأعلى ربحاً في Whop مع هاشتاجات المنافسين والنصوص الاحتياطية الفيروسية
           CAMPAIGNS = [
               {
                   "id": "whop_ai_automation",
@@ -83,8 +81,8 @@ jobs:
                   "payout": "$4.00 - $8.00 CPM + Task Rewards",
                   "hashtags": "#WhopAI #AIAutomation #MakeMoneyWithAI #SideHustle2026",
                   "search_queries": [
-                      "ytsearch4:AI automation side hustle shorts #Whop",
-                      "ytsearch4:how to make money with AI tools shorts"
+                      "ytsearch3:AI automation side hustle shorts #Whop",
+                      "ytsearch3:how to make money with AI tools shorts"
                   ],
                   "hook_banner": "STOP WORKING HARD - USE THIS AI SYSTEM",
                   "voice": "en-US-ChristopherNeural",
@@ -102,8 +100,8 @@ jobs:
                   "payout": "$3.50 - $7.50 CPM + Bonus",
                   "hashtags": "#WealthMindset #WhopRewards #DigitalIncome #FinancialFreedom",
                   "search_queries": [
-                      "ytsearch4:wealth mindset millionaire habits shorts",
-                      "ytsearch4:online business cashflow secrets shorts"
+                      "ytsearch3:wealth mindset millionaire habits shorts",
+                      "ytsearch3:online business cashflow secrets shorts"
                   ],
                   "hook_banner": "THE UNFAIR ADVANTAGE NOBODY TALKS ABOUT",
                   "voice": "en-US-GuyNeural",
@@ -121,8 +119,8 @@ jobs:
                   "payout": "$5.00 CPM Content Rewards",
                   "hashtags": "#FacelessChannel #ContentRewards #WhopCreators #ViralShorts",
                   "search_queries": [
-                      "ytsearch4:faceless youtube shorts automation results",
-                      "ytsearch4:content rewards whop payout shorts"
+                      "ytsearch3:faceless youtube shorts automation results",
+                      "ytsearch3:content rewards whop payout shorts"
                   ],
                   "hook_banner": "HOW FACELESS PAGES MONETIZE EVERY VIEW",
                   "voice": "en-US-ChristopherNeural",
@@ -136,12 +134,13 @@ jobs:
               }
           ]
 
-          # روابط فيديو احتياطية مفتوحة المصدر عالية الدقة لضمان عدم توقف النظام إذا حظر يوتيوب IP السيرفر
+          # بنك فيديوهات عالية الدقة ومتعددة الزوايا لضمان تنوع المشاهد 100%
           FALLBACK_VISUAL_URLS = [
               "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
               "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
               "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
-              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4"
+              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4",
+              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4"
           ]
 
           def run_cmd(cmd, check=True):
@@ -171,12 +170,11 @@ jobs:
               print(f"[Engine 1] Harvesting viral competitor assets for: {campaign['name']}")
               downloaded_videos = []
 
-              # تضمين أي ملفات محلية وضعها المستخدم في Campaign_Assets
               for local_f in glob.glob(os.path.join(LOCAL_ASSETS_DIR, "*")):
                   if local_f.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
-                      downloaded_videos.append(local_f)
+                      if get_duration(local_f) >= 5.0:
+                          downloaded_videos.append(local_f)
 
-              # البحث الذكي في يوتيوب شورتس عبر yt-dlp مع أوامر تخطي الحظر
               for q_idx, query in enumerate(campaign["search_queries"]):
                   out_tmpl = os.path.join(camp_dir, f"scraped_{q_idx}_%(id)s.%(ext)s")
                   cmd = [
@@ -186,7 +184,7 @@ jobs:
                       "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
                       "--merge-output-format", "mp4",
                       "--extractor-args", "youtube:player_client=android,web",
-                      "--socket-timeout", "15",
+                      "--socket-timeout", "12",
                       "--max-downloads", "2",
                       "-o", out_tmpl,
                       query
@@ -194,17 +192,17 @@ jobs:
                   run_cmd(cmd, check=False)
 
               for f in glob.glob(os.path.join(camp_dir, "scraped_*.mp4")):
-                  if os.path.getsize(f) > 50000 and get_duration(f) >= 8.0:
+                  if os.path.getsize(f) > 50000 and get_duration(f) >= 6.0:
                       downloaded_videos.append(f)
 
-              # إذا قام يوتيوب بحظر IP سيرفر GitHub، نسحب فوراً من المصادر المفتوحة لضمان استمرار العمل 100%
-              if len(downloaded_videos) < 2:
-                  print("[Engine 1] Activating open-CDN high-res visual sources to guarantee zero-failure...")
-                  random.shuffle(FALLBACK_VISUAL_URLS)
-                  for idx, url in enumerate(FALLBACK_VISUAL_URLS[:2]):
-                      fb_path = os.path.join(camp_dir, f"fallback_source_{idx}.mp4")
-                      run_cmd(["curl", "-L", "-s", "--max-time", "25", "-o", fb_path, url], check=False)
-                      if os.path.exists(fb_path) and os.path.getsize(fb_path) > 50000:
+              if len(downloaded_videos) < 3:
+                  print("[Engine 1] Pulling multi-source HD footage bank to guarantee rich fast cuts...")
+                  urls_pool = list(FALLBACK_VISUAL_URLS)
+                  random.shuffle(urls_pool)
+                  for idx, url in enumerate(urls_pool[:3]):
+                      fb_path = os.path.join(camp_dir, f"bank_source_{idx}.mp4")
+                      run_cmd(["curl", "-L", "-s", "--max-time", "30", "-o", fb_path, url], check=False)
+                      if os.path.exists(fb_path) and os.path.getsize(fb_path) > 50000 and get_duration(fb_path) >= 6.0:
                           downloaded_videos.append(fb_path)
 
               return downloaded_videos
@@ -220,7 +218,6 @@ jobs:
               print(f"[Engine 2] Extracting viral script & synthesizing realistic voiceover...")
               extracted_text = ""
 
-              # محاولة استخراج النص من أفضل فيديو منافس تم جلبه
               for vid in source_videos:
                   if "scraped_" in os.path.basename(vid):
                       temp_wav = os.path.join(camp_dir, "raw_competitor.wav")
@@ -241,7 +238,6 @@ jobs:
                           except Exception as e:
                               print(f"Competitor transcription note: {e}")
 
-              # ضبط طول النص ليكون بين 65 و 105 كلمة (مثالي لمدة 38 إلى 52 ثانية في Shorts)
               if extracted_text:
                   words = extracted_text.split()
                   core_words = words[:85]
@@ -253,7 +249,6 @@ jobs:
               voice_wav = os.path.join(camp_dir, "voiceover_16k.wav")
               asyncio.run(generate_edge_tts(final_script, campaign["voice"], voice_mp3))
 
-              # تحويل الصوت الجديد إلى 16kHz WAV لاستخراج توقيت الكلمات للكاريوكي بدقة 100%
               run_cmd([
                   "ffmpeg", "-y", "-i", voice_mp3,
                   "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
@@ -268,11 +263,11 @@ jobs:
                       for w in seg.words:
                           words_timed.append({"word": w.word, "start": w.start, "end": w.end})
 
-              voice_duration = min(54.0, get_duration(voice_wav))
+              voice_duration = min(54.0, max(15.0, get_duration(voice_wav)))
               return final_script, voice_wav, words_timed, voice_duration
 
           # -------------------------------------------------------------------------
-          # المحرك 3: التقطيع الذكي وإعادة التركيب والتمويه البصري (PySceneDetect + FFmpeg)
+          # المحرك 3: التقطيع الذكي وإعادة التركيب بأبعاد زوجية مضمونة 100%
           # -------------------------------------------------------------------------
           def dissect_and_remix_visuals(source_videos, target_duration, camp_dir):
               print(f"[Engine 3] Dissecting scenes via PySceneDetect & remixing fast cuts...")
@@ -283,21 +278,20 @@ jobs:
                   if dur < 5.0:
                       continue
                   try:
-                      scenes = detect(vid, ContentDetector(threshold=27.0))
+                      scenes = detect(vid, ContentDetector(threshold=26.0))
                       for s_start, s_end in scenes:
                           st = s_start.get_seconds()
                           et = s_end.get_seconds()
                           if et - st >= 1.8:
-                              candidate_segments.append((vid, st, min(et - st, 2.8)))
+                              candidate_segments.append((vid, st, min(et - st, 2.6)))
                   except Exception:
                       pass
 
-                  # إذا لم يجد تغيرات كاميرا كافية، نقطع آلياً كل 2.4 ثانية
-                  if len(candidate_segments) < 8:
-                      cur = 1.5
-                      while cur + 2.5 < dur:
-                          candidate_segments.append((vid, cur, 2.4))
-                          cur += 3.0
+                  # إضافة مقاطع سريعة منتظمة لضمان وفرة اللقطات دائماً
+                  cur = 0.8
+                  while cur + 2.4 < dur:
+                      candidate_segments.append((vid, cur, 2.2))
+                      cur += 2.5
 
               random.shuffle(candidate_segments)
 
@@ -305,18 +299,22 @@ jobs:
               accumulated_time = 0.0
               clip_idx = 0
 
-              while accumulated_time < target_duration and candidate_segments:
+              while accumulated_time < target_duration and candidate_segments and clip_idx < 45:
                   vid, start_t, seg_dur = candidate_segments[clip_idx % len(candidate_segments)]
                   out_micro = os.path.join(camp_dir, f"micro_{clip_idx:03d}.mp4")
 
-                  # تمويه بصري: قص عمودي 9:16 + تقريب (Zoom) + تعديل التباين لتغيير البصمة الرقمية
-                  zoom_factor = 1.06 if clip_idx % 2 == 0 else 1.12
+                  # أبعاد زوجية صريحة (1152x2048 و 1216x2160) لتفادي خطأ الأرقام الفردية في libx264 نهائياً
+                  if clip_idx % 2 == 0:
+                      zoom_scale = "scale=1152:2048"
+                  else:
+                      zoom_scale = "scale=1216:2160"
+
                   hflip_filter = ",hflip" if clip_idx % 3 == 1 else ""
                   vf_chain = (
                       f"scale=1080:1920:force_original_aspect_ratio=increase,"
                       f"crop=1080:1920{hflip_filter},"
-                      f"scale=iw*{zoom_factor}:ih*{zoom_factor},crop=1080:1920,"
-                      f"eq=contrast=1.08:brightness=-0.04:saturation=1.12,"
+                      f"{zoom_scale},crop=1080:1920,"
+                      f"eq=contrast=1.08:brightness=-0.03:saturation=1.12,"
                       f"fps=30,format=yuv420p"
                   )
 
@@ -334,25 +332,44 @@ jobs:
                   if res.returncode == 0 and os.path.exists(out_micro) and os.path.getsize(out_micro) > 5000:
                       micro_clips.append(out_micro)
                       accumulated_time += seg_dur
+                  else:
+                      print(f"Note: clip {clip_idx} skipped ({res.stderr[-120:] if res.stderr else 'unknown'})")
 
                   clip_idx += 1
-                  if clip_idx > 45:
-                      break
-
-              concat_list = os.path.join(camp_dir, "concat_list.txt")
-              with open(concat_list, "w", encoding="utf-8") as f:
-                  for mc in micro_clips:
-                      f.write(f"file '{os.path.abspath(mc)}'\n")
 
               remixed_visual = os.path.join(camp_dir, "remixed_visual.mp4")
-              run_cmd([
-                  "ffmpeg", "-y",
-                  "-f", "concat", "-safe", "0",
-                  "-i", concat_list,
-                  "-t", f"{target_duration:.2f}",
-                  "-c", "copy",
-                  remixed_visual
-              ])
+
+              if micro_clips:
+                  concat_list = os.path.join(camp_dir, "concat_list.txt")
+                  with open(concat_list, "w", encoding="utf-8") as f:
+                      for mc in micro_clips:
+                          f.write(f"file '{os.path.abspath(mc)}'\n")
+
+                  res_concat = run_cmd([
+                      "ffmpeg", "-y",
+                      "-f", "concat", "-safe", "0",
+                      "-i", concat_list,
+                      "-t", f"{target_duration:.2f}",
+                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
+                      "-pix_fmt", "yuv420p",
+                      remixed_visual
+                  ], check=False)
+
+                  if res_concat.returncode == 0 and os.path.exists(remixed_visual) and os.path.getsize(remixed_visual) > 10000:
+                      return remixed_visual
+
+              # صمام أمان إضافي في حال فشل أي ملف خارجي
+              print("[Engine 3] Activating direct high-speed stream builder...")
+              if source_videos:
+                  run_cmd([
+                      "ffmpeg", "-y", "-stream_loop", "-1",
+                      "-i", source_videos[0],
+                      "-t", f"{target_duration:.2f}",
+                      "-an",
+                      "-vf", "scale=1152:2048:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.08:saturation=1.12,fps=30,format=yuv420p",
+                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                      remixed_visual
+                  ])
               return remixed_visual
 
           def format_ass_time(seconds):
@@ -402,7 +419,7 @@ jobs:
                   k_parts = []
                   for w in chunk:
                       dur_cs = max(8, int(round((w["end"] - w["start"]) * 100)))
-                      w_txt = w["word"].strip().upper().replace("{", "").replace("}", "")
+                      w_txt = w["word"].strip().upper().replace("{", "").replace("}", "").replace("\\", "")
                       k_parts.append(f"{{\\kf{dur_cs}}}{w_txt}")
                   events.append(f"Dialogue: 0,{st},{et},Karaoke,,0,0,0,,{' '.join(k_parts)}")
 
@@ -419,7 +436,6 @@ jobs:
                   f"ass={ass_path}"
               )
 
-              # دمج الصوت البشري مع نبضة خلفية سينمائية عميقة لمنع أي طابع آلي
               cmd = [
                   "ffmpeg", "-y",
                   "-i", remixed_visual,
@@ -434,7 +450,20 @@ jobs:
                   "-movflags", "+faststart",
                   final_mp4
               ]
-              run_cmd(cmd)
+              res = run_cmd(cmd, check=False)
+              if res.returncode != 0 or not os.path.exists(final_mp4) or os.path.getsize(final_mp4) < 20000:
+                  print("Using direct subtitle muxing fallback...")
+                  run_cmd([
+                      "ffmpeg", "-y",
+                      "-i", remixed_visual,
+                      "-i", voice_wav,
+                      "-vf", f"ass={ass_path}",
+                      "-map", "0:v:0", "-map", "1:a:0",
+                      "-t", f"{duration:.2f}",
+                      "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                      "-c:a", "aac", "-b:a", "192k",
+                      final_mp4
+                  ])
 
           # -------------------------------------------------------------------------
           # المحرك 4: نظام تأمين الأرباح وتجهيز حقيبة النشر (Profit & Tracking Engine)
@@ -481,7 +510,6 @@ jobs:
               print("Loading Faster-Whisper CPU model...")
               whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8")
 
-              # اختيار حملتين مختلفتين يومياً
               selected_campaigns = random.sample(CAMPAIGNS, 2)
               success_count = 0
 
@@ -493,15 +521,12 @@ jobs:
                   os.makedirs(camp_dir, exist_ok=True)
 
                   try:
-                      # 1. جمع الأصول والفيديوهات
                       source_videos = harvest_campaign_assets(camp, camp_dir)
 
-                      # 2. بناء السكربت والصوت الجديد ومزامنة الكلمات
                       script_text, voice_wav, words_timed, duration = build_viral_script_and_voice(
                           camp, source_videos, whisper_model, camp_dir
                       )
 
-                      # 3. تقطيع المشاهد وإعادة تركيبها مع الكاريوكي
                       remixed_visual = dissect_and_remix_visuals(source_videos, duration, camp_dir)
                       ass_path = os.path.join(camp_dir, "karaoke.ass")
                       build_karaoke_ass(words_timed, ass_path)
@@ -515,7 +540,6 @@ jobs:
                           remixed_visual, voice_wav, ass_path, camp["hook_banner"], final_mp4, duration
                       )
 
-                      # 4. إصدار حقيبة النشر مع رابط التتبع
                       tracking_link = read_tracking_link(idx)
                       write_affiliate_kit(promo_txt, camp, script_text, tracking_link, duration)
 

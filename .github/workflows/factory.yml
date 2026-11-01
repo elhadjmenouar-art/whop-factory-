@@ -25,7 +25,7 @@ jobs:
       - name: Install Python Libraries
         run: |
           pip install --upgrade pip
-          pip install "faster-whisper==1.0.3" "numpy<2.0" requests
+          pip install faster-whisper numpy requests
 
       - name: Run Smart Campaign Analyzer & Video Factory
         run: |
@@ -184,7 +184,6 @@ jobs:
                   desc_m = re.search(r'<description><!\[CDATA\[(.*?)\]\]></description>|<description>(.*?)</description>', item_xml, re.DOTALL)
                   desc = (desc_m.group(1) or desc_m.group(2) or "").strip() if desc_m else ""
 
-                  # Check direct MP4 inside XML first, or fallback to <link>
                   mp4_m = re.search(r'https?://[^\s"\'<>\\]+\.mp4', item_xml)
                   link_m = re.search(r'<link>(https?://[^\s<]+)</link>', item_xml)
 
@@ -230,7 +229,6 @@ jobs:
               print(f"Resolved MP4 stream: {stream_url[:75]}...")
 
               start_sec = random.choice([55, 70, 85, 100])
-              # 1. Extract 52s video clip
               cmd_vid = [
                   "ffmpeg", "-y",
                   "-headers", f"User-Agent: {HEADERS['User-Agent']}\r\n",
@@ -246,7 +244,7 @@ jobs:
               if not os.path.exists(raw_clip_path) or os.path.getsize(raw_clip_path) < 150000:
                   raise ValueError("Extracted clip is empty or too small.")
 
-              # 2. Convert audio to 16kHz Mono PCM WAV so faster-whisper NEVER calls PyAV av.open()
+              # Convert audio to 16kHz Mono PCM WAV so faster-whisper NEVER calls PyAV av.open()
               cmd_wav = [
                   "ffmpeg", "-y",
                   "-i", raw_clip_path,

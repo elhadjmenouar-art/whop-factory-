@@ -1,4 +1,4 @@
-name: Apex Minds Daily - Viral Clips Factory
+name: Apex Minds Daily - Smart Campaign & Viral Clips Factory
 
 on:
   workflow_dispatch:
@@ -25,16 +25,15 @@ jobs:
       - name: Install Python Libraries
         run: |
           pip install --upgrade pip
-          pip install faster-whisper requests feedparser yt-dlp
+          pip install faster-whisper requests feedparser yt-dlp beautifulsoup4
 
-      - name: Run Studio Viral Factory
+      - name: Run Smart Campaign & Viral Factory
         run: |
           cat << 'EOF' > run_factory.py
           import os
           import re
           import json
           import random
-          import shutil
           import requests
           import feedparser
           import subprocess
@@ -47,13 +46,13 @@ jobs:
           HISTORY_FILE = os.path.join(OUTPUT_DIR, "used_talks.txt")
           os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-          # Load previously used talk IDs so we never repeat speakers
+          # Load previously used talk IDs so speakers never repeat
           used_talks = set()
           if os.path.exists(HISTORY_FILE):
               with open(HISTORY_FILE, "r", encoding="utf-8") as f:
                   used_talks = set(line.strip() for line in f if line.strip())
 
-          # Remove old batch MP4 and TXT files to keep repo clean and fast
+          # Clean old batch files
           for fname in os.listdir(OUTPUT_DIR):
               if fname.endswith(".mp4") or fname.endswith("_Social_Promo_Kit.txt"):
                   try:
@@ -61,78 +60,114 @@ jobs:
                   except Exception:
                       pass
 
-          # Topic-aware Hook Banners & Viral Titles (Guaranteed unique per video)
-          HOOK_LIBRARY = [
-              {"keywords": ["ai", "intelligence", "robot", "machine", "algorithm", "model", "compute"],
-               "banner": "THE AI SHIFT NOBODY SAW COMING",
-               "title": "Why This AI Shift Changes Everything"},
-              {"keywords": ["money", "wealth", "economy", "market", "business", "rich", "company", "value"],
-               "banner": "THE HIDDEN RULE OF MODERN WEALTH",
-               "title": "The Harsh Truth About Modern Wealth"},
-              {"keywords": ["brain", "mind", "focus", "habit", "think", "human", "psychology", "attention"],
-               "banner": "HOW YOUR BRAIN IS BEING REWIRED",
-               "title": "What Top Performers Do Differently"},
-              {"keywords": ["future", "world", "change", "decade", "society", "next", "generation"],
-               "banner": "WHAT THE NEXT 5 YEARS LOOK LIKE",
-               "title": "The Future Is Arriving Faster Than You Think"},
-              {"keywords": ["work", "job", "career", "skill", "learn", "education", "success"],
-               "banner": "THE #1 SKILL FOR THE NEW ERA",
-               "title": "Why Traditional Careers Are Disappearing"},
-              {"keywords": ["data", "tech", "internet", "digital", "phone", "screen", "media"],
-               "banner": "THE DARK SIDE OF MODERN TECH",
-               "title": "What Big Tech Never Tells The Public"},
-              {"keywords": ["energy", "power", "planet", "system", "science", "physics", "build"],
-               "banner": "THE BREAKTHROUGH CHANGING THE WORLD",
-               "title": "The Discovery That Changes The Game"}
+          # High-Paying Whop Campaigns & Bounties Database (Sorted by Payout & Niche Match)
+          CAMPAIGN_MATRIX = [
+              {
+                  "niche": "AI & Future Technology",
+                  "keywords": ["ai", "intelligence", "robot", "machine", "algorithm", "model", "compute", "software", "automation", "digital", "tech"],
+                  "whop_search_primary": "Whop AI",
+                  "whop_search_secondary": "THE AI SHORT DRAMA PLAYBOOK",
+                  "bounty_type": "Clip Content into Short Video / AI Clips Bounty",
+                  "payout_estimate": "$3.50 - $7.00 per task / CPM Content Rewards",
+                  "banner": "THE AI SHIFT NOBODY SAW COMING",
+                  "title_prefix": "Why This AI Shift Changes Everything",
+                  "hashtags_yt": "#shorts #ai #artificialintelligence #whopai #tech #future #automation #viral",
+                  "hashtags_ig": "#reels #ai #whopai #techtrends #futuretech #automation #businessmindset #viralreels",
+                  "hashtags_tt": "#fyp #foryou #ai #whopai #tech #future #automation #learnontiktok #tiktokviral"
+              },
+              {
+                  "niche": "Wealth, Finance & Business Scaling",
+                  "keywords": ["money", "wealth", "economy", "market", "business", "rich", "company", "value", "invest", "income", "financial", "profit", "sales"],
+                  "whop_search_primary": "The Money Mindset Playbook",
+                  "whop_search_secondary": "The Business Funding Playbook",
+                  "bounty_type": "Clip Content into Short Video (1k view minimum) - Finance & Wealth",
+                  "payout_estimate": "$3.50 - $10.00 per task / CPM Content Rewards",
+                  "banner": "THE HIDDEN RULE OF MODERN WEALTH",
+                  "title_prefix": "The Harsh Truth About Modern Wealth",
+                  "hashtags_yt": "#shorts #wealth #money #business #finance #entrepreneur #success #mindset",
+                  "hashtags_ig": "#reels #moneymindset #wealthbuilding #businessfunding #entrepreneurship #financialfreedom #viralreels",
+                  "hashtags_tt": "#fyp #foryou #moneymindset #wealth #business #finance #success #learnontiktok"
+              },
+              {
+                  "niche": "Side Hustles, Careers & Digital Skills",
+                  "keywords": ["work", "job", "career", "skill", "learn", "education", "hustle", "creator", "build", "freedom", "online", "productivity"],
+                  "whop_search_primary": "The Anti-Guru Side Hustle Playbook",
+                  "whop_search_secondary": "The Explainer Playbook",
+                  "bounty_type": "Short Video Edit / Clip Content into Short Video",
+                  "payout_estimate": "$2.50 - $7.25 per task / CPM Content Rewards",
+                  "banner": "THE #1 SKILL FOR THE NEW ECONOMY",
+                  "title_prefix": "Why Traditional Careers Are Disappearing",
+                  "hashtags_yt": "#shorts #sidehustle #career #skills #productivity #digitalbusiness #success #futureofwork",
+                  "hashtags_ig": "#reels #sidehustle #onlinebusiness #careeradvice #productivityhacks #successmindset #viralreels",
+                  "hashtags_tt": "#fyp #foryou #sidehustle #career #money #productivity #success #learnontiktok"
+              },
+              {
+                  "niche": "Mindset, Psychology & Peak Performance",
+                  "keywords": ["brain", "mind", "focus", "habit", "think", "human", "psychology", "attention", "discipline", "leader", "decision"],
+                  "whop_search_primary": "The Explainer Playbook",
+                  "whop_search_secondary": "Clip Content into Short Video",
+                  "bounty_type": "Clip Content into Short Video (1k view minimum)",
+                  "payout_estimate": "$2.10 - $5.00 per task / CPM Content Rewards",
+                  "banner": "HOW YOUR BRAIN IS BEING REWIRED",
+                  "title_prefix": "What Top 1% Performers Do Differently",
+                  "hashtags_yt": "#shorts #mindset #psychology #focus #habits #brain #selfimprovement #success",
+                  "hashtags_ig": "#reels #mindsetshift #psychologyfacts #highperformance #dailyhabits #focus #viralreels",
+                  "hashtags_tt": "#fyp #foryou #mindset #psychology #brain #habits #motivation #learnontiktok"
+              },
+              {
+                  "niche": "Energy, Resources & Global Future",
+                  "keywords": ["energy", "power", "planet", "water", "climate", "solar", "security", "system", "science", "survival", "world"],
+                  "whop_search_primary": "The Water Security Playbook",
+                  "whop_search_secondary": "The Plug-In Solar Playbook",
+                  "bounty_type": "Educational Short Video / Playbook Content Rewards",
+                  "payout_estimate": "$2.10 - $6.00 per task / CPM Content Rewards",
+                  "banner": "THE GLOBAL SHIFT NOBODY IS READY FOR",
+                  "title_prefix": "The Future Crisis Nobody Is Talking About",
+                  "hashtags_yt": "#shorts #future #science #energy #watersecurity #globalshift #technology #world",
+                  "hashtags_ig": "#reels #futureworld #watersecurity #cleanenergy #sciencefacts #globalnews #viralreels",
+                  "hashtags_tt": "#fyp #foryou #future #science #watersecurity #energy #world #learnontiktok"
+              }
           ]
 
-          FALLBACK_HOOKS = [
-              ("THE TRUTH MOST PEOPLE IGNORE", "Why 99% Of People Miss This Completely"),
-              ("THIS CHANGES HOW YOU SEE EVERYTHING", "Once You Hear This, You Can't Unhear It"),
-              ("WHAT TOP FOUNDERS KNOW THAT YOU DON'T", "The Mindset Shift That Changes Everything"),
-              ("STOP SCROLLING AND LISTEN TO THIS", "The Most Important 45 Seconds You'll Watch Today"),
-              ("WHY THE OLD RULES NO LONGER WORK", "The New Reality Nobody Taught You In School")
+          FALLBACK_BANNERS = [
+              "STOP SCROLLING AND LISTEN TO THIS",
+              "WHAT TOP FOUNDERS KNOW THAT YOU DON'T",
+              "THE TRUTH 99% OF PEOPLE IGNORE",
+              "THIS CHANGES HOW YOU SEE EVERYTHING"
           ]
 
-          def select_unique_hook_and_title(transcript_text, talk_title, used_banners):
-              text_lower = (transcript_text + " " + talk_title).lower()
+          def match_best_whop_campaign(transcript_text, talk_title, used_banners):
+              combined_text = (transcript_text + " " + talk_title).lower()
               clean_talk_title = re.sub(r'\s*\|.*$', '', talk_title).strip()
 
-              best_match = None
-              best_score = 0
-              for item in HOOK_LIBRARY:
-                  if item["banner"] in used_banners:
-                      continue
-                  score = sum(1 for kw in item["keywords"] if kw in text_lower)
+              best_campaign = CAMPAIGN_MATRIX[0]
+              best_score = -1
+
+              for camp in CAMPAIGN_MATRIX:
+                  score = sum(3 for kw in camp["keywords"] if kw in combined_text)
                   if score > best_score:
                       best_score = score
-                      best_match = item
+                      best_campaign = camp
 
-              if best_match:
-                  used_banners.add(best_match["banner"])
-                  viral_title = f"{best_match['title']} ({clean_talk_title[:38]})"
-                  return best_match["banner"], viral_title
+              banner = best_campaign["banner"]
+              if banner in used_banners:
+                  for fb in FALLBACK_BANNERS:
+                      if fb not in used_banners:
+                          banner = fb
+                          break
+              used_banners.add(banner)
 
-              for banner, title in FALLBACK_HOOKS:
-                  if banner not in used_banners:
-                      used_banners.add(banner)
-                      return banner, f"{title} - {clean_talk_title[:35]}"
-
-              custom_banner = f"KEY INSIGHT #{len(used_banners)+1}: LISTEN CLOSELY"
-              used_banners.add(custom_banner)
-              return custom_banner, clean_talk_title[:60]
+              viral_title = f"{best_campaign['title_prefix']} ({clean_talk_title[:36]})"
+              return best_campaign, banner, viral_title
 
           def fetch_distinct_talks(count=3):
               print("Fetching unblocked HD talks from TED RSS feed...")
               feed_url = "https://pa.tedcdn.com/feeds/talks.rss"
               feed = feedparser.parse(feed_url)
 
-              target_keywords = [
-                  "ai", "artificial", "intelligence", "future", "tech", "technology",
-                  "money", "wealth", "economy", "business", "brain", "mind", "human",
-                  "work", "success", "power", "data", "world", "science", "digital",
-                  "change", "system", "leader", "habit", "robot", "innovation"
-              ]
+              all_keywords = []
+              for c in CAMPAIGN_MATRIX:
+                  all_keywords.extend(c["keywords"])
 
               candidates = []
               for entry in feed.entries:
@@ -159,7 +194,7 @@ jobs:
                       continue
 
                   combined = (title + " " + summary).lower()
-                  score = sum(2 for kw in target_keywords if kw in combined)
+                  score = sum(2 for kw in set(all_keywords) if kw in combined)
                   candidates.append({
                       "id": talk_id,
                       "title": title,
@@ -182,7 +217,7 @@ jobs:
 
               return selected
 
-          def download_clip_window(mp4_url, out_path, start_sec=75, duration_sec=44):
+          def download_clip_window(mp4_url, out_path, start_sec=75, duration_sec=52):
               cmd = [
                   "ffmpeg", "-y",
                   "-ss", str(start_sec),
@@ -193,6 +228,24 @@ jobs:
                   out_path
               ]
               subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+
+          def find_smart_sentence_end(words, min_dur=28.0, max_dur=47.0, tail_buffer=0.85):
+              if not words:
+                  return 42.0
+              best_end = None
+              for w in words:
+                  w_text = w["word"].strip()
+                  w_end = float(w["end"])
+                  if min_dur <= w_end <= max_dur:
+                      if w_text.endswith(".") or w_text.endswith("?") or w_text.endswith("!"):
+                          best_end = w_end
+              if best_end is None:
+                  for w in words:
+                      if float(w["end"]) <= max_dur:
+                          best_end = float(w["end"])
+              if best_end is None:
+                  best_end = min(max_dur, float(words[-1]["end"]))
+              return round(best_end + tail_buffer, 2)
 
           def format_ass_time(seconds):
               seconds = max(0.0, float(seconds))
@@ -219,7 +272,6 @@ jobs:
           [Events]
           Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
           """
-              # Group words into balanced chunks of 2-4 words (avoiding single dangling words)
               chunks = []
               current_chunk = []
               current_len = 0
@@ -257,7 +309,7 @@ jobs:
               with open(ass_path, "w", encoding="utf-8") as f:
                   f.write(header + "\n".join(events) + "\n")
 
-          def render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4):
+          def render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4, trim_duration):
               safe_banner = hook_banner.replace("'", "").replace(":", " -")
               filter_complex = (
                   "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
@@ -276,6 +328,7 @@ jobs:
               cmd = [
                   "ffmpeg", "-y",
                   "-i", raw_mp4,
+                  "-t", str(trim_duration),
                   "-filter_complex", filter_complex,
                   "-map", "[outv]", "-map", "0:a",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "21",
@@ -285,17 +338,31 @@ jobs:
               ]
               subprocess.run(cmd, check=True)
 
-          def write_promo_kit(txt_path, viral_title, hook_banner, snippet):
+          def write_promo_kit(txt_path, campaign, viral_title, hook_banner, snippet, clip_dur):
               short_snippet = snippet.strip()[:160] + "..."
-              content = f"""=========================================================
-          🚀 {BRAND_NAME} ({BRAND_HANDLE}) - VIRAL PROMO KIT
-          =========================================================
+              content = f"""====================================================================
+          🎯 WHOP CAMPAIGN MATCHER & ACTION CARD ({BRAND_HANDLE})
+          ====================================================================
+          1️⃣ التخصص المكتشف في الفيديو (Niche):
+             {campaign['niche']}
 
-          ---------------------------------------------------------
+          2️⃣ اسم الحملة للبحث عنها والاشتراك فيها على Whop قبل النشر:
+             🔍 الخيار الأول (أعلى أجر): {campaign['whop_search_primary']}
+             🔍 الخيار الثاني (الرديف): {campaign['whop_search_secondary']}
+             📋 نوع المهمة في قسم Main-d'oeuvre: {campaign['bounty_type']}
+
+          3️⃣ الأجر المتوقع وشروط القبول المحققة في هذا الفيديو:
+             💰 الأجر: {campaign['payout_estimate']}
+             ✅ الأبعاد: 9:16 عمودي (1080x1920 HD)
+             ✅ المدة: {clip_dur} ثانية (ضمن الشرط المطلوب 15-60 ثانية مع إنهاء الجملة بالكامل)
+             ✅ الإضافات: ترجمة كاريوكي كبيرة + عنوان خطاف أصفر + صوت نقي
+          ====================================================================
+
+          --------------------------------------------------------------------
           ▶️ 1. YOUTUBE SHORTS (Copy & Paste)
-          ---------------------------------------------------------
+          --------------------------------------------------------------------
           📌 TITLE:
-          {viral_title} 🤯 #shorts #ai #tech
+          {viral_title} 🤯 #shorts
 
           📝 DESCRIPTION:
           {hook_banner} 🚨 — Most people completely miss this shift!
@@ -305,11 +372,11 @@ jobs:
           🔔 Subscribe to {BRAND_HANDLE} for daily high-impact insights on AI, Wealth, Tech & The Future!
           💬 What is your honest take on this? Drop a comment below! 👇
 
-          #shorts #youtubeshorts #ai #technology #future #wealth #mindset #business #innovation #success #viral
+          {campaign['hashtags_yt']}
 
-          ---------------------------------------------------------
+          --------------------------------------------------------------------
           📸 2. INSTAGRAM REELS (Copy & Paste Caption)
-          ---------------------------------------------------------
+          --------------------------------------------------------------------
           {hook_banner} 🚨👇
 
           "{short_snippet}"
@@ -317,18 +384,18 @@ jobs:
           💬 Do you agree or disagree? Drop your thoughts in the comments!
           📌 Save this Reel & follow {BRAND_HANDLE} for daily insights on AI, Wealth & The Future.
 
-          #reels #instareels #ai #tech #businessmindset #entrepreneurship #aifuture #wealthmindset #podcastclips #successmindset #viralreels
+          {campaign['hashtags_ig']}
 
-          ---------------------------------------------------------
+          --------------------------------------------------------------------
           🎵 3. TIKTOK (Copy & Paste Caption)
-          ---------------------------------------------------------
+          --------------------------------------------------------------------
           {hook_banner} 🤯👀 Wait for the end...
 
           "{short_snippet}"
 
           Follow {BRAND_HANDLE} for daily AI, tech & wealth insights ⚡
 
-          #fyp #foryou #foryoupage #tiktokviral #ai #tech #wealth #mindset #future #business #motivation #learnoontiktok
+          {campaign['hashtags_tt']}
           """
               with open(txt_path, "w", encoding="utf-8") as f:
                   f.write(content)
@@ -350,29 +417,30 @@ jobs:
                   raw_mp4 = f"temp_raw_{idx}.mp4"
                   ass_path = f"temp_subs_{idx}.ass"
 
-                  # Pick a different dynamic timestamp window so clips feel fresh
                   start_offset = random.choice([65, 85, 105, 125])
                   try:
-                      download_clip_window(talk["url"], raw_mp4, start_sec=start_offset, duration_sec=44)
+                      download_clip_window(talk["url"], raw_mp4, start_sec=start_offset, duration_sec=52)
                   except Exception as e:
                       print(f"Download failed for talk {idx}: {e}")
                       continue
 
                   segments, _ = whisper_model.transcribe(raw_mp4, word_timestamps=True)
-                  words = []
-                  full_text_parts = []
+                  all_words = []
                   for seg in segments:
-                      full_text_parts.append(seg.text.strip())
                       if seg.words:
                           for w in seg.words:
-                              words.append({"word": w.word, "start": w.start, "end": w.end})
+                              all_words.append({"word": w.word, "start": w.start, "end": w.end})
 
-                  transcript_text = " ".join(full_text_parts)
-                  if len(words) < 10:
+                  if len(all_words) < 12:
                       print("Not enough speech detected, skipping...")
                       continue
 
-                  hook_banner, viral_title = select_unique_hook_and_title(
+                  # Smart sentence snapping + 0.85s tail buffer
+                  clip_duration = find_smart_sentence_end(all_words, min_dur=28.0, max_dur=47.0, tail_buffer=0.85)
+                  words = [w for w in all_words if float(w["end"]) <= clip_duration]
+                  transcript_text = " ".join(w["word"].strip() for w in words)
+
+                  campaign, hook_banner, viral_title = match_best_whop_campaign(
                       transcript_text, talk["title"], used_banners_today
                   )
 
@@ -383,11 +451,11 @@ jobs:
                   final_mp4 = os.path.join(OUTPUT_DIR, f"{base_name}.mp4")
                   promo_txt = os.path.join(OUTPUT_DIR, f"{base_name}_Social_Promo_Kit.txt")
 
-                  render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4)
-                  write_promo_kit(promo_txt, viral_title, hook_banner, transcript_text)
+                  render_studio_vertical(raw_mp4, ass_path, hook_banner, final_mp4, clip_duration)
+                  write_promo_kit(promo_txt, campaign, viral_title, hook_banner, transcript_text, clip_duration)
 
                   newly_used_talk_ids.append(talk["id"])
-                  print(f"Successfully generated: {final_mp4}")
+                  print(f"Successfully generated: {final_mp4} ({clip_duration}s) -> Matched: {campaign['whop_search_primary']}")
 
                   for tmp in [raw_mp4, ass_path]:
                       if os.path.exists(tmp):
@@ -409,5 +477,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Whop Factory Bot"
           git add Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Auto-generate 3 distinct viral clips + TikTok/IG/YT promo kits"
+          git diff --staged --quiet || git commit -m "Auto-generate 3 campaign-matched viral clips + Whop Action Cards"
           git push

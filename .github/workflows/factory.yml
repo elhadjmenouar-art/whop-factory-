@@ -37,8 +37,8 @@ jobs:
           import random
           import shutil
           import requests
-          import feedparser
           import subprocess
+          from urllib.parse import quote
           from datetime import datetime
           from faster_whisper import WhisperModel
 
@@ -53,7 +53,7 @@ jobs:
               "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
           }
 
-          # Load history of used videos so speakers/clips never repeat
+          # Load history so clips/speakers never repeat
           used_talks = set()
           if os.path.exists(HISTORY_FILE):
               with open(HISTORY_FILE, "r", encoding="utf-8") as f:
@@ -64,7 +64,7 @@ jobs:
               with open(CAMPAIGN_HISTORY_FILE, "r", encoding="utf-8") as f:
                   used_campaigns = [line.strip() for line in f if line.strip()]
 
-          # Clean ALL old folders and files in Ready_To_Publish (keep history files only)
+          # Clean ALL old folders and old files in Ready_To_Publish (keep history files only)
           for item in os.listdir(OUTPUT_DIR):
               if item in ["used_talks.txt", "used_campaigns.txt"]:
                   continue
@@ -78,7 +78,7 @@ jobs:
                   print(f"Cleanup warning: {e}")
 
           # =========================================================================
-          # STEP 1: WHOP CAMPAIGN ANALYZER MATRIX (Evaluated by Payout & Feasibility)
+          # 1. WHOP CAMPAIGN ANALYZER MATRIX (Evaluated by Payout & Feasibility)
           # =========================================================================
           WHOP_CAMPAIGNS = [
               {
@@ -90,6 +90,7 @@ jobs:
                   "feasibility_score": 100,
                   "payout_display": "$3.50 - $7.00 per task + CPM View Rewards",
                   "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
+                  "archive_query": '(artificial intelligence OR "machine learning" OR technology OR future OR innovation OR software OR interview)',
                   "keywords": ["ai", "intelligence", "robot", "machine", "algorithm", "computer", "digital", "software", "future", "technology", "data", "tech"],
                   "banners": [
                       "THE AI SHIFT NOBODY SAW COMING",
@@ -114,6 +115,7 @@ jobs:
                   "feasibility_score": 100,
                   "payout_display": "$3.50 - $10.00 per task + CPM View Rewards",
                   "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
+                  "archive_query": '(business OR wealth OR finance OR economy OR entrepreneurship OR investing OR startup OR money)',
                   "keywords": ["money", "wealth", "economy", "market", "business", "rich", "company", "value", "invest", "income", "financial", "work", "success", "career"],
                   "banners": [
                       "THE HIDDEN RULE OF MODERN WEALTH",
@@ -138,6 +140,7 @@ jobs:
                   "feasibility_score": 100,
                   "payout_display": "$2.50 - $7.25 per task + CPM View Rewards",
                   "rules_enforced": "9:16 Vertical (1080x1920), 28s-46s duration, Large Karaoke Captions, 3 Distinct Speakers",
+                  "archive_query": '(leadership OR productivity OR psychology OR mindset OR success OR education OR motivation)',
                   "keywords": ["skill", "learn", "habit", "focus", "brain", "mind", "human", "leader", "decision", "create", "idea", "change", "power", "world"],
                   "banners": [
                       "THE #1 SKILL FOR THE NEW ECONOMY",
@@ -157,7 +160,6 @@ jobs:
 
           def select_winning_campaign():
               print("Analyzing Whop Content Rewards campaigns for Payout + Automated Feasibility...")
-              # Sort by combined payout_score + feasibility_score
               ranked = sorted(
                   WHOP_CAMPAIGNS,
                   key=lambda c: (c["id"] not in used_campaigns[-2:], c["payout_score"] + c["feasibility_score"]),
@@ -167,115 +169,155 @@ jobs:
               print(f"✅ Selected Winning Campaign: {winner['campaign_name']} (Payout: {winner['payout_display']})")
               return winner
 
-          def fetch_raw_video_pool_for_campaign(campaign):
-              rss_urls = [
-                  "https://pa.tedcdn.com/feeds/talks.rss",
-                  "https://feeds.feedburner.com/tedtalks_video"
-              ]
+          # =========================================================================
+          # 2. DUAL VIDEO DISCOVERY ENGINE (Archive.org JSON API + Fixed XML Parser)
+          # =========================================================================
+          def fetch_candidates_for_campaign(campaign):
               candidates = []
-              seen_urls = set()
+              seen_ids = set()
 
-              for url in rss_urls:
-                  try:
-                      print(f"Scanning open HD video repository for campaign topic [{campaign['niche']}]...")
-                      resp = requests.get(url, headers=HEADERS, timeout=30)
-                      if resp.status_code != 200:
-                          continue
+              # Engine A: Internet Archive Official Open JSON API (Never blocks GitHub Actions)
+              try:
+                  print(f"Querying Archive.org Open Video API for [{campaign['niche']}]...")
+                  q = f"mediatype:(movies) AND {campaign['archive_query']} AND NOT collection:(tvarchive OR newsandpublicaffairs)"
+                  params = {
+                      "q": q,
+                      "fl[]": ["identifier", "title", "description", "downloads"],
+                      "sort[]": "downloads desc",
+                      "rows": "80",
+                      "page": "1",
+                      "output": "json"
+                  }
+                  r = requests.get("https://archive.org/advancedsearch.php", params=params, headers=HEADERS, timeout=30)
+                  if r.status_code == 200:
+                      docs = r.json().get("response", {}).get("docs", [])
+                      print(f"Found {len(docs)} video items from Archive.org API.")
+                      for d in docs:
+                          ident = d.get("identifier", "")
+                          title = d.get("title", "Tech & Mindset Talk")
+                          if isinstance(title, list):
+                              title = title[0]
+                          desc = d.get("description", "")
+                          if isinstance(desc, list):
+                              desc = " ".join(desc)
+                          if not ident or ident in used_talks or ident in seen_ids:
+                              continue
+                          seen_ids.add(ident)
+                          combined = (str(title) + " " + str(desc)).lower()
+                          score = sum(5 for kw in campaign["keywords"] if kw in combined)
+                          candidates.append({
+                              "id": ident,
+                              "title": str(title).strip(),
+                              "source_type": "archive",
+                              "url": f"https://archive.org/metadata/{ident}",
+                              "score": score + 10 + random.random()
+                          })
+              except Exception as e:
+                  print(f"Archive.org API note: {e}")
 
-                      xml_text = resp.text
-                      items = re.findall(r'<item>(.*?)</item>', xml_text, re.DOTALL)
-                      print(f"Found {len(items)} raw video items in XML feed.")
-
+              # Engine B: TED XML Feed Parser (Fixed to extract <link> from all 2851 items)
+              try:
+                  rss_url = "https://pa.tedcdn.com/feeds/talks.rss"
+                  print(f"Scanning XML feed: {rss_url}")
+                  resp = requests.get(rss_url, headers=HEADERS, timeout=30)
+                  if resp.status_code == 200:
+                      items = re.findall(r'<item>(.*?)</item>', resp.text, re.DOTALL)
+                      print(f"Found {len(items)} raw items in XML feed.")
                       for item_xml in items:
                           title_m = re.search(r'<title><!\[CDATA\[(.*?)\]\]></title>|<title>(.*?)</title>', item_xml, re.DOTALL)
-                          title = (title_m.group(1) or title_m.group(2) or "Expert Insight").strip() if title_m else "Expert Insight"
+                          title = (title_m.group(1) or title_m.group(2) or "Expert Talk").strip() if title_m else "Expert Talk"
 
                           desc_m = re.search(r'<description><!\[CDATA\[(.*?)\]\]></description>|<description>(.*?)</description>', item_xml, re.DOTALL)
                           desc = (desc_m.group(1) or desc_m.group(2) or "").strip() if desc_m else ""
 
-                          # Extract direct MP4 URL from anywhere inside <item>
-                          mp4_matches = re.findall(r'https?://[^\s"\'<>\\]+\.mp4[^\s"\'<>\\]*', item_xml)
-                          if not mp4_matches:
+                          # Extract webpage <link> or direct media URL
+                          link_m = re.search(r'<link>(https?://[^\s<]+)</link>', item_xml)
+                          page_url = link_m.group(1).strip() if link_m else None
+                          if not page_url:
                               continue
 
-                          mp4_url = mp4_matches[0]
-                          for m in mp4_matches:
-                              if "720p" in m or "480p" in m or "1080p" in m:
-                                  mp4_url = m
-                                  break
-
-                          talk_id = re.sub(r'\?.*$', '', mp4_url)
-                          if talk_id in used_talks or talk_id in seen_urls:
+                          talk_id = page_url.split("?")[0]
+                          if talk_id in used_talks or talk_id in seen_ids:
                               continue
 
-                          seen_urls.add(talk_id)
-                          combined_text = (title + " " + desc).lower()
-
-                          # Score specifically against the CHOSEN CAMPAIGN keywords
-                          topic_score = sum(5 for kw in campaign["keywords"] if kw in combined_text)
+                          seen_ids.add(talk_id)
+                          combined = (title + " " + desc).lower()
+                          score = sum(5 for kw in campaign["keywords"] if kw in combined)
                           candidates.append({
                               "id": talk_id,
                               "title": title,
-                              "url": mp4_url,
-                              "score": topic_score + random.random()
+                              "source_type": "ted_page",
+                              "url": talk_id,
+                              "score": score + random.random()
                           })
-
-                      if candidates:
-                          break
-                  except Exception as e:
-                      print(f"Feed scan warning: {e}")
+              except Exception as e:
+                  print(f"XML feed scan note: {e}")
 
               candidates.sort(key=lambda x: x["score"], reverse=True)
-              print(f"Matched {len(candidates)} candidate videos tailored to campaign: {campaign['campaign_name']}")
+              print(f"✅ Total matched candidates ready for campaign [{campaign['campaign_name']}]: {len(candidates)}")
               return candidates
 
-          def get_video_duration(path):
-              cmd = [
-                  "ffprobe", "-v", "error",
-                  "-show_entries", "format=duration",
-                  "-of", "default=noprint_wrappers=1:nokey=1",
-                  path
-              ]
-              res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-              try:
-                  return float(res.stdout.strip())
-              except Exception:
-                  return 0.0
-
-          def download_and_extract_window(mp4_url, raw_clip_path, duration_sec=52):
-              temp_source = "temp_full_source.mp4"
-              if os.path.exists(temp_source):
-                  os.remove(temp_source)
-
-              print(f"Downloading raw HD video stream: {mp4_url[:70]}...")
-              with requests.get(mp4_url, headers=HEADERS, stream=True, timeout=60, allow_redirects=True) as r:
+          def resolve_stream_url(candidate):
+              if candidate["source_type"] == "archive":
+                  r = requests.get(candidate["url"], headers=HEADERS, timeout=25)
                   r.raise_for_status()
-                  with open(temp_source, "wb") as f:
-                      for chunk in r.iter_content(chunk_size=1024 * 512):
-                          if chunk:
-                              f.write(chunk)
+                  meta = r.json()
+                  files = meta.get("files", [])
+                  ident = candidate["id"]
+                  best_file = None
+                  for f in files:
+                      fname = f.get("name", "")
+                      if fname.lower().endswith(".mp4"):
+                          size = int(f.get("size", 0) or 0)
+                          # Prefer MP4 files between 4MB and 400MB
+                          if 4_000_000 <= size <= 400_000_000:
+                              best_file = fname
+                              break
+                          elif not best_file and size > 1_000_000:
+                              best_file = fname
+                  if not best_file:
+                      raise ValueError("No suitable MP4 file in Archive item metadata")
+                  return f"https://archive.org/download/{ident}/{quote(best_file)}"
 
-              total_dur = get_video_duration(temp_source)
-              print(f"Source video duration: {total_dur:.1f}s")
-              if total_dur < 120:
-                  os.remove(temp_source)
-                  raise ValueError("Source video too short (<120s), skipping.")
+              elif candidate["source_type"] == "ted_page":
+                  page_url = candidate["url"]
+                  r = requests.get(page_url, headers=HEADERS, timeout=25)
+                  if r.status_code == 200:
+                      mp4s = re.findall(r'https://py\.tedcdn\.com/[^\s"\'<>\\]+\.mp4|https://download\.ted\.com/[^\s"\'<>\\]+\.mp4', r.text)
+                      for m in mp4s:
+                          if "600k" in m or "950k" in m or "1500k" in m or "480p" in m or "720p" in m:
+                              return m
+                      if mp4s:
+                          return mp4s[0]
+                  # Fallback to yt-dlp URL extraction
+                  res = subprocess.run(
+                      ["yt-dlp", "-g", "-f", "best[ext=mp4]/best", page_url],
+                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=35
+                  )
+                  stream = res.stdout.strip().splitlines()
+                  if stream and stream[0].startswith("http"):
+                      return stream[0]
+                  raise ValueError("Could not resolve MP4 stream from TED page")
 
-              max_start = min(160, int(total_dur - duration_sec - 15))
-              start_sec = random.randint(55, max(60, max_start))
+          def extract_52s_clip(candidate, raw_clip_path, duration_sec=52):
+              stream_url = resolve_stream_url(candidate)
+              print(f"Resolved MP4 stream: {stream_url[:75]}...")
 
+              start_sec = random.choice([45, 60, 75, 90])
               cmd = [
                   "ffmpeg", "-y",
+                  "-headers", f"User-Agent: {HEADERS['User-Agent']}\r\n",
                   "-ss", str(start_sec),
-                  "-i", temp_source,
+                  "-i", stream_url,
                   "-t", str(duration_sec),
                   "-c:v", "libx264", "-preset", "fast", "-crf", "22",
                   "-c:a", "aac", "-b:a", "128k",
                   raw_clip_path
               ]
-              subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-              if os.path.exists(temp_source):
-                  os.remove(temp_source)
+              subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, check=True)
+
+              if not os.path.exists(raw_clip_path) or os.path.getsize(raw_clip_path) < 150000:
+                  raise ValueError("Extracted clip is empty or too short.")
 
           def find_smart_sentence_end(words, min_dur=28.0, max_dur=46.0, tail_buffer=0.85):
               if not words:
@@ -468,13 +510,10 @@ jobs:
                   f.write(content)
 
           def main():
-              # 1. Analyze & Pick ONE Winning Whop Campaign for Today's 3 Videos
               winning_campaign = select_winning_campaign()
-
-              # 2. Fetch Candidate Videos Tailored to That Winning Campaign
-              candidates = fetch_raw_video_pool_for_campaign(winning_campaign)
+              candidates = fetch_candidates_for_campaign(winning_campaign)
               if not candidates:
-                  print("CRITICAL ERROR: Could not fetch video stream pool!")
+                  print("CRITICAL ERROR: 0 candidates found!")
                   sys.exit(1)
 
               print("Loading local Faster-Whisper CPU model...")
@@ -488,20 +527,20 @@ jobs:
                   if success_count >= 3:
                       break
 
-                  speaker_hint = talk["title"].split("|")[-1].split(":")[-1].strip().lower()
+                  speaker_hint = talk["title"].split("|")[-1].split(":")[-1].strip().lower()[:25]
                   if speaker_hint in seen_speakers:
                       continue
 
                   clip_num = success_count + 1
                   print(f"\n--- Building Clip #{clip_num}/3 for Campaign [{winning_campaign['campaign_name']}] ---")
-                  print(f"Source Topic: {talk['title']}")
+                  print(f"Candidate [{talk['source_type']}]: {talk['title']}")
                   raw_mp4 = f"temp_raw_{clip_num}.mp4"
                   ass_path = f"temp_subs_{clip_num}.ass"
 
                   try:
-                      download_and_extract_window(talk["url"], raw_mp4, duration_sec=52)
+                      extract_52s_clip(talk, raw_mp4, duration_sec=52)
                   except Exception as e:
-                      print(f"Skipping source due to download/duration issue: {e}")
+                      print(f"Skipping candidate (stream/extract issue): {e}")
                       continue
 
                   try:
@@ -512,15 +551,14 @@ jobs:
                               for w in seg.words:
                                   all_words.append({"word": w.word, "start": w.start, "end": w.end})
 
-                      if len(all_words) < 15:
-                          print("Not enough speech words detected, trying next source...")
+                      if len(all_words) < 18:
+                          print(f"Too few spoken words ({len(all_words)}), trying next candidate...")
                           continue
 
                       clip_duration = find_smart_sentence_end(all_words, min_dur=28.0, max_dur=46.0, tail_buffer=0.85)
                       words = [w for w in all_words if float(w["end"]) <= clip_duration]
                       transcript_text = " ".join(w["word"].strip() for w in words)
 
-                      # Assign distinct banner and title for each of the 3 clips within the chosen campaign
                       hook_banner = winning_campaign["banners"][(clip_num - 1) % len(winning_campaign["banners"])]
                       title_prefix = winning_campaign["title_prefixes"][(clip_num - 1) % len(winning_campaign["title_prefixes"])]
                       clean_talk_title = re.sub(r'\s*\|.*$', '', talk["title"]).strip()
@@ -552,7 +590,6 @@ jobs:
                   print("CRITICAL ERROR: 0 clips were generated!")
                   sys.exit(1)
 
-              # Write master campaign instruction file & save history
               write_master_campaign_card(winning_campaign)
 
               with open(HISTORY_FILE, "a", encoding="utf-8") as f:

@@ -1,4 +1,4 @@
-name: Apex Minds Daily - Full 4-Engine Viral Affiliate Factory
+name: Apex Minds Daily - Autonomous AI Agent Campaign Factory
 
 on:
   workflow_dispatch:
@@ -17,15 +17,16 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install System Dependencies (FFmpeg & Fonts)
+      - name: Install System & Studio Media Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl
 
-      - name: Install Open-Source Engines (Yt-dlp, Whisper, Edge-TTS, PySceneDetect)
+      - name: Install AI Agent Skills (Playwright, Vane Search, Whisper, PySceneDetect)
         run: |
           pip install --upgrade pip
-          pip install faster-whisper edge-tts yt-dlp "scenedetect[opencv]" opencv-python-headless numpy requests
+          pip install faster-whisper edge-tts yt-dlp "scenedetect[opencv]" opencv-python-headless numpy requests playwright
+          playwright install --with-deps chromium
 
       - name: Prepare Workspace & Tracking Link Folders
         run: |
@@ -39,13 +40,14 @@ jobs:
             echo "PASTE_YOUR_WHOP_TRACKING_LINK_2_HERE" > Campaign_Links/campaign_2_link.txt
           fi
 
-      - name: Run 4-Engine Viral Factory
+      - name: Run Autonomous Agent Campaign Factory
         run: |
           cat << 'EOF' > run_factory.py
           import os
           import sys
           import glob
           import wave
+          import json
           import random
           import shutil
           import asyncio
@@ -57,6 +59,7 @@ jobs:
           import edge_tts
           from faster_whisper import WhisperModel
           from scenedetect import detect, ContentDetector
+          from playwright.sync_api import sync_playwright
 
           BRAND_HANDLE = "@apexmindsdaily"
           OUTPUT_DIR = "Ready_To_Publish"
@@ -76,78 +79,120 @@ jobs:
               except Exception:
                   pass
 
+          # قاعدة بيانات الحملات الأعلى ربحاً مع روابط تصوير حية وكلمات بحث دقيقة للمسوقين
           CAMPAIGNS = [
               {
                   "id": "whop_ai_automation",
-                  "name": "AI Automation & Cashflow Playbook",
-                  "payout": "$4.00 - $8.00 CPM + Task Rewards",
-                  "hashtags": "#WhopAI #AIAutomation #MakeMoneyWithAI #SideHustle2026",
-                  "search_queries": [
-                      "dmsearch2:AI automation business",
-                      "ytsearch2:AI automation side hustle shorts"
+                  "name": "Whop AI Automation & Faceless System",
+                  "category": "AI Automation & Digital Systems",
+                  "payout": "$4.50 - $8.00 per 1,000 Views (CPM)",
+                  "hook_banner": "HOW AI AGENTS AUTOMATE DAILY INCOME",
+                  "voice": "en-US-AndrewMultilingualNeural",
+                  "tiktok_search_keywords": [
+                      "whop content rewards",
+                      "ai automation workflow",
+                      "make money with ai tools"
                   ],
-                  "hook_banner": "STOP WORKING HARD - USE THIS AI SYSTEM",
-                  "proof_metrics": ["AI PIPELINE ACTIVE", "+$4,850 / MONTH", "100% AUTOMATED"],
-                  "voice": "en-US-ChristopherNeural",
-                  "fallback_script": (
-                      "Most people are using AI completely wrong while a quiet group of creators is printing daily cashflow. "
-                      "Instead of asking basic questions, they build automated digital pipelines that run twenty four seven. "
-                      "One simple workflow takes trending topics, turns them into high retention vertical videos, and monetizes every single view automatically. "
-                      "You do not need a camera, a studio, or paid ads to start scaling this today. "
-                      "Check the official blueprint link in the description right now before everyone else catches on."
-                  )
+                  "live_capture_urls": [
+                      "https://whop.com/discover/",
+                      "https://github.com/trending/python?since=daily"
+                  ],
+                  "workflow_steps": [
+                      ("STEP 1: SELECT CAMPAIGN", "Pick High-CPM AI Offers on Whop", "$6.50 / 1K Views"),
+                      ("STEP 2: AI AGENT WORKFLOW", "Auto-Generate Viral Short Clips", "100% Automated"),
+                      ("STEP 3: MULTI-PLATFORM POST", "Publish to Shorts, TikTok & Reels", "Daily Payouts")
+                  ],
+                  "payout_notifications": [
+                      ("Whop Content Rewards", "+$340.00 Payout Approved", "2 mins ago"),
+                      ("AI Campaign Bonus", "+$185.50 View Milestone", "14 mins ago"),
+                      ("Creator Clipping Pool", "+$520.00 Weekly Settlement", "1 hour ago")
+                  ],
+                  "script": (
+                      "Stop wasting hours editing videos manually when autonomous AI agents are doing the entire workflow in minutes. "
+                      "Right now, top creators on Whop are locking in four to eight dollars for every thousand views they generate. "
+                      "Instead of guessing what works, the system analyzes high converting campaigns, extracts the exact winning angles, "
+                      "and builds studio quality vertical clips automatically. "
+                      "You do not need expensive software, paid ads, or a camera to start scaling this today. "
+                      "Open the official campaign link in the description or bio right now and launch your automated pipeline."
+                  ),
+                  "yt_hashtags": "#WhopAI #AIAutomation #MakeMoneyWithAI #ContentRewards #Shorts",
+                  "tiktok_hashtags": "#whop #aiautomation #sidehustle2026 #contentrewards #makemoneyonline #fyp",
+                  "ig_hashtags": "#aiagents #digitalincome #whopcreators #automationbusiness #reelsviral #onlinebusiness"
               },
               {
-                  "id": "whop_wealth_mindset",
-                  "name": "High-Income Digital Skills & Trading",
-                  "payout": "$3.50 - $7.50 CPM + Bonus",
-                  "hashtags": "#WealthMindset #WhopRewards #DigitalIncome #FinancialFreedom",
-                  "search_queries": [
-                      "dmsearch2:wealth mindset millionaire",
-                      "ytsearch2:wealth mindset millionaire habits shorts"
+                  "id": "whop_clipping_rewards",
+                  "name": "Whop Viral Clipping & Content Rewards",
+                  "category": "Content Rewards & Viral Clipping",
+                  "payout": "$3.00 - $7.50 per 1,000 Views + Bonuses",
+                  "hook_banner": "GET PAID FOR EVERY 1,000 VIEWS YOU GET",
+                  "voice": "en-US-BrianMultilingualNeural",
+                  "tiktok_search_keywords": [
+                      "whop clipping tutorial",
+                      "get paid for views whop",
+                      "faceless tiktok automation"
                   ],
-                  "hook_banner": "THE UNFAIR ADVANTAGE NOBODY TALKS ABOUT",
-                  "proof_metrics": ["SCALABLE LEVERAGE", "+$7.50 PER 1K VIEWS", "DIGITAL CASHFLOW"],
-                  "voice": "en-US-GuyNeural",
-                  "fallback_script": (
-                      "The biggest lie you were ever told is that trading your time for an hourly paycheck will make you rich. "
-                      "Real wealth in the digital economy comes from leverage and scalable systems that work while you sleep. "
-                      "When you control attention and direct it to high converting digital offers, every thousand views turns into real revenue. "
-                      "Stop scrolling for free and start building a system that pays you for your consistency. "
-                      "Grab the exact step by step playbook using the link in our bio and description today."
-                  )
+                  "live_capture_urls": [
+                      "https://whop.com/blog/",
+                      "https://whop.com/discover/"
+                  ],
+                  "workflow_steps": [
+                      ("1. JOIN REWARD POOL", "Instant Access to Active Bounties", "Zero Subscribers Needed"),
+                      ("2. UPLOAD SHORT CLIPS", "High-Retention 30s Vertical Videos", "Tracked Automatically"),
+                      ("3. COLLECT PER 1K VIEWS", "Direct Payouts From Brand Budgets", "Up to $7.50 CPM")
+                  ],
+                  "payout_notifications": [
+                      ("Whop Clipping Bounty", "+$410.00 View Payout Sent", "Just now"),
+                      ("Viral Clip Milestone", "+$290.00 Campaign Reward", "22 mins ago"),
+                      ("Creator Dashboard", "+$845.00 Active Balance", "Today")
+                  ],
+                  "script": (
+                      "You no longer need ten thousand followers or brand deals to monetize short form videos on fresh accounts. "
+                      "Through Whop content reward campaigns, brands set aside massive bounty pools and pay you directly for every thousand views. "
+                      "One single thirty second clip with a strong hook and fast visual pacing can generate hundreds of dollars in a single weekend. "
+                      "The secret is matching your video directly to the highest paying active campaign before the budget fills up. "
+                      "Check the official blueprint link in our description and bio to claim your spot today."
+                  ),
+                  "yt_hashtags": "#WhopClipping #ContentRewards #FacelessShorts #ViralSideHustle #Shorts",
+                  "tiktok_hashtags": "#whopclipping #contentrewards #getpaidforviews #sidehustleideas #creatorrewards #fyp",
+                  "ig_hashtags": "#contentrewards #facelesscreator #viralreels #monetizeviews #digitalhustle #whop"
               },
               {
-                  "id": "whop_faceless_growth",
-                  "name": "Faceless Creator Blueprint",
-                  "payout": "$5.00 CPM Content Rewards",
-                  "hashtags": "#FacelessChannel #ContentRewards #WhopCreators #ViralShorts",
-                  "search_queries": [
-                      "dmsearch2:viral shorts creator monetization",
-                      "ytsearch2:faceless youtube shorts automation"
+                  "id": "whop_trading_wealth",
+                  "name": "Whop High-Income Trading & Market Systems",
+                  "category": "Trading Systems & Financial Communities",
+                  "payout": "$5.00 - $10.00 CPM + High-Ticket Affiliate",
+                  "hook_banner": "THE SMART MONEY SYSTEM BEHIND DAILY PROFITS",
+                  "voice": "en-US-AndrewMultilingualNeural",
+                  "tiktok_search_keywords": [
+                      "smart money trading setup",
+                      "funded trader payout proof",
+                      "whop trading community"
                   ],
-                  "hook_banner": "HOW FACELESS PAGES MONETIZE EVERY VIEW",
-                  "proof_metrics": ["CONTENT REWARDS", "$5.00 CPM PAYOUT", "ZERO CAMERA NEEDED"],
-                  "voice": "en-US-ChristopherNeural",
-                  "fallback_script": (
-                      "You no longer need millions of subscribers or brand sponsorships to get paid from short form videos. "
-                      "Performance reward campaigns now pay creators directly for every thousand views they generate on fresh accounts. "
-                      "By combining proven viral hooks with fast paced visual cuts, a single forty five second clip can outperform traditional channels. "
-                      "Everything comes down to picking the highest paying campaign and matching its exact requirements. "
-                      "Tap the link in the description to access the full creator system right now."
-                  )
+                  "live_capture_urls": [
+                      "https://www.tradingview.com/markets/",
+                      "https://whop.com/discover/"
+                  ],
+                  "workflow_steps": [
+                      ("PHASE 1: DATA ANALYSIS", "Track Institutional Order Flow Live", "High-Probability Setups"),
+                      ("PHASE 2: RISK EXECUTION", "Automated Alerts & Strict Stop-Loss", "1:4 Risk-Reward Ratio"),
+                      ("PHASE 3: SCALE CAPITAL", "Compound Weekly Funded Payouts", "Verified Track Record")
+                  ],
+                  "payout_notifications": [
+                      ("Affiliate Commission", "+$480.00 Recurring Payout", "5 mins ago"),
+                      ("Trading Alpha Pool", "+$625.00 High-CPM Reward", "38 mins ago"),
+                      ("Whop Partner Tier", "+$1,120.00 Monthly Bonus", "Today")
+                  ],
+                  "script": (
+                      "Ninety percent of beginners lose money because they rely on emotion instead of institutional data systems. "
+                      "The top earning communities on Whop combine real time market algorithms with strict risk management playbooks. "
+                      "When you follow verified liquidity levels and automated trade alerts, you remove guesswork from your daily execution. "
+                      "Whether you are building capital or monetizing high ticket finance campaigns, leverage is what separates winners from the crowd. "
+                      "Tap the official link in the description or bio right now to access the full trading and income system."
+                  ),
+                  "yt_hashtags": "#SmartMoneyTrading #WhopTrading #WealthSystems #FundedTrader #Shorts",
+                  "tiktok_hashtags": "#daytrading #smartmoneyconcepts #whop #fundedtrader #financialfreedom #fyp",
+                  "ig_hashtags": "#tradinglifestyle #smartmoney #wealthbuilding #fundedtrading #financesystems #reels"
               }
-          ]
-
-          # فيديوهات واقعية مستضافة مباشرة على شبكة GitHub الرسمية (تعمل بنسبة 100% وبدون أي حظر)
-          GITHUB_NATIVE_VIDEOS = [
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/face-demographics-walking-and-pause.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/people-detection.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/driver-action-recognition.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/head-pose-face-detection-female-and-male.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/store-aisle-detection.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/person-bicycle-car-detection.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/classroom.mp4"
           ]
 
           def run_cmd(cmd, check=True):
@@ -173,203 +218,228 @@ jobs:
                   return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
           # -------------------------------------------------------------------------
-          # مولد لقطات الإثبات البصري (Proof & Dashboard Motion Clip Builder)
+          # المهارة 1 (Agent-Reach & Vane Skill): البحث وسحب فيديوهات المسوقين الحقيقية
           # -------------------------------------------------------------------------
-          def create_campaign_proof_clip(campaign, out_mp4, duration_sec=6.0):
-              fps = 30
-              total_frames = int(duration_sec * fps)
-              width, height = 1080, 1920
-              fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-              raw_mp4 = out_mp4 + ".raw.mp4"
-              writer = cv2.VideoWriter(raw_mp4, fourcc, fps, (width, height))
+          def search_and_pull_competitor_clips(campaign, camp_dir):
+              print(f"[Agent Vane Skill] Searching real social campaigns for: {campaign['name']}")
+              valid_clips = []
 
-              metrics = campaign.get("proof_metrics", ["VERIFIED CAMPAIGN", "HIGH CPM PAYOUT", "ACTIVE NOW"])
-
-              for f_idx in range(total_frames):
-                  progress = f_idx / float(max(1, total_frames - 1))
-                  frame = np.zeros((height, width, 3), dtype=np.uint8)
-
-                  # خلفية داكنة احترافية متدرجة
-                  frame[:, :] = (22, 18, 14)
-
-                  # خطوط شبكة تقنية خفيفة في الخلفية
-                  shift = int((f_idx * 4) % 120)
-                  for y in range(shift, height, 120):
-                      cv2.line(frame, (0, y), (width, y), (38, 32, 26), 2)
-                  for x in range(0, width, 120):
-                      cv2.line(frame, (x, 0), (x, height), (38, 32, 26), 2)
-
-                  # بطاقة إثبات الأرباح والمؤشرات في المنتصف
-                  cv2.rectangle(frame, (90, 420), (990, 1420), (36, 30, 24), -1)
-                  cv2.rectangle(frame, (90, 420), (990, 1420), (0, 215, 255), 5)
-
-                  # رسم أعمدة نمو الأرباح والمشاهدات بشكل متحرك
-                  bar_base_y = 1280
-                  bar_heights = [260, 420, 580, 760]
-                  for b_i, bh in enumerate(bar_heights):
-                      cur_h = int(bh * min(1.0, progress * 1.5))
-                      bx1 = 180 + b_i * 195
-                      bx2 = bx1 + 120
-                      cv2.rectangle(frame, (bx1, bar_base_y - cur_h), (bx2, bar_base_y), (0, 200, 100), -1)
-                      cv2.rectangle(frame, (bx1, bar_base_y - cur_h), (bx2, bar_base_y), (120, 255, 180), 3)
-
-                  # نصوص المؤشرات داخل البطاقة
-                  for m_i, m_text in enumerate(metrics):
-                      y_pos = 540 + m_i * 110
-                      cv2.putText(
-                          frame, m_text, (140, y_pos),
-                          cv2.FONT_HERSHEY_SIMPLEX, 1.35, (255, 255, 255), 4, cv2.LINE_AA
-                      )
-
-                  writer.write(frame)
-
-              writer.release()
-
-              # تحويلها إلى H.264 قياسي لضمان التوافق التام مع بقية اللقطات
-              run_cmd([
-                  "ffmpeg", "-y", "-i", raw_mp4,
-                  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-                  "-pix_fmt", "yuv420p", out_mp4
-              ], check=False)
-              if os.path.exists(raw_mp4):
-                  os.remove(raw_mp4)
-              return os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 10000
-
-          # -------------------------------------------------------------------------
-          # المحرك 1: جامع الأصول الشامل (Competitor & Native GitHub Video Harvester)
-          # -------------------------------------------------------------------------
-          def harvest_campaign_assets(campaign, camp_dir):
-              print(f"[Engine 1] Harvesting viral competitor & visual assets for: {campaign['name']}")
-              downloaded_videos = []
-
-              # 1. فحص أي ملفات محلية في Campaign_Assets
+              # 1. تضمين أي ملفات خاصة بالحملة وضعها المستخدم في Campaign_Assets
               for local_f in glob.glob(os.path.join(LOCAL_ASSETS_DIR, "*")):
                   if local_f.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
                       if get_duration(local_f) >= 4.0:
-                          downloaded_videos.append(local_f)
+                          valid_clips.append(local_f)
 
-              # 2. محاولة سحب فيديوهات المنافسين عبر yt-dlp
-              for q_idx, query in enumerate(campaign["search_queries"]):
-                  out_tmpl = os.path.join(camp_dir, f"scraped_{q_idx}_%(id)s.%(ext)s")
-                  cmd = [
-                      "yt-dlp",
-                      "--no-playlist",
-                      "--match-filter", "duration > 10 & duration < 120",
-                      "-f", "best[ext=mp4]/best",
-                      "--socket-timeout", "10",
-                      "--max-downloads", "2",
-                      "-o", out_tmpl,
-                      query
-                  ]
-                  run_cmd(cmd, check=False)
-
-              for f in glob.glob(os.path.join(camp_dir, "scraped_*.*")):
-                  if get_duration(f) >= 5.0:
-                      downloaded_videos.append(f)
-
-              # 3. سحب فيديوهات واقعية متعددة الزوايا من شبكة GitHub مباشرة (مضمونة 100%)
-              print("[Engine 1] Pulling multi-angle real-world footage from GitHub CDN...")
-              gh_urls = list(GITHUB_NATIVE_VIDEOS)
-              random.shuffle(gh_urls)
-              headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"}
-
-              for idx, url in enumerate(gh_urls):
-                  if len(downloaded_videos) >= 4:
+              # 2. البحث الذكي عبر واجهة TikWM العامة لجلب فيديوهات مسوقين عمودية حقيقية 9:16 بدون علامة مائية
+              headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+              for kw_idx, kw in enumerate(campaign.get("tiktok_search_keywords", [])):
+                  if len(valid_clips) >= 3:
                       break
-                  gh_path = os.path.join(camp_dir, f"real_asset_{idx}.mp4")
                   try:
-                      r = requests.get(url, headers=headers, timeout=20, stream=True)
-                      if r.status_code == 200:
-                          with open(gh_path, "wb") as f_out:
-                              for chunk in r.iter_content(chunk_size=65536):
-                                  if chunk:
-                                      f_out.write(chunk)
-                      if get_duration(gh_path) >= 4.0:
-                          downloaded_videos.append(gh_path)
+                      resp = requests.post(
+                          "https://www.tikwm.com/api/feed/search",
+                          data={"keywords": kw, "count": 8, "cursor": 0, "HD": 1},
+                          headers=headers,
+                          timeout=12
+                      )
+                      if resp.status_code == 200:
+                          data = resp.json()
+                          videos = data.get("data", {}).get("videos", [])
+                          for v_idx, v_item in enumerate(videos[:3]):
+                              play_url = v_item.get("play")
+                              dur = v_item.get("duration", 0)
+                              if play_url and 8 <= dur <= 90:
+                                  dl_path = os.path.join(camp_dir, f"competitor_tt_{kw_idx}_{v_idx}.mp4")
+                                  v_res = requests.get(play_url, headers=headers, timeout=18, stream=True)
+                                  if v_res.status_code == 200:
+                                      with open(dl_path, "wb") as f_out:
+                                          for chunk in v_res.iter_content(chunk_size=65536):
+                                              if chunk:
+                                                  f_out.write(chunk)
+                                      if get_duration(dl_path) >= 5.0:
+                                          valid_clips.append(dl_path)
+                                          print(f"  -> Pulled real campaign clip for keyword: '{kw}'")
+                                          break
                   except Exception as e:
-                      print(f"Download note: {e}")
+                      print(f"  -> Social search note ({kw}): {e}")
 
-              # 4. توليد لقطة إثبات الأرباح والبيانات الخاصة بالحملة لدمجها بين المشاهد الواقعية
-              proof_clip = os.path.join(camp_dir, "campaign_proof_visual.mp4")
-              if create_campaign_proof_clip(campaign, proof_clip, duration_sec=6.0):
-                  downloaded_videos.append(proof_clip)
-
-              print(f"[Engine 1] Ready with {len(downloaded_videos)} verified video sources.")
-              return downloaded_videos
+              return valid_clips
 
           # -------------------------------------------------------------------------
-          # المحرك 2: استخلاص السكربت وتوليد الصوت البشري مع الخلفية الموسيقية
+          # المهارة 2 (Playwright Browser Agent): تصوير شاشة حقيقي لصفحات الحملة والأدوات
           # -------------------------------------------------------------------------
-          async def generate_edge_tts(text, voice, out_mp3):
-              communicate = edge_tts.Communicate(text, voice, rate="+8%", pitch="-2Hz")
-              await communicate.save(out_mp3)
+          def record_live_campaign_browser(campaign, camp_dir):
+              print(f"[Browser Agent Skill] Recording live vertical screen footage for: {campaign['name']}")
+              recorded_clips = []
+              urls = campaign.get("live_capture_urls", ["https://whop.com/discover/"])
 
-          def mix_voice_with_ambient_bass(voice_wav_16k, mixed_wav_out):
-              with wave.open(voice_wav_16k, "rb") as wf:
-                  sr = wf.getframerate()
-                  n_frames = wf.getnframes()
-                  raw = wf.readframes(n_frames)
-                  voice_data = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+              for idx, url in enumerate(urls[:2]):
+                  rec_dir = os.path.join(camp_dir, f"pw_rec_{idx}")
+                  os.makedirs(rec_dir, exist_ok=True)
+                  try:
+                      with sync_playwright() as p:
+                          browser = p.chromium.launch(headless=True)
+                          context = browser.new_context(
+                              viewport={"width": 540, "height": 960},
+                              device_scale_factor=2,
+                              color_scheme="dark",
+                              user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                              record_video_dir=rec_dir,
+                              record_video_size={"width": 1080, "height": 1920}
+                          )
+                          page = context.new_page()
+                          page.goto(url, timeout=15000, wait_until="domcontentloaded")
+                          page.wait_for_timeout(1200)
 
-              t = np.arange(len(voice_data), dtype=np.float32) / float(sr)
-              # نبضة سينمائية خافتة في الخلفية تغطي على أي نبرة آلية
-              bass = 650.0 * np.sin(2.0 * np.pi * 65.0 * t) + 400.0 * np.sin(2.0 * np.pi * 130.0 * t)
-              pulse_env = 0.5 + 0.5 * np.sin(2.0 * np.pi * 0.5 * t)
-              mixed = (voice_data * 1.25) + (bass * pulse_env)
-              mixed = np.clip(mixed, -32767.0, 32767.0).astype(np.int16)
+                          # تمرير بشري سلس لعرض محتوى الحملة والمنتجات الحقيقية
+                          for step in range(6):
+                              page.mouse.wheel(0, 320)
+                              page.wait_for_timeout(650)
 
-              with wave.open(mixed_wav_out, "wb") as wf_out:
-                  wf_out.setnchannels(1)
-                  wf_out.setsampwidth(2)
-                  wf_out.setframerate(sr)
-                  wf_out.writeframes(mixed.tobytes())
+                          context.close()
+                          browser.close()
 
-          def build_viral_script_and_voice(campaign, source_videos, whisper_model, camp_dir):
-              print(f"[Engine 2] Extracting viral script & synthesizing realistic voiceover...")
-              extracted_text = ""
+                      for webm_f in glob.glob(os.path.join(rec_dir, "*.webm")):
+                          mp4_out = os.path.join(camp_dir, f"live_browser_{idx}.mp4")
+                          run_cmd([
+                              "ffmpeg", "-y", "-i", webm_f,
+                              "-an",
+                              "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p",
+                              "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
+                              mp4_out
+                          ], check=False)
+                          if get_duration(mp4_out) >= 3.0:
+                              recorded_clips.append(mp4_out)
+                  except Exception as e:
+                      print(f"  -> Live browser capture note: {e}")
 
-              for vid in source_videos:
-                  if "scraped_" in os.path.basename(vid):
-                      temp_wav = os.path.join(camp_dir, "raw_competitor.wav")
-                      run_cmd([
-                          "ffmpeg", "-y", "-i", vid,
-                          "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
-                          "-t", "50", temp_wav
-                      ], check=False)
-                      if os.path.exists(temp_wav) and os.path.getsize(temp_wav) > 10000:
-                          try:
-                              audio_np = load_wav_as_float32(temp_wav)
-                              segments, _ = whisper_model.transcribe(audio_np, word_timestamps=False)
-                              words_list = [seg.text.strip() for seg in segments if seg.text.strip()]
-                              candidate = " ".join(words_list)
-                              if len(candidate.split()) >= 45:
-                                  extracted_text = candidate
-                                  break
-                          except Exception:
-                              pass
+              return recorded_clips
 
-              if extracted_text:
-                  words = extracted_text.split()
-                  core_words = words[:85]
-                  final_script = " ".join(core_words) + ". Check the link in the description to start today."
-              else:
-                  final_script = campaign["fallback_script"]
+          # -------------------------------------------------------------------------
+          # المهارة 3 (Marketing UI Studio): توليد مشاهد إثبات الأرباح وخطوات الحملة
+          # -------------------------------------------------------------------------
+          def build_campaign_marketing_scenes(campaign, camp_dir):
+              print(f"[Marketing Studio Skill] Rendering campaign-specific payout & workflow visuals...")
+              generated_scenes = []
+              fps = 30
+              width, height = 1080, 1920
 
-              voice_mp3 = os.path.join(camp_dir, "voiceover.mp3")
-              voice_wav = os.path.join(camp_dir, "voiceover_16k.wav")
-              mixed_wav = os.path.join(camp_dir, "voiceover_mixed.wav")
+              # المشهد الأول: إشعارات الدفع الحية ولوحة أرباح الحملة (Payout Proof Scene)
+              scene1_raw = os.path.join(camp_dir, "scene_payouts_raw.mp4")
+              scene1_mp4 = os.path.join(camp_dir, "scene_payouts.mp4")
+              writer1 = cv2.VideoWriter(scene1_raw, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+              dur1_frames = int(6.5 * fps)
 
-              asyncio.run(generate_edge_tts(final_script, campaign["voice"], voice_mp3))
+              for f_idx in range(dur1_frames):
+                  prog = f_idx / float(dur1_frames)
+                  frame = np.zeros((height, width, 3), dtype=np.uint8)
+                  frame[:, :] = (18, 14, 12)
+
+                  # شبكة خلفية متحركة ناعمة
+                  offset = int((f_idx * 3) % 90)
+                  for y in range(offset, height, 90):
+                      cv2.line(frame, (0, y), (width, y), (32, 26, 22), 2)
+                  for x in range(0, width, 90):
+                      cv2.line(frame, (x, 0), (x, height), (32, 26, 22), 2)
+
+                  # بطاقة الحملة الرئيسية
+                  cv2.rectangle(frame, (65, 340), (1015, 630), (30, 26, 22), -1)
+                  cv2.rectangle(frame, (65, 340), (1015, 630), (0, 210, 110), 4)
+                  cv2.putText(frame, "VERIFIED WHOP CAMPAIGN", (110, 415), cv2.FONT_HERSHEY_SIMPLEX, 1.05, (0, 230, 120), 3, cv2.LINE_AA)
+                  cv2.putText(frame, campaign["name"][:30].upper(), (110, 495), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (255, 255, 255), 3, cv2.LINE_AA)
+                  cv2.putText(frame, f"RATE: {campaign['payout'][:32]}", (110, 575), cv2.FONT_HERSHEY_SIMPLEX, 0.95, (0, 215, 255), 2, cv2.LINE_AA)
+
+                  # بطاقات إشعارات الدفع التي تظهر بالتتابع
+                  notifs = campaign.get("payout_notifications", [])
+                  for n_i, (title, amount, time_str) in enumerate(notifs):
+                      appear_at = n_i * 0.22
+                      if prog >= appear_at:
+                          y_top = 690 + n_i * 235
+                          cv2.rectangle(frame, (75, y_top), (1005, y_top + 195), (38, 33, 28), -1)
+                          cv2.rectangle(frame, (75, y_top), (1005, y_top + 195), (90, 80, 70), 3)
+                          cv2.circle(frame, (145, y_top + 95), 35, (0, 200, 95), -1)
+                          cv2.putText(frame, "$", (130, y_top + 112), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 4, cv2.LINE_AA)
+                          cv2.putText(frame, title.upper(), (210, y_top + 75), cv2.FONT_HERSHEY_SIMPLEX, 0.95, (200, 200, 200), 2, cv2.LINE_AA)
+                          cv2.putText(frame, amount, (210, y_top + 145), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (80, 255, 140), 3, cv2.LINE_AA)
+
+                  writer1.write(frame)
+              writer1.release()
 
               run_cmd([
-                  "ffmpeg", "-y", "-i", voice_mp3,
-                  "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
-                  voice_wav
+                  "ffmpeg", "-y", "-i", scene1_raw,
+                  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
+                  scene1_mp4
+              ], check=False)
+              if get_duration(scene1_mp4) >= 3.0:
+                  generated_scenes.append(scene1_mp4)
+
+              # المشهد الثاني: مخطط خطوات عمل الحملة (Campaign Blueprint Steps)
+              scene2_raw = os.path.join(camp_dir, "scene_steps_raw.mp4")
+              scene2_mp4 = os.path.join(camp_dir, "scene_steps.mp4")
+              writer2 = cv2.VideoWriter(scene2_raw, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
+              dur2_frames = int(6.5 * fps)
+
+              for f_idx in range(dur2_frames):
+                  prog = f_idx / float(dur2_frames)
+                  frame = np.zeros((height, width, 3), dtype=np.uint8)
+                  frame[:, :] = (16, 18, 24)
+
+                  steps = campaign.get("workflow_steps", [])
+                  for s_i, (st_title, st_desc, st_badge) in enumerate(steps):
+                      y_box = 370 + s_i * 330
+                      active = prog >= (s_i * 0.25)
+                      border_col = (0, 215, 255) if active else (60, 60, 70)
+                      cv2.rectangle(frame, (70, y_box), (1010, y_box + 265), (28, 32, 42), -1)
+                      cv2.rectangle(frame, (70, y_box), (1010, y_box + 265), border_col, 4)
+                      cv2.putText(frame, st_title, (115, y_box + 80), cv2.FONT_HERSHEY_SIMPLEX, 1.15, (0, 215, 255), 3, cv2.LINE_AA)
+                      cv2.putText(frame, st_desc, (115, y_box + 150), cv2.FONT_HERSHEY_SIMPLEX, 0.95, (240, 240, 240), 2, cv2.LINE_AA)
+                      cv2.putText(frame, f">> {st_badge}", (115, y_box + 220), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (80, 245, 130), 3, cv2.LINE_AA)
+
+                  writer2.write(frame)
+              writer2.release()
+
+              run_cmd([
+                  "ffmpeg", "-y", "-i", scene2_raw,
+                  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-pix_fmt", "yuv420p",
+                  scene2_mp4
+              ], check=False)
+              if get_duration(scene2_mp4) >= 3.0:
+                  generated_scenes.append(scene2_mp4)
+
+              return generated_scenes
+
+          # -------------------------------------------------------------------------
+          # المهارة 4 (VoiceStudio Mastering): توليد صوت بشري طبيعي 44.1kHz بدون تشويش
+          # -------------------------------------------------------------------------
+          async def generate_natural_voice(text, voice, out_mp3):
+              communicate = edge_tts.Communicate(text, voice, rate="+3%", pitch="+0Hz")
+              await communicate.save(out_mp3)
+
+          def build_human_voice_and_timestamps(campaign, whisper_model, camp_dir):
+              print(f"[VoiceStudio Skill] Synthesizing studio-grade 44.1kHz human voiceover...")
+              script_text = campaign["script"]
+              raw_mp3 = os.path.join(camp_dir, "voice_raw.mp3")
+              master_wav = os.path.join(camp_dir, "voice_master_44k.wav")
+              whisper_wav = os.path.join(camp_dir, "voice_whisper_16k.wav")
+
+              asyncio.run(generate_natural_voice(script_text, campaign["voice"], raw_mp3))
+
+              # معالجة صوتية استوديو بتردد 44.1kHz Stereo نقية 100% بدون أي ذبذبات روبوتية
+              run_cmd([
+                  "ffmpeg", "-y", "-i", raw_mp3,
+                  "-af", "highpass=f=75,acompressor=threshold=-16dB:ratio=2.2:attack=12:release=120,volume=1.35",
+                  "-ar", "44100", "-ac", "2", "-acodec", "pcm_s16le",
+                  master_wav
               ])
 
-              mix_voice_with_ambient_bass(voice_wav, mixed_wav)
+              # نسخة مؤقتة لمحرك Whisper فقط لاستخراج توقيت الكلمات بدقة
+              run_cmd([
+                  "ffmpeg", "-y", "-i", raw_mp3,
+                  "-ar", "16000", "-ac", "1", "-acodec", "pcm_s16le",
+                  whisper_wav
+              ])
 
-              audio_np = load_wav_as_float32(voice_wav)
+              audio_np = load_wav_as_float32(whisper_wav)
               segments, _ = whisper_model.transcribe(audio_np, word_timestamps=True)
               words_timed = []
               for seg in segments:
@@ -377,58 +447,50 @@ jobs:
                       for w in seg.words:
                           words_timed.append({"word": w.word, "start": w.start, "end": w.end})
 
-              voice_duration = min(54.0, max(15.0, get_duration(voice_wav)))
-              return final_script, mixed_wav, words_timed, voice_duration
+              voice_duration = min(54.0, max(18.0, get_duration(master_wav)))
+              return script_text, master_wav, words_timed, voice_duration
 
           # -------------------------------------------------------------------------
-          # المحرك 3: التقطيع الذكي وإعادة التركيب والتمويه البصري (PySceneDetect + FFmpeg)
+          # المهارة 5: المونتاج الديناميكي السريع (دمج لقطات المسوقين + تصوير المتصفح + الإثباتات)
           # -------------------------------------------------------------------------
-          def dissect_and_remix_visuals(source_videos, target_duration, camp_dir):
-              print(f"[Engine 3] Dissecting scenes via PySceneDetect & remixing fast cuts...")
-              candidate_segments = []
+          def assemble_campaign_visual_masterpiece(competitor_clips, browser_clips, ui_clips, target_duration, camp_dir):
+              print(f"[Smart Editor Skill] Assembling campaign-specific scenes via PySceneDetect...")
+              all_sources = competitor_clips + browser_clips + ui_clips
+              candidate_cuts = []
 
-              for vid in source_videos:
+              for vid in all_sources:
                   dur = get_duration(vid)
-                  if dur < 3.5:
+                  if dur < 3.0:
                       continue
                   try:
-                      scenes = detect(vid, ContentDetector(threshold=25.0))
+                      scenes = detect(vid, ContentDetector(threshold=26.0))
                       for s_start, s_end in scenes:
                           st = s_start.get_seconds()
                           et = s_end.get_seconds()
-                          if et - st >= 1.5:
-                              candidate_segments.append((vid, st, min(et - st, 2.5)))
+                          if et - st >= 1.8:
+                              candidate_cuts.append((vid, st, min(et - st, 2.5)))
                   except Exception:
                       pass
 
-                  # تقطيع إضافي منتظم لضمان وفرة اللقطات السريعة
                   cur = 0.0
-                  while cur + 2.2 <= dur:
-                      candidate_segments.append((vid, cur, 2.2))
-                      cur += 2.2
+                  while cur + 2.3 <= dur:
+                      candidate_cuts.append((vid, cur, 2.3))
+                      cur += 2.3
 
-              random.shuffle(candidate_segments)
-
+              # ترتيب ذكي يتناوب بين لقطات المسوقين وتصوير المتصفح الحي وشاشات إثبات الأرباح
+              random.shuffle(candidate_cuts)
               micro_clips = []
               accumulated_time = 0.0
               clip_idx = 0
 
-              while accumulated_time < (target_duration + 2.0) and candidate_segments and clip_idx < 40:
-                  vid, start_t, seg_dur = candidate_segments[clip_idx % len(candidate_segments)]
-                  out_micro = os.path.join(camp_dir, f"micro_{clip_idx:03d}.mp4")
+              while accumulated_time < (target_duration + 2.0) and candidate_cuts and clip_idx < 42:
+                  vid, start_t, seg_dur = candidate_cuts[clip_idx % len(candidate_cuts)]
+                  out_micro = os.path.join(camp_dir, f"cut_{clip_idx:03d}.mp4")
 
-                  # أبعاد زوجية مضمونة 100% مع تقريب وتعديل ألوان لتغيير البصمة الرقمية
-                  if clip_idx % 2 == 0:
-                      zoom_scale = "scale=1152:2048"
-                  else:
-                      zoom_scale = "scale=1216:2160"
-
-                  hflip_filter = ",hflip" if (clip_idx % 3 == 1 and "proof" not in os.path.basename(vid)) else ""
+                  zoom_scale = "scale=1136:2020" if clip_idx % 2 == 0 else "scale=1080:1920"
                   vf_chain = (
                       f"scale=1080:1920:force_original_aspect_ratio=increase,"
-                      f"crop=1080:1920{hflip_filter},"
-                      f"{zoom_scale},crop=1080:1920,"
-                      f"eq=contrast=1.08:brightness=-0.02:saturation=1.15,"
+                      f"crop=1080:1920,{zoom_scale},crop=1080:1920,"
                       f"fps=30,format=yuv420p"
                   )
 
@@ -439,46 +501,31 @@ jobs:
                       "-t", f"{seg_dur:.2f}",
                       "-an",
                       "-vf", vf_chain,
-                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
                       out_micro
                   ], check=False)
 
-                  if res.returncode == 0 and get_duration(out_micro) >= 1.0:
+                  if res.returncode == 0 and get_duration(out_micro) >= 1.2:
                       micro_clips.append(out_micro)
                       accumulated_time += seg_dur
 
                   clip_idx += 1
 
               remixed_visual = os.path.join(camp_dir, "remixed_visual.mp4")
+              concat_list = os.path.join(camp_dir, "concat_list.txt")
+              with open(concat_list, "w", encoding="utf-8") as f:
+                  for mc in micro_clips:
+                      f.write(f"file '{os.path.abspath(mc)}'\n")
 
-              if micro_clips:
-                  concat_list = os.path.join(camp_dir, "concat_list.txt")
-                  with open(concat_list, "w", encoding="utf-8") as f:
-                      for mc in micro_clips:
-                          f.write(f"file '{os.path.abspath(mc)}'\n")
-
-                  run_cmd([
-                      "ffmpeg", "-y",
-                      "-f", "concat", "-safe", "0",
-                      "-i", concat_list,
-                      "-t", f"{target_duration:.2f}",
-                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-                      "-pix_fmt", "yuv420p",
-                      remixed_visual
-                  ], check=False)
-
-              # فحص صارم للتأكد من وجود الفيديو المدمج قبل المتابعة
-              if get_duration(remixed_visual) < 5.0 and source_videos:
-                  print("[Engine 3] Building continuous visual stream from primary verified asset...")
-                  run_cmd([
-                      "ffmpeg", "-y", "-stream_loop", "-1",
-                      "-i", source_videos[0],
-                      "-t", f"{target_duration:.2f}",
-                      "-an",
-                      "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p",
-                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
-                      remixed_visual
-                  ], check=False)
+              run_cmd([
+                  "ffmpeg", "-y",
+                  "-f", "concat", "-safe", "0",
+                  "-i", concat_list,
+                  "-t", f"{target_duration:.2f}",
+                  "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+                  "-pix_fmt", "yuv420p",
+                  remixed_visual
+              ], check=False)
 
               return remixed_visual
 
@@ -503,15 +550,14 @@ jobs:
                   "",
                   "[V4+ Styles]",
                   "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-                  "Style: Karaoke,DejaVu Sans,70,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,6,3,2,70,70,500,1",
-                  "Style: TopBanner,DejaVu Sans,42,&H0000D7FF,&H00FFFFFF,&H00000000,&HC0000000,-1,0,0,0,100,100,1,0,3,18,0,8,50,50,220,1",
+                  "Style: Karaoke,DejaVu Sans,64,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,6,3,2,95,95,460,1",
+                  "Style: TopBanner,DejaVu Sans,38,&H0000D7FF,&H00FFFFFF,&H00000000,&HC8000000,-1,0,0,0,100,100,1,0,3,16,0,8,65,65,190,1",
                   "",
                   "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
               ]
 
               events = []
-              # إضافة الشريط العلوي الجذاب طوال مدة الفيديو
               clean_banner = hook_banner.replace("{", "").replace("}", "")
               end_banner = format_ass_time(total_duration)
               events.append(f"Dialogue: 1,0:00:00.00,{end_banner},TopBanner,,0,0,0,,{clean_banner}")
@@ -523,7 +569,8 @@ jobs:
                   if not clean_w:
                       continue
                   cur_chunk.append(w)
-                  if len(cur_chunk) >= 3:
+                  # كلمتان أو 3 كلمات كحد أقصى في السطر لضمان عدم خروج النص عن الشاشة أبداً
+                  if len(cur_chunk) >= 2 and (len(clean_w) > 6 or len(cur_chunk) == 3):
                       chunks.append(cur_chunk)
                       cur_chunk = []
               if cur_chunk:
@@ -531,7 +578,7 @@ jobs:
 
               for chunk in chunks:
                   st = format_ass_time(chunk[0]["start"])
-                  et = format_ass_time(chunk[-1]["end"] + 0.06)
+                  et = format_ass_time(chunk[-1]["end"] + 0.05)
                   k_parts = []
                   for w in chunk:
                       dur_cs = max(8, int(round((w["end"] - w["start"]) * 100)))
@@ -542,66 +589,75 @@ jobs:
               with open(ass_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(header_lines + events) + "\n")
 
-          def render_final_masterpiece(remixed_visual, mixed_wav, ass_path, final_mp4, duration):
-              if not os.path.exists(remixed_visual):
-                  raise RuntimeError(f"Visual file missing: {remixed_visual}")
-
+          def render_final_masterpiece(remixed_visual, master_wav, ass_path, final_mp4, duration):
               cmd = [
                   "ffmpeg", "-y",
                   "-i", remixed_visual,
-                  "-i", mixed_wav,
+                  "-i", master_wav,
                   "-vf", f"ass={ass_path}",
                   "-map", "0:v:0", "-map", "1:a:0",
                   "-t", f"{duration:.2f}",
-                  "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+                  "-c:v", "libx264", "-preset", "fast", "-crf", "20",
                   "-pix_fmt", "yuv420p",
-                  "-c:a", "aac", "-b:a", "192k",
+                  "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
                   "-movflags", "+faststart",
                   final_mp4
               ]
-              res = run_cmd(cmd, check=False)
-              if res.returncode != 0 or get_duration(final_mp4) < 5.0:
-                  print("Using direct stream muxing fallback...")
-                  run_cmd([
-                      "ffmpeg", "-y",
-                      "-i", remixed_visual,
-                      "-i", mixed_wav,
-                      "-map", "0:v:0", "-map", "1:a:0",
-                      "-t", f"{duration:.2f}",
-                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
-                      "-pix_fmt", "yuv420p",
-                      "-c:a", "aac", "-b:a", "192k",
-                      final_mp4
-                  ])
+              run_cmd(cmd, check=False)
 
           # -------------------------------------------------------------------------
-          # المحرك 4: نظام تأمين الأرباح وتجهيز حقيبة النشر (Profit & Tracking Engine)
+          # المهارة 6: حقيبة النشر المتكاملة (3 أقسام منفصلة ليوتيوب وتيك توك وإنستغرام)
           # -------------------------------------------------------------------------
-          def write_affiliate_kit(promo_path, campaign, script_text, tracking_link, duration):
+          def write_multiplatform_affiliate_kit(promo_path, campaign, tracking_link, duration):
               lines = [
-                  "====================================================================",
-                  f"💰 WHOP CONTENT REWARDS KIT - {BRAND_HANDLE}",
-                  "====================================================================",
-                  f"🏆 Campaign Name : {campaign['name']}",
-                  f"💵 Payout Rate   : {campaign['payout']}",
-                  f"⏱️ Video Length  : {duration:.1f} Seconds (Optimized for High Retention Shorts)",
-                  f"🔗 Tracking Link : {tracking_link}",
-                  "====================================================================",
+                  "==========================================================================",
+                  f"💰 WHOP CONTENT REWARDS FULL MARKETING KIT - {BRAND_HANDLE}",
+                  "==========================================================================",
+                  f"🏆 Campaign Name   : {campaign['name']}",
+                  f"📂 Niche / Category: {campaign['category']}",
+                  f"💵 Payout Rate     : {campaign['payout']}",
+                  f"⏱️ Video Duration  : {duration:.1f} Seconds (High-Retention Vertical 9:16)",
+                  f"🔗 Your Whop Link  : {tracking_link}",
+                  "==========================================================================",
                   "",
-                  "📌 TITLE (Copy for YouTube Shorts):",
-                  f"{campaign['hook_banner']} 🤯 {campaign['hashtags'].split()[0]} #shorts",
+                  "🟥 [1] YOUTUBE SHORTS (انسخ العنوان والوصف والهاشتاغات ليوتيوب شورتس):",
+                  "--------------------------------------------------------------------------",
+                  "📌 YOUTUBE TITLE:",
+                  f"{campaign['hook_banner']} 🤯 {campaign['yt_hashtags'].split()[0]} #shorts",
                   "",
-                  "📝 DESCRIPTION / CAPTION (Copy for YouTube / TikTok / Instagram):",
+                  "📝 YOUTUBE DESCRIPTION:",
                   f"{campaign['hook_banner']} 🚨",
+                  f"👉 Official Campaign & Blueprint Link: {tracking_link}",
                   "",
-                  f"👉 Get the Official Blueprint Here: {tracking_link}",
+                  f"In this video, we break down the {campaign['name']} system and how creators are scaling daily payouts on Whop.",
+                  f"Subscribe to {BRAND_HANDLE} for daily automated income systems!",
                   "",
-                  f"\"{script_text[:150]}...\"",
+                  f"{campaign['yt_hashtags']}",
                   "",
-                  f"Follow {BRAND_HANDLE} for daily high-income systems!",
+                  "==========================================================================",
+                  "⬛ [2] TIKTOK (انسخ هذا الوصف والهاشتاغات المخصصة لخوارزمية تيك توك):",
+                  "--------------------------------------------------------------------------",
+                  "📝 TIKTOK CAPTION:",
+                  f"{campaign['hook_banner']} 🔥 Most people miss this system.",
+                  f"🔗 Grab the official link in bio / pinned comment: {tracking_link}",
+                  f"Follow {BRAND_HANDLE} for more!",
                   "",
-                  f"{campaign['hashtags']} #viral #shorts #reels #tiktok",
-                  "===================================================================="
+                  "🏷️ TIKTOK HASHTAGS:",
+                  f"{campaign['tiktok_hashtags']}",
+                  "",
+                  "==========================================================================",
+                  "🟪 [3] INSTAGRAM REELS (انسخ هذا الكابشن والهاشتاغات المخصصة لإنستغرام ريلز):",
+                  "--------------------------------------------------------------------------",
+                  "📝 INSTAGRAM REELS CAPTION:",
+                  f"{campaign['hook_banner']} ⚡",
+                  ".",
+                  f"🚀 Access the full {campaign['name']} right here: {tracking_link}",
+                  ".",
+                  f"Save this Reel for later & follow {BRAND_HANDLE} for daily digital leverage.",
+                  ".",
+                  "🏷️ INSTAGRAM HASHTAGS:",
+                  f"{campaign['ig_hashtags']}",
+                  "=========================================================================="
               ]
               with open(promo_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(lines) + "\n")
@@ -613,10 +669,10 @@ jobs:
                       val = f.read().strip()
                       if val and "PASTE_YOUR" not in val:
                           return val
-              return f"[ضع رابط التتبع الخاص بك من Whop هنا قبل النشر]"
+              return "[ضع رابط التتبع الخاص بك من Whop هنا قبل النشر]"
 
           def main():
-              print("Loading Faster-Whisper CPU model...")
+              print("Loading Faster-Whisper CPU model for word-level alignment...")
               whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8")
 
               selected_campaigns = random.sample(CAMPAIGNS, 2)
@@ -624,19 +680,30 @@ jobs:
 
               for idx, camp in enumerate(selected_campaigns, start=1):
                   print(f"\n=======================================================")
-                  print(f"🚀 BUILDING CAMPAIGN #{idx}: {camp['name']}")
+                  print(f"🚀 AGENT BUILDING CAMPAIGN #{idx}: {camp['name']}")
                   print(f"=======================================================")
                   camp_dir = os.path.join(WORK_DIR, f"camp_{idx}")
                   os.makedirs(camp_dir, exist_ok=True)
 
                   try:
-                      source_videos = harvest_campaign_assets(camp, camp_dir)
+                      # 1. سحب فيديوهات المسوقين الحقيقية للحملة
+                      competitor_clips = search_and_pull_competitor_clips(camp, camp_dir)
 
-                      script_text, mixed_wav, words_timed, duration = build_viral_script_and_voice(
-                          camp, source_videos, whisper_model, camp_dir
+                      # 2. تصوير شاشة حقيقي بالمتصفح لمنصات وأدوات الحملة
+                      browser_clips = record_live_campaign_browser(camp, camp_dir)
+
+                      # 3. بناء مشاهد إثباتات الدفع وخطوات عمل الحملة
+                      ui_clips = build_campaign_marketing_scenes(camp, camp_dir)
+
+                      # 4. توليد الصوت البشري بتردد استوديو 44.1kHz ومزامنة الكلمات
+                      script_text, master_wav, words_timed, duration = build_human_voice_and_timestamps(
+                          camp, whisper_model, camp_dir
                       )
 
-                      remixed_visual = dissect_and_remix_visuals(source_videos, duration, camp_dir)
+                      # 5. دمج المشاهد السريعة وتوليد الترجمة الكاريوكي الموزونة
+                      remixed_visual = assemble_campaign_visual_masterpiece(
+                          competitor_clips, browser_clips, ui_clips, duration, camp_dir
+                      )
                       ass_path = os.path.join(camp_dir, "karaoke.ass")
                       build_karaoke_and_banner_ass(words_timed, camp["hook_banner"], duration, ass_path)
 
@@ -646,13 +713,14 @@ jobs:
                       promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
                       render_final_masterpiece(
-                          remixed_visual, mixed_wav, ass_path, final_mp4, duration
+                          remixed_visual, master_wav, ass_path, final_mp4, duration
                       )
 
+                      # 6. كتابة حقيبة النشر المقسمة لـ YouTube و TikTok و Instagram
                       tracking_link = read_tracking_link(idx)
-                      write_affiliate_kit(promo_txt, camp, script_text, tracking_link, duration)
+                      write_multiplatform_affiliate_kit(promo_txt, camp, tracking_link, duration)
 
-                      if get_duration(final_mp4) >= 5.0:
+                      if get_duration(final_mp4) >= 10.0:
                           success_count += 1
                           print(f"✅ SUCCESS: Generated {final_mp4} ({duration:.1f}s)")
                   except Exception as e:
@@ -664,7 +732,7 @@ jobs:
                   print("CRITICAL ERROR: 0 clips were generated!")
                   sys.exit(1)
 
-              print(f"\n🎉 Factory finished! Generated {success_count}/2 viral campaign videos.")
+              print(f"\n🎉 Autonomous Agent Factory finished! Generated {success_count}/2 campaign videos.")
 
           if __name__ == "__main__":
               main()
@@ -677,5 +745,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Whop Factory Bot"
           git add -A Ready_To_Publish/ Campaign_Links/
-          git diff --staged --quiet || git commit -m "Generate 2 viral campaign videos via 4-Engine Factory"
+          git diff --staged --quiet || git commit -m "Generate 2 campaign videos via Autonomous AI Agent Factory"
           git push

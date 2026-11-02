@@ -50,6 +50,8 @@ jobs:
           import shutil
           import asyncio
           import subprocess
+          import requests
+          import cv2
           import numpy as np
           from datetime import datetime
           import edge_tts
@@ -81,10 +83,11 @@ jobs:
                   "payout": "$4.00 - $8.00 CPM + Task Rewards",
                   "hashtags": "#WhopAI #AIAutomation #MakeMoneyWithAI #SideHustle2026",
                   "search_queries": [
-                      "ytsearch3:AI automation side hustle shorts #Whop",
-                      "ytsearch3:how to make money with AI tools shorts"
+                      "dmsearch2:AI automation business",
+                      "ytsearch2:AI automation side hustle shorts"
                   ],
                   "hook_banner": "STOP WORKING HARD - USE THIS AI SYSTEM",
+                  "proof_metrics": ["AI PIPELINE ACTIVE", "+$4,850 / MONTH", "100% AUTOMATED"],
                   "voice": "en-US-ChristopherNeural",
                   "fallback_script": (
                       "Most people are using AI completely wrong while a quiet group of creators is printing daily cashflow. "
@@ -100,10 +103,11 @@ jobs:
                   "payout": "$3.50 - $7.50 CPM + Bonus",
                   "hashtags": "#WealthMindset #WhopRewards #DigitalIncome #FinancialFreedom",
                   "search_queries": [
-                      "ytsearch3:wealth mindset millionaire habits shorts",
-                      "ytsearch3:online business cashflow secrets shorts"
+                      "dmsearch2:wealth mindset millionaire",
+                      "ytsearch2:wealth mindset millionaire habits shorts"
                   ],
                   "hook_banner": "THE UNFAIR ADVANTAGE NOBODY TALKS ABOUT",
+                  "proof_metrics": ["SCALABLE LEVERAGE", "+$7.50 PER 1K VIEWS", "DIGITAL CASHFLOW"],
                   "voice": "en-US-GuyNeural",
                   "fallback_script": (
                       "The biggest lie you were ever told is that trading your time for an hourly paycheck will make you rich. "
@@ -119,10 +123,11 @@ jobs:
                   "payout": "$5.00 CPM Content Rewards",
                   "hashtags": "#FacelessChannel #ContentRewards #WhopCreators #ViralShorts",
                   "search_queries": [
-                      "ytsearch3:faceless youtube shorts automation results",
-                      "ytsearch3:content rewards whop payout shorts"
+                      "dmsearch2:viral shorts creator monetization",
+                      "ytsearch2:faceless youtube shorts automation"
                   ],
                   "hook_banner": "HOW FACELESS PAGES MONETIZE EVERY VIEW",
+                  "proof_metrics": ["CONTENT REWARDS", "$5.00 CPM PAYOUT", "ZERO CAMERA NEEDED"],
                   "voice": "en-US-ChristopherNeural",
                   "fallback_script": (
                       "You no longer need millions of subscribers or brand sponsorships to get paid from short form videos. "
@@ -134,19 +139,23 @@ jobs:
               }
           ]
 
-          # بنك فيديوهات عالية الدقة ومتعددة الزوايا لضمان تنوع المشاهد 100%
-          FALLBACK_VISUAL_URLS = [
-              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
-              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
-              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/WeAreGoingOnBullrun.mp4",
-              "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4"
+          # فيديوهات واقعية مستضافة مباشرة على شبكة GitHub الرسمية (تعمل بنسبة 100% وبدون أي حظر)
+          GITHUB_NATIVE_VIDEOS = [
+              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/face-demographics-walking-and-pause.mp4",
+              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/people-detection.mp4",
+              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/driver-action-recognition.mp4",
+              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/head-pose-face-detection-female-and-male.mp4",
+              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/store-aisle-detection.mp4",
+              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/person-bicycle-car-detection.mp4",
+              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/classroom.mp4"
           ]
 
           def run_cmd(cmd, check=True):
               return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check)
 
           def get_duration(file_path):
+              if not os.path.exists(file_path) or os.path.getsize(file_path) < 10000:
+                  return 0.0
               try:
                   res = run_cmd([
                       "ffprobe", "-v", "error",
@@ -164,55 +173,156 @@ jobs:
                   return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
           # -------------------------------------------------------------------------
-          # المحرك 1: جامع الأصول الشامل (Competitor & Campaign Asset Harvester)
+          # مولد لقطات الإثبات البصري (Proof & Dashboard Motion Clip Builder)
+          # -------------------------------------------------------------------------
+          def create_campaign_proof_clip(campaign, out_mp4, duration_sec=6.0):
+              fps = 30
+              total_frames = int(duration_sec * fps)
+              width, height = 1080, 1920
+              fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+              raw_mp4 = out_mp4 + ".raw.mp4"
+              writer = cv2.VideoWriter(raw_mp4, fourcc, fps, (width, height))
+
+              metrics = campaign.get("proof_metrics", ["VERIFIED CAMPAIGN", "HIGH CPM PAYOUT", "ACTIVE NOW"])
+
+              for f_idx in range(total_frames):
+                  progress = f_idx / float(max(1, total_frames - 1))
+                  frame = np.zeros((height, width, 3), dtype=np.uint8)
+
+                  # خلفية داكنة احترافية متدرجة
+                  frame[:, :] = (22, 18, 14)
+
+                  # خطوط شبكة تقنية خفيفة في الخلفية
+                  shift = int((f_idx * 4) % 120)
+                  for y in range(shift, height, 120):
+                      cv2.line(frame, (0, y), (width, y), (38, 32, 26), 2)
+                  for x in range(0, width, 120):
+                      cv2.line(frame, (x, 0), (x, height), (38, 32, 26), 2)
+
+                  # بطاقة إثبات الأرباح والمؤشرات في المنتصف
+                  cv2.rectangle(frame, (90, 420), (990, 1420), (36, 30, 24), -1)
+                  cv2.rectangle(frame, (90, 420), (990, 1420), (0, 215, 255), 5)
+
+                  # رسم أعمدة نمو الأرباح والمشاهدات بشكل متحرك
+                  bar_base_y = 1280
+                  bar_heights = [260, 420, 580, 760]
+                  for b_i, bh in enumerate(bar_heights):
+                      cur_h = int(bh * min(1.0, progress * 1.5))
+                      bx1 = 180 + b_i * 195
+                      bx2 = bx1 + 120
+                      cv2.rectangle(frame, (bx1, bar_base_y - cur_h), (bx2, bar_base_y), (0, 200, 100), -1)
+                      cv2.rectangle(frame, (bx1, bar_base_y - cur_h), (bx2, bar_base_y), (120, 255, 180), 3)
+
+                  # نصوص المؤشرات داخل البطاقة
+                  for m_i, m_text in enumerate(metrics):
+                      y_pos = 540 + m_i * 110
+                      cv2.putText(
+                          frame, m_text, (140, y_pos),
+                          cv2.FONT_HERSHEY_SIMPLEX, 1.35, (255, 255, 255), 4, cv2.LINE_AA
+                      )
+
+                  writer.write(frame)
+
+              writer.release()
+
+              # تحويلها إلى H.264 قياسي لضمان التوافق التام مع بقية اللقطات
+              run_cmd([
+                  "ffmpeg", "-y", "-i", raw_mp4,
+                  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+                  "-pix_fmt", "yuv420p", out_mp4
+              ], check=False)
+              if os.path.exists(raw_mp4):
+                  os.remove(raw_mp4)
+              return os.path.exists(out_mp4) and os.path.getsize(out_mp4) > 10000
+
+          # -------------------------------------------------------------------------
+          # المحرك 1: جامع الأصول الشامل (Competitor & Native GitHub Video Harvester)
           # -------------------------------------------------------------------------
           def harvest_campaign_assets(campaign, camp_dir):
-              print(f"[Engine 1] Harvesting viral competitor assets for: {campaign['name']}")
+              print(f"[Engine 1] Harvesting viral competitor & visual assets for: {campaign['name']}")
               downloaded_videos = []
 
+              # 1. فحص أي ملفات محلية في Campaign_Assets
               for local_f in glob.glob(os.path.join(LOCAL_ASSETS_DIR, "*")):
                   if local_f.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
-                      if get_duration(local_f) >= 5.0:
+                      if get_duration(local_f) >= 4.0:
                           downloaded_videos.append(local_f)
 
+              # 2. محاولة سحب فيديوهات المنافسين عبر yt-dlp
               for q_idx, query in enumerate(campaign["search_queries"]):
                   out_tmpl = os.path.join(camp_dir, f"scraped_{q_idx}_%(id)s.%(ext)s")
                   cmd = [
                       "yt-dlp",
                       "--no-playlist",
-                      "--match-filter", "duration > 12 & duration < 120",
-                      "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
-                      "--merge-output-format", "mp4",
-                      "--extractor-args", "youtube:player_client=android,web",
-                      "--socket-timeout", "12",
+                      "--match-filter", "duration > 10 & duration < 120",
+                      "-f", "best[ext=mp4]/best",
+                      "--socket-timeout", "10",
                       "--max-downloads", "2",
                       "-o", out_tmpl,
                       query
                   ]
                   run_cmd(cmd, check=False)
 
-              for f in glob.glob(os.path.join(camp_dir, "scraped_*.mp4")):
-                  if os.path.getsize(f) > 50000 and get_duration(f) >= 6.0:
+              for f in glob.glob(os.path.join(camp_dir, "scraped_*.*")):
+                  if get_duration(f) >= 5.0:
                       downloaded_videos.append(f)
 
-              if len(downloaded_videos) < 3:
-                  print("[Engine 1] Pulling multi-source HD footage bank to guarantee rich fast cuts...")
-                  urls_pool = list(FALLBACK_VISUAL_URLS)
-                  random.shuffle(urls_pool)
-                  for idx, url in enumerate(urls_pool[:3]):
-                      fb_path = os.path.join(camp_dir, f"bank_source_{idx}.mp4")
-                      run_cmd(["curl", "-L", "-s", "--max-time", "30", "-o", fb_path, url], check=False)
-                      if os.path.exists(fb_path) and os.path.getsize(fb_path) > 50000 and get_duration(fb_path) >= 6.0:
-                          downloaded_videos.append(fb_path)
+              # 3. سحب فيديوهات واقعية متعددة الزوايا من شبكة GitHub مباشرة (مضمونة 100%)
+              print("[Engine 1] Pulling multi-angle real-world footage from GitHub CDN...")
+              gh_urls = list(GITHUB_NATIVE_VIDEOS)
+              random.shuffle(gh_urls)
+              headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"}
 
+              for idx, url in enumerate(gh_urls):
+                  if len(downloaded_videos) >= 4:
+                      break
+                  gh_path = os.path.join(camp_dir, f"real_asset_{idx}.mp4")
+                  try:
+                      r = requests.get(url, headers=headers, timeout=20, stream=True)
+                      if r.status_code == 200:
+                          with open(gh_path, "wb") as f_out:
+                              for chunk in r.iter_content(chunk_size=65536):
+                                  if chunk:
+                                      f_out.write(chunk)
+                      if get_duration(gh_path) >= 4.0:
+                          downloaded_videos.append(gh_path)
+                  except Exception as e:
+                      print(f"Download note: {e}")
+
+              # 4. توليد لقطة إثبات الأرباح والبيانات الخاصة بالحملة لدمجها بين المشاهد الواقعية
+              proof_clip = os.path.join(camp_dir, "campaign_proof_visual.mp4")
+              if create_campaign_proof_clip(campaign, proof_clip, duration_sec=6.0):
+                  downloaded_videos.append(proof_clip)
+
+              print(f"[Engine 1] Ready with {len(downloaded_videos)} verified video sources.")
               return downloaded_videos
 
           # -------------------------------------------------------------------------
-          # المحرك 2: استخلاص السكربت الفيروسي وتوليد الصوت البشري (Whisper + Edge-TTS)
+          # المحرك 2: استخلاص السكربت وتوليد الصوت البشري مع الخلفية الموسيقية
           # -------------------------------------------------------------------------
           async def generate_edge_tts(text, voice, out_mp3):
               communicate = edge_tts.Communicate(text, voice, rate="+8%", pitch="-2Hz")
               await communicate.save(out_mp3)
+
+          def mix_voice_with_ambient_bass(voice_wav_16k, mixed_wav_out):
+              with wave.open(voice_wav_16k, "rb") as wf:
+                  sr = wf.getframerate()
+                  n_frames = wf.getnframes()
+                  raw = wf.readframes(n_frames)
+                  voice_data = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+
+              t = np.arange(len(voice_data), dtype=np.float32) / float(sr)
+              # نبضة سينمائية خافتة في الخلفية تغطي على أي نبرة آلية
+              bass = 650.0 * np.sin(2.0 * np.pi * 65.0 * t) + 400.0 * np.sin(2.0 * np.pi * 130.0 * t)
+              pulse_env = 0.5 + 0.5 * np.sin(2.0 * np.pi * 0.5 * t)
+              mixed = (voice_data * 1.25) + (bass * pulse_env)
+              mixed = np.clip(mixed, -32767.0, 32767.0).astype(np.int16)
+
+              with wave.open(mixed_wav_out, "wb") as wf_out:
+                  wf_out.setnchannels(1)
+                  wf_out.setsampwidth(2)
+                  wf_out.setframerate(sr)
+                  wf_out.writeframes(mixed.tobytes())
 
           def build_viral_script_and_voice(campaign, source_videos, whisper_model, camp_dir):
               print(f"[Engine 2] Extracting viral script & synthesizing realistic voiceover...")
@@ -235,8 +345,8 @@ jobs:
                               if len(candidate.split()) >= 45:
                                   extracted_text = candidate
                                   break
-                          except Exception as e:
-                              print(f"Competitor transcription note: {e}")
+                          except Exception:
+                              pass
 
               if extracted_text:
                   words = extracted_text.split()
@@ -247,6 +357,8 @@ jobs:
 
               voice_mp3 = os.path.join(camp_dir, "voiceover.mp3")
               voice_wav = os.path.join(camp_dir, "voiceover_16k.wav")
+              mixed_wav = os.path.join(camp_dir, "voiceover_mixed.wav")
+
               asyncio.run(generate_edge_tts(final_script, campaign["voice"], voice_mp3))
 
               run_cmd([
@@ -254,6 +366,8 @@ jobs:
                   "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
                   voice_wav
               ])
+
+              mix_voice_with_ambient_bass(voice_wav, mixed_wav)
 
               audio_np = load_wav_as_float32(voice_wav)
               segments, _ = whisper_model.transcribe(audio_np, word_timestamps=True)
@@ -264,10 +378,10 @@ jobs:
                           words_timed.append({"word": w.word, "start": w.start, "end": w.end})
 
               voice_duration = min(54.0, max(15.0, get_duration(voice_wav)))
-              return final_script, voice_wav, words_timed, voice_duration
+              return final_script, mixed_wav, words_timed, voice_duration
 
           # -------------------------------------------------------------------------
-          # المحرك 3: التقطيع الذكي وإعادة التركيب بأبعاد زوجية مضمونة 100%
+          # المحرك 3: التقطيع الذكي وإعادة التركيب والتمويه البصري (PySceneDetect + FFmpeg)
           # -------------------------------------------------------------------------
           def dissect_and_remix_visuals(source_videos, target_duration, camp_dir):
               print(f"[Engine 3] Dissecting scenes via PySceneDetect & remixing fast cuts...")
@@ -275,23 +389,23 @@ jobs:
 
               for vid in source_videos:
                   dur = get_duration(vid)
-                  if dur < 5.0:
+                  if dur < 3.5:
                       continue
                   try:
-                      scenes = detect(vid, ContentDetector(threshold=26.0))
+                      scenes = detect(vid, ContentDetector(threshold=25.0))
                       for s_start, s_end in scenes:
                           st = s_start.get_seconds()
                           et = s_end.get_seconds()
-                          if et - st >= 1.8:
-                              candidate_segments.append((vid, st, min(et - st, 2.6)))
+                          if et - st >= 1.5:
+                              candidate_segments.append((vid, st, min(et - st, 2.5)))
                   except Exception:
                       pass
 
-                  # إضافة مقاطع سريعة منتظمة لضمان وفرة اللقطات دائماً
-                  cur = 0.8
-                  while cur + 2.4 < dur:
+                  # تقطيع إضافي منتظم لضمان وفرة اللقطات السريعة
+                  cur = 0.0
+                  while cur + 2.2 <= dur:
                       candidate_segments.append((vid, cur, 2.2))
-                      cur += 2.5
+                      cur += 2.2
 
               random.shuffle(candidate_segments)
 
@@ -299,22 +413,22 @@ jobs:
               accumulated_time = 0.0
               clip_idx = 0
 
-              while accumulated_time < target_duration and candidate_segments and clip_idx < 45:
+              while accumulated_time < (target_duration + 2.0) and candidate_segments and clip_idx < 40:
                   vid, start_t, seg_dur = candidate_segments[clip_idx % len(candidate_segments)]
                   out_micro = os.path.join(camp_dir, f"micro_{clip_idx:03d}.mp4")
 
-                  # أبعاد زوجية صريحة (1152x2048 و 1216x2160) لتفادي خطأ الأرقام الفردية في libx264 نهائياً
+                  # أبعاد زوجية مضمونة 100% مع تقريب وتعديل ألوان لتغيير البصمة الرقمية
                   if clip_idx % 2 == 0:
                       zoom_scale = "scale=1152:2048"
                   else:
                       zoom_scale = "scale=1216:2160"
 
-                  hflip_filter = ",hflip" if clip_idx % 3 == 1 else ""
+                  hflip_filter = ",hflip" if (clip_idx % 3 == 1 and "proof" not in os.path.basename(vid)) else ""
                   vf_chain = (
                       f"scale=1080:1920:force_original_aspect_ratio=increase,"
                       f"crop=1080:1920{hflip_filter},"
                       f"{zoom_scale},crop=1080:1920,"
-                      f"eq=contrast=1.08:brightness=-0.03:saturation=1.12,"
+                      f"eq=contrast=1.08:brightness=-0.02:saturation=1.15,"
                       f"fps=30,format=yuv420p"
                   )
 
@@ -329,11 +443,9 @@ jobs:
                       out_micro
                   ], check=False)
 
-                  if res.returncode == 0 and os.path.exists(out_micro) and os.path.getsize(out_micro) > 5000:
+                  if res.returncode == 0 and get_duration(out_micro) >= 1.0:
                       micro_clips.append(out_micro)
                       accumulated_time += seg_dur
-                  else:
-                      print(f"Note: clip {clip_idx} skipped ({res.stderr[-120:] if res.stderr else 'unknown'})")
 
                   clip_idx += 1
 
@@ -345,7 +457,7 @@ jobs:
                       for mc in micro_clips:
                           f.write(f"file '{os.path.abspath(mc)}'\n")
 
-                  res_concat = run_cmd([
+                  run_cmd([
                       "ffmpeg", "-y",
                       "-f", "concat", "-safe", "0",
                       "-i", concat_list,
@@ -355,21 +467,19 @@ jobs:
                       remixed_visual
                   ], check=False)
 
-                  if res_concat.returncode == 0 and os.path.exists(remixed_visual) and os.path.getsize(remixed_visual) > 10000:
-                      return remixed_visual
-
-              # صمام أمان إضافي في حال فشل أي ملف خارجي
-              print("[Engine 3] Activating direct high-speed stream builder...")
-              if source_videos:
+              # فحص صارم للتأكد من وجود الفيديو المدمج قبل المتابعة
+              if get_duration(remixed_visual) < 5.0 and source_videos:
+                  print("[Engine 3] Building continuous visual stream from primary verified asset...")
                   run_cmd([
                       "ffmpeg", "-y", "-stream_loop", "-1",
                       "-i", source_videos[0],
                       "-t", f"{target_duration:.2f}",
                       "-an",
-                      "-vf", "scale=1152:2048:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.08:saturation=1.12,fps=30,format=yuv420p",
+                      "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p",
                       "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
                       remixed_visual
-                  ])
+                  ], check=False)
+
               return remixed_visual
 
           def format_ass_time(seconds):
@@ -382,7 +492,7 @@ jobs:
                   cs = 99
               return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
-          def build_karaoke_ass(words, ass_path):
+          def build_karaoke_and_banner_ass(words, hook_banner, total_duration, ass_path):
               header_lines = [
                   "[Script Info]",
                   "ScriptType: v4.00+",
@@ -393,11 +503,18 @@ jobs:
                   "",
                   "[V4+ Styles]",
                   "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-                  "Style: Karaoke,DejaVu Sans,68,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,5,3,2,80,80,520,1",
+                  "Style: Karaoke,DejaVu Sans,70,&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,6,3,2,70,70,500,1",
+                  "Style: TopBanner,DejaVu Sans,42,&H0000D7FF,&H00FFFFFF,&H00000000,&HC0000000,-1,0,0,0,100,100,1,0,3,18,0,8,50,50,220,1",
                   "",
                   "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
               ]
+
+              events = []
+              # إضافة الشريط العلوي الجذاب طوال مدة الفيديو
+              clean_banner = hook_banner.replace("{", "").replace("}", "")
+              end_banner = format_ass_time(total_duration)
+              events.append(f"Dialogue: 1,0:00:00.00,{end_banner},TopBanner,,0,0,0,,{clean_banner}")
 
               chunks = []
               cur_chunk = []
@@ -412,7 +529,6 @@ jobs:
               if cur_chunk:
                   chunks.append(cur_chunk)
 
-              events = []
               for chunk in chunks:
                   st = format_ass_time(chunk[0]["start"])
                   et = format_ass_time(chunk[-1]["end"] + 0.06)
@@ -426,41 +542,34 @@ jobs:
               with open(ass_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(header_lines + events) + "\n")
 
-          def render_final_masterpiece(remixed_visual, voice_wav, ass_path, hook_banner, final_mp4, duration):
-              safe_banner = hook_banner.replace("'", "").replace(":", " -")
-              vf_filter = (
-                  f"drawbox=x=40:y=220:w=1000:h=105:color=black@0.82:t=fill,"
-                  f"drawbox=x=40:y=220:w=1000:h=5:color=0xFFD700@1.0:t=fill,"
-                  f"drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:"
-                  f"text='{safe_banner}':fontcolor=0xFFD700:fontsize=36:x=(w-text_w)/2:y=256,"
-                  f"ass={ass_path}"
-              )
+          def render_final_masterpiece(remixed_visual, mixed_wav, ass_path, final_mp4, duration):
+              if not os.path.exists(remixed_visual):
+                  raise RuntimeError(f"Visual file missing: {remixed_visual}")
 
               cmd = [
                   "ffmpeg", "-y",
                   "-i", remixed_visual,
-                  "-i", voice_wav,
-                  "-f", "lavfi", "-i", f"aevalsrc=0.025*sin(2*PI*65*t)+0.015*sin(2*PI*130*t):s=44100:d={duration:.2f}",
-                  "-filter_complex",
-                  f"[0:v]{vf_filter}[vout];[1:a]volume=1.45[va];[2:a]afade=t=out:st={max(1.0, duration-2.0):.2f}:d=2.0[bga];[va][bga]amix=inputs=2:duration=first[aout]",
-                  "-map", "[vout]", "-map", "[aout]",
+                  "-i", mixed_wav,
+                  "-vf", f"ass={ass_path}",
+                  "-map", "0:v:0", "-map", "1:a:0",
                   "-t", f"{duration:.2f}",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "21",
+                  "-pix_fmt", "yuv420p",
                   "-c:a", "aac", "-b:a", "192k",
                   "-movflags", "+faststart",
                   final_mp4
               ]
               res = run_cmd(cmd, check=False)
-              if res.returncode != 0 or not os.path.exists(final_mp4) or os.path.getsize(final_mp4) < 20000:
-                  print("Using direct subtitle muxing fallback...")
+              if res.returncode != 0 or get_duration(final_mp4) < 5.0:
+                  print("Using direct stream muxing fallback...")
                   run_cmd([
                       "ffmpeg", "-y",
                       "-i", remixed_visual,
-                      "-i", voice_wav,
-                      "-vf", f"ass={ass_path}",
+                      "-i", mixed_wav,
                       "-map", "0:v:0", "-map", "1:a:0",
                       "-t", f"{duration:.2f}",
-                      "-c:v", "libx264", "-preset", "fast", "-crf", "22",
+                      "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22",
+                      "-pix_fmt", "yuv420p",
                       "-c:a", "aac", "-b:a", "192k",
                       final_mp4
                   ])
@@ -523,13 +632,13 @@ jobs:
                   try:
                       source_videos = harvest_campaign_assets(camp, camp_dir)
 
-                      script_text, voice_wav, words_timed, duration = build_viral_script_and_voice(
+                      script_text, mixed_wav, words_timed, duration = build_viral_script_and_voice(
                           camp, source_videos, whisper_model, camp_dir
                       )
 
                       remixed_visual = dissect_and_remix_visuals(source_videos, duration, camp_dir)
                       ass_path = os.path.join(camp_dir, "karaoke.ass")
-                      build_karaoke_ass(words_timed, ass_path)
+                      build_karaoke_and_banner_ass(words_timed, camp["hook_banner"], duration, ass_path)
 
                       date_tag = datetime.utcnow().strftime("%Y%m%d")
                       base_out = f"Campaign_{idx}_{camp['id']}_{date_tag}"
@@ -537,13 +646,13 @@ jobs:
                       promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
                       render_final_masterpiece(
-                          remixed_visual, voice_wav, ass_path, camp["hook_banner"], final_mp4, duration
+                          remixed_visual, mixed_wav, ass_path, final_mp4, duration
                       )
 
                       tracking_link = read_tracking_link(idx)
                       write_affiliate_kit(promo_txt, camp, script_text, tracking_link, duration)
 
-                      if os.path.exists(final_mp4) and os.path.getsize(final_mp4) > 50000:
+                      if get_duration(final_mp4) >= 5.0:
                           success_count += 1
                           print(f"✅ SUCCESS: Generated {final_mp4} ({duration:.1f}s)")
                   except Exception as e:

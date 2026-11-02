@@ -1,4 +1,4 @@
-name: Apex Minds Daily - Stable Direct Factory
+name: Apex Minds Daily - Autonomous High-Payout Hunter & Competitor Spy
 
 on:
   workflow_dispatch:
@@ -11,23 +11,26 @@ permissions:
 jobs:
   build_viral_clips:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install System Dependencies (FFmpeg & Fonts)
+      - name: Install System & Studio Media Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl
 
-      - name: Install Stable Python Libraries
+      - name: Install AI Agents, GitHub Models, PySceneDetect, Playwright & Whisper
         run: |
           pip install --upgrade pip
-          pip install faster-whisper edge-tts numpy requests
+          pip install faster-whisper edge-tts yt-dlp "scenedetect[opencv]" beautifulsoup4 lxml opencv-python-headless numpy requests playwright g4f
+          playwright install --with-deps chromium
 
-      - name: Prepare Workspace Folders
+      - name: Prepare Workspace & Link Folders
         run: |
           mkdir -p Campaign_Links
           mkdir -p Campaign_Assets
@@ -39,32 +42,42 @@ jobs:
             echo "AUTO_DISCOVER" > Campaign_Links/campaign_2_link.txt
           fi
 
-      - name: Run Stable Direct Factory
+      - name: Run Autonomous High-Payout Campaign Hunter & Video Factory
         run: |
           cat << 'EOF' > run_factory.py
           import os
+          import re
           import sys
           import glob
+          import json
           import wave
+          import html
           import random
           import shutil
           import asyncio
           import subprocess
           import requests
+          import cv2
           import numpy as np
           from datetime import datetime
+          from urllib.parse import urlparse
+          from bs4 import BeautifulSoup
           import edge_tts
           from faster_whisper import WhisperModel
+          from scenedetect import detect, ContentDetector
+          from playwright.sync_api import sync_playwright
 
           BRAND_HANDLE = "@apexmindsdaily"
           OUTPUT_DIR = "Ready_To_Publish"
           LINKS_DIR = "Campaign_Links"
+          LOCAL_ASSETS_DIR = "Campaign_Assets"
           WORK_DIR = "temp_workspace"
 
           os.makedirs(OUTPUT_DIR, exist_ok=True)
           os.makedirs(LINKS_DIR, exist_ok=True)
           os.makedirs(WORK_DIR, exist_ok=True)
 
+          # مسح المخرجات القديمة لضمان وجود أحدث فيديوهين فقط
           for f in glob.glob(os.path.join(OUTPUT_DIR, "*")):
               try:
                   if os.path.isfile(f):
@@ -72,58 +85,11 @@ jobs:
               except Exception:
                   pass
 
-          CAMPAIGNS = [
-              {
-                  "id": "first_check_clips",
-                  "name": "First Check Clips - 7-Day Operating Kit",
-                  "category": "Whop Content Rewards & Paid Clipping",
-                  "payout": "High-Converting Whop Affiliate + Content Rewards",
-                  "hook_banner": "STOP GUESSING YOUR WAY THROUGH PAID CLIPPING",
-                  "voice": "en-US-AndrewMultilingualNeural",
-                  "script": (
-                      "Stop guessing your way through paid clipping and getting hit with avoidable rejections. "
-                      "Most beginners fail on Whop Content Rewards because they blindly chase the highest CPM without decoding the campaign brief. "
-                      "First Check Clips gives you a complete seven day operating kit built specifically for structured execution. "
-                      "Instead of recycled hooks, you follow one proven loop: pick, decode, find, build, ship, and iterate. "
-                      "You get the forty six page field manual, the CPM calculator workbook, and the sixty second quality checklist. "
-                      "Check the official link in the description or bio right now to start running paid clipping like a real system."
-                  ),
-                  "yt_hashtags": "#PaidClipping #FirstCheckClips #WhopContentRewards #CreatorSystems #Shorts",
-                  "tiktok_hashtags": "#paidclipping #whop #contentrewards #firstcheckclips #clippingtutorial #fyp",
-                  "ig_hashtags": "#paidclipping #contentrewards #whopcreators #digitaloperatingkit #creatorworkflow #reels"
-              },
-              {
-                  "id": "whop_ai_automation_kit",
-                  "name": "Whop AI Automation & Agent Workflows",
-                  "category": "AI Systems & Digital Operations",
-                  "payout": "$4.50 - $8.00 CPM + Recurring Affiliate",
-                  "hook_banner": "STOP USING AI WRONG - BUILD REAL WORKFLOWS",
-                  "voice": "en-US-BrianMultilingualNeural",
-                  "script": (
-                      "Ninety percent of creators are still using AI like a basic search bar while top operators build automated pipelines. "
-                      "When you combine structured agent workflows with Whop digital campaigns, you eliminate hours of manual trial and error. "
-                      "The secret is not spamming low quality clips, it is building a repeatable system that researches, scripts, and packages real value. "
-                      "With the complete automation playbook, you get the exact templates, open source tool stack, and quality control checklists. "
-                      "Tap the official link in our description and bio right now to access the full workflow."
-                  ),
-                  "yt_hashtags": "#AIWorkflows #WhopAI #AutomationSystems #DigitalLeverage #Shorts",
-                  "tiktok_hashtags": "#aiautomation #aiagents #whop #workflowautomation #techsystems #fyp",
-                  "ig_hashtags": "#aiworkflows #automationtools #digitalbuilders #whopbusiness #creatorleverage #reels"
-              }
-          ]
-
-          # فيديوهات خلفية واقعية وعالية الجودة مستضافة رسمياً لضمان عدم حدوث أي خطأ في التحميل
-          STABLE_BACKGROUND_VIDEOS = [
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/person-bicycle-car-detection.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/face-demographics-walking-and-pause.mp4",
-              "https://raw.githubusercontent.com/intel-iot-devkit/sample-videos/master/store-aisle-detection.mp4"
-          ]
-
           def run_cmd(cmd, check=True):
               return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check)
 
           def get_duration(file_path):
-              if not os.path.exists(file_path) or os.path.getsize(file_path) < 10000:
+              if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 10000:
                   return 0.0
               try:
                   res = run_cmd([
@@ -141,34 +107,783 @@ jobs:
                   frames = wf.readframes(wf.getnframes())
                   return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
-          def download_stable_background(camp_dir):
-              bg_path = os.path.join(camp_dir, "background.mp4")
-              headers = {"User-Agent": "Mozilla/5.0"}
-              for url in STABLE_BACKGROUND_VIDEOS:
+          # -------------------------------------------------------------------------
+          # المحرك 1: صياد الحملات الأعلى أجراً وفاحص الشروط (High-Payout Hunter & Scorer)
+          # -------------------------------------------------------------------------
+          BANNED_PAGE_PHRASES = [
+              "whop not found",
+              "this whop doesn't exist",
+              "may have been removed",
+              "we built your payments stack",
+              "whop network",
+              "page not found",
+              "404 not found",
+              "just a moment..."
+          ]
+
+          BANNED_URL_SLUGS = {
+              "discover", "login", "signup", "blog", "pricing", "terms", "privacy",
+              "affiliates", "careers", "about", "support", "help", "messages",
+              "network", "payments", "checkout", "enterprise", "developers", "api",
+              "sell", "marketplace", "clips", "content-rewards", " legal", "security"
+          }
+
+          # بنك الحملات النشطة ذات العوائد المرتفعة على Whop ليتم فحصها ومقارنتها مع الاكتشاف الحي
+          HIGH_PAYOUT_CANDIDATE_POOL = [
+              "https://whop.com/first-check-clips/",
+              "https://whop.com/wealth-group/",
+              "https://whop.com/kaizen/",
+              "https://whop.com/stock-hours/",
+              "https://whop.com/parlayscience/",
+              "https://whop.com/the-haven/",
+              "https://whop.com/ecom-degree-university/",
+              "https://whop.com/goat-sports-bets/",
+              "https://whop.com/options-insider/",
+              "https://whop.com/resell-calendar/"
+          ]
+
+          def calculate_campaign_payout_and_feasibility_score(title, raw_text, deliverables, rules, screenshots):
+              score = 50.0
+              text_low = raw_text.lower()
+
+              # 1. تقييم الأجر والربحية (Payout Signals: CPM, Affiliate %, High-Ticket Price)
+              dollar_matches = re.findall(r"\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)", raw_text)
+              numeric_vals = []
+              for dm in dollar_matches:
                   try:
-                      r = requests.get(url, headers=headers, timeout=15, stream=True)
-                      if r.status_code == 200:
-                          with open(bg_path, "wb") as f_out:
-                              for chunk in r.iter_content(chunk_size=65536):
-                                  if chunk:
-                                      f_out.write(chunk)
-                          if get_duration(bg_path) >= 5.0:
-                              return bg_path
+                      val = float(dm.replace(",", ""))
+                      if 1.0 <= val <= 5000.0:
+                          numeric_vals.append(val)
                   except Exception:
                       pass
+
+              if numeric_vals:
+                  max_val = max(numeric_vals)
+                  score += min(35.0, max_val * 0.25)
+
+              for high_kw in ["content rewards", "cpm", "per 1,000 views", "affiliate", "commission", "bounty", "payout", "operating kit", "playbook", "trading", "ai"]:
+                  if high_kw in text_low:
+                      score += 6.0
+
+              # 2. تقييم قابلية التنفيذ وجودة محتوى الصفحة (Feasibility Signals)
+              score += min(20.0, len(deliverables) * 2.5)
+              score += min(15.0, len(screenshots) * 5.0)
+
+              # استبعاد أو خفض تقييم الحملات التي تشترط ظهور الوجه الشخصي الإجباري
+              if "must show your face" in text_low or "facecam required" in text_low:
+                  score -= 40.0
+
+              payout_summary = "High-Converting Whop Affiliate + Content Rewards"
+              if numeric_vals:
+                  top_v = max(numeric_vals)
+                  if top_v >= 40:
+                      payout_summary = f"High-Ticket Offer (${top_v:.0f} Value) + Affiliate/View Rewards"
+                  else:
+                      payout_summary = f"Up to ${top_v:.2f} CPM / Performance Rewards"
+
+              return round(score, 1), payout_summary
+
+          def inspect_and_score_campaign(url, temp_inspect_dir):
+              data = {
+                  "url": url,
+                  "valid": False,
+                  "score": 0.0,
+                  "payout_estimate": "",
+                  "title": "",
+                  "description": "",
+                  "headings": [],
+                  "deliverables": [],
+                  "rules": [],
+                  "external_assets": [],
+                  "raw_text": "",
+                  "screenshots": [],
+                  "product_images": []
+              }
+
+              try:
+                  with sync_playwright() as p:
+                      browser = p.chromium.launch(headless=True)
+                      context = browser.new_context(
+                          viewport={"width": 1080, "height": 1920},
+                          device_scale_factor=1,
+                          color_scheme="dark",
+                          user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+                      )
+                      page = context.new_page()
+                      resp = page.goto(url, timeout=20000, wait_until="domcontentloaded")
+                      page.wait_for_timeout(2500)
+
+                      if resp and resp.status >= 400:
+                          context.close()
+                          browser.close()
+                          return data
+
+                      # إزالة أي نوافذ منبثقة
+                      page.evaluate("""() => {
+                          const s = ['[role="dialog"]', '.cookie', '#credential_picker_container', 'iframe[src*="accounts.google"]'];
+                          s.forEach(sel => document.querySelectorAll(sel).forEach(el => el.remove()));
+                      }""")
+
+                      body_low = page.evaluate("() => document.body ? document.body.innerText.toLowerCase() : ''")
+                      title_raw = page.title() or ""
+
+                      for bad in BANNED_PAGE_PHRASES:
+                          if bad in body_low or bad in title_raw.lower():
+                              print(f"  [Filter] Rejected invalid/error page ({bad}): {url}")
+                              context.close()
+                              browser.close()
+                              return data
+
+                      # استخراج روابط الملفات الخارجية المرفقة بالحملة
+                      all_links = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)""")
+                      for lk in all_links:
+                          if any(d in lk.lower() for d in ["drive.google.com", "notion.so", "notion.site", "youtu.be", "youtube.com/watch", "dropbox.com"]):
+                              if lk not in data["external_assets"]:
+                                  data["external_assets"].append(lk)
+
+                      # التقاط 3 شاشات عالية الدقة 1080x1920 من داخل صفحة الحملة
+                      for s_idx, sy in enumerate([0, 680, 1360]):
+                          page.evaluate(f"window.scrollTo(0, {sy})")
+                          page.wait_for_timeout(550)
+                          sp = os.path.join(temp_inspect_dir, f"shot_{s_idx}.png")
+                          page.screenshot(path=sp, full_page=False)
+                          if os.path.exists(sp) and os.path.getsize(sp) > 25000:
+                              data["screenshots"].append(sp)
+
+                      html_str = page.content()
+                      img_srcs = page.evaluate("""() => Array.from(document.querySelectorAll('img')).map(i => i.src).filter(s => s && s.startsWith('http'))""")
+
+                      context.close()
+                      browser.close()
+
+                  soup = BeautifulSoup(html_str, "lxml")
+                  for tag in soup(["script", "style", "noscript", "svg", "footer", "nav"]):
+                      tag.decompose()
+
+                  h1 = soup.find("h1")
+                  if h1 and len(h1.get_text(strip=True)) > 2:
+                      data["title"] = h1.get_text(" ", strip=True)
+                  elif title_raw:
+                      data["title"] = title_raw.split("|")[0].split("- Whop")[0].strip()
+
+                  if not data["title"] or "not found" in data["title"].lower() or data["title"].lower() in ("whop", "whop network"):
+                      return data
+
+                  meta_d = soup.find("meta", attrs={"name": "description"}) or soup.find("meta", attrs={"property": "og:description"})
+                  if meta_d and meta_d.get("content"):
+                      data["description"] = meta_d["content"].strip()
+
+                  for h in soup.find_all(["h1", "h2", "h3"]):
+                      t = re.sub(r"\s+", " ", h.get_text(" ", strip=True)).strip()
+                      if 4 <= len(t) <= 100 and t not in data["headings"]:
+                          data["headings"].append(t)
+
+                  for el in soup.find_all(["li", "p"]):
+                      t = re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip()
+                      if 12 <= len(t) <= 175:
+                          low = t.lower()
+                          if any(rk in low for rk in ["this is not", "promise of income", "guarantee", "rules", "requirement", "must include", "avoid"]):
+                              if t not in data["rules"]:
+                                  data["rules"].append(t)
+                          else:
+                              if t not in data["deliverables"]:
+                                  data["deliverables"].append(t)
+
+                  if len(data["deliverables"]) < 2 and not data["description"]:
+                      return data
+
+                  # تحميل صور المنتج من داخل الحملة
+                  headers = {"User-Agent": "Mozilla/5.0"}
+                  for idx, im_u in enumerate(img_srcs[:8]):
+                      if any(sk in im_u.lower() for sk in ["avatar", "icon", "logo", "svg", "pixel"]):
+                          continue
+                      try:
+                          r = requests.get(im_u, headers=headers, timeout=8)
+                          if r.status_code == 200 and len(r.content) > 30000:
+                              im_p = os.path.join(temp_inspect_dir, f"prod_{idx}.jpg")
+                              with open(im_p, "wb") as f_o:
+                                  f_o.write(r.content)
+                              data["product_images"].append(im_p)
+                          if len(data["product_images"]) >= 2:
+                              break
+                      except Exception:
+                          pass
+
+                  data["raw_text"] = "\n".join(
+                      [f"CAMPAIGN NAME: {data['title']}", f"SUMMARY: {data['description']}"]
+                      + [f"HEADING: {h}" for h in data["headings"][:10]]
+                      + [f"DELIVERABLE: {d}" for d in data["deliverables"][:15]]
+                      + [f"RULE/RESTRICTION: {r}" for r in data["rules"][:8]]
+                  )
+
+                  score, payout_est = calculate_campaign_payout_and_feasibility_score(
+                      data["title"], data["raw_text"], data["deliverables"], data["rules"], data["screenshots"]
+                  )
+                  data["score"] = score
+                  data["payout_estimate"] = payout_est
+                  data["valid"] = True
+                  print(f"  ✅ SCORED CAMPAIGN: '{data['title']}' | Score: {score}/100 | Est: {payout_est}")
+                  return data
+
+              except Exception as e:
+                  print(f"  -> Inspection error on {url}: {e}")
+                  return data
+
+          def discover_and_rank_top_two_campaigns():
+              print("[Engine 1] Autonomous Hunter scanning Whop for the highest-paying feasible campaigns...")
+              candidate_urls = []
+
+              # 1. إذا وضع المستخدم رابطاً محدداً في Campaign_Links يتم فحصه أولاً
+              for slot in (1, 2):
+                  p = os.path.join(LINKS_DIR, f"campaign_{slot}_link.txt")
+                  if os.path.exists(p):
+                      with open(p, "r", encoding="utf-8") as f:
+                          val = f.read().strip()
+                          if val.startswith("http"):
+                              candidate_urls.append(val)
+
+              # 2. استكشاف حي من صفحات Whop الرئيسية
+              try:
+                  with sync_playwright() as p:
+                      browser = p.chromium.launch(headless=True)
+                      page = browser.new_page()
+                      for d_url in ["https://whop.com/discover/", "https://whop.com/discover/trading/", "https://whop.com/discover/ai/"]:
+                          try:
+                              page.goto(d_url, timeout=15000, wait_until="domcontentloaded")
+                              page.wait_for_timeout(1800)
+                              hrefs = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)""")
+                              for h in hrefs:
+                                  parsed = urlparse(h)
+                                  if "whop.com" in parsed.netloc:
+                                      parts = [s for s in parsed.path.split("/") if s]
+                                      if len(parts) == 1 and parts[0].lower() not in BANNED_URL_SLUGS and len(parts[0]) > 3:
+                                          u = f"https://whop.com/{parts[0]}/"
+                                          if u not in candidate_urls:
+                                              candidate_urls.append(u)
+                          except Exception:
+                              pass
+                      browser.close()
+              except Exception:
+                  pass
+
+              # 3. دمج بنك الحملات النشطة وفحص المرشحين لاختيار أعلى 2 في النقاط والأجر
+              pool_copy = list(HIGH_PAYOUT_CANDIDATE_POOL)
+              random.shuffle(pool_copy)
+              for pu in pool_copy:
+                  if pu not in candidate_urls:
+                      candidate_urls.append(pu)
+
+              valid_campaigns = []
+              for idx, u in enumerate(candidate_urls[:7]):
+                  probe_dir = os.path.join(WORK_DIR, f"probe_{idx}")
+                  os.makedirs(probe_dir, exist_ok=True)
+                  res = inspect_and_score_campaign(u, probe_dir)
+                  if res["valid"]:
+                      if all(res["title"].lower() != v["title"].lower() for v in valid_campaigns):
+                          valid_campaigns.append(res)
+                  if len(valid_campaigns) >= 4:
+                      break
+
+              # ترتيب الحملات تنازلياً حسب الأعلى أجراً وقابلية للتنفيذ واختيار أفضل حملتين
+              valid_campaigns.sort(key=lambda x: x["score"], reverse=True)
+              top_two = valid_campaigns[:2]
+
+              print("\n🏆 TOP 2 HIGHEST-SCORING CAMPAIGNS SELECTED BY SYSTEM:")
+              for i, c in enumerate(top_two, 1):
+                  print(f"  #{i}: {c['title']} (Score: {c['score']} | {c['payout_estimate']}) -> {c['url']}")
+              return top_two
+
+          # -------------------------------------------------------------------------
+          # المحرك 2: التجسس على فيديوهات المنافسين وتفكيكها (Competitor Video Spy)
+          # يرى فيديوهات المنافسين، يستخرج نصوصهم الفيروسية، ويقطع أفضل لقطاتهم البصرية
+          # -------------------------------------------------------------------------
+          def spy_on_competitor_videos(page_data, whisper_model, camp_dir):
+              title = page_data["title"]
+              print(f"[Engine 2] Spying on competitor short-form videos for: '{title}'")
+
+              # توليد كلمات بحث دقيقة لجلب فيديوهات المسوقين لنفس الحملة أو نفس المجال
+              clean_words = re.sub(r"[^a-zA-Z0-9\s]", " ", title).split()
+              short_name = " ".join(clean_words[:3]) if clean_words else "whop"
+              search_queries = [
+                  f"{short_name} whop",
+                  f"{short_name} review tutorial",
+                  "whop content rewards clipping"
+              ]
+
+              raw_competitor_videos = []
+              headers = {"User-Agent": "Mozilla/5.0"}
+
+              # 1. تضمين أي فيديوهات وضعها المستخدم في Campaign_Assets
+              for lf in glob.glob(os.path.join(LOCAL_ASSETS_DIR, "*")):
+                  if lf.lower().endswith((".mp4", ".mov", ".mkv", ".webm")) and get_duration(lf) >= 4.0:
+                      raw_competitor_videos.append(lf)
+
+              # 2. البحث في الفيديوهات العمودية للمنافسين عبر TikWM API
+              for q_i, kw in enumerate(search_queries):
+                  if len(raw_competitor_videos) >= 3:
+                      break
+                  try:
+                      r = requests.post(
+                          "https://www.tikwm.com/api/feed/search",
+                          data={"keywords": kw, "count": 8, "cursor": 0, "HD": 1},
+                          headers=headers,
+                          timeout=12
+                      )
+                      if r.status_code == 200:
+                          vids = r.json().get("data", {}).get("videos", [])
+                          for v_i, v in enumerate(vids[:3]):
+                              play_u = v.get("play")
+                              dur = v.get("duration", 0)
+                              if play_u and 8 <= dur <= 75:
+                                  dl_p = os.path.join(camp_dir, f"comp_tt_{q_i}_{v_i}.mp4")
+                                  vr = requests.get(play_u, headers=headers, timeout=15, stream=True)
+                                  if vr.status_code == 200:
+                                      with open(dl_p, "wb") as f_o:
+                                          for ch in vr.iter_content(chunk_size=65536):
+                                              if ch:
+                                                  f_o.write(ch)
+                                      if get_duration(dl_p) >= 5.0:
+                                          raw_competitor_videos.append(dl_p)
+                                          print(f"  -> Downloaded competitor video for query: '{kw}'")
+                                          break
+                  except Exception as e:
+                      print(f"  -> Competitor search note ({kw}): {e}")
+
+              # 3. البحث الإضافي في يوتيوب شورتس عبر yt-dlp في حال الحاجة
+              if len(raw_competitor_videos) < 2:
+                  yt_out = os.path.join(camp_dir, "comp_yt_%(id)s.%(ext)s")
+                  run_cmd([
+                      "yt-dlp", "--no-playlist",
+                      "--match-filter", "duration > 10 & duration < 70",
+                      "-f", "best[ext=mp4]/best",
+                      "--socket-timeout", "10", "--max-downloads", "2",
+                      "-o", yt_out,
+                      f"ytsearch2:{short_name} whop shorts"
+                  ], check=False)
+                  for yf in glob.glob(os.path.join(camp_dir, "comp_yt_*.mp4")):
+                      if get_duration(yf) >= 5.0:
+                          raw_competitor_videos.append(yf)
+
+              # 4. الاستماع لفيديوهات المنافسين عبر Whisper لمعرفة كيف يسوقون للحملة
+              competitor_transcripts = []
+              for idx, cv_path in enumerate(raw_competitor_videos[:2]):
+                  wav_tmp = os.path.join(camp_dir, f"comp_audio_{idx}.wav")
+                  run_cmd([
+                      "ffmpeg", "-y", "-i", cv_path, "-vn",
+                      "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", "-t", "35",
+                      wav_tmp
+                  ], check=False)
+                  if os.path.exists(wav_tmp) and os.path.getsize(wav_tmp) > 10000:
+                      try:
+                          a_np = load_wav_as_float32(wav_tmp)
+                          segs, _ = whisper_model.transcribe(a_np, word_timestamps=False)
+                          txt = " ".join(s.text.strip() for s in segs if s.text.strip())
+                          if len(txt.split()) >= 15:
+                              competitor_transcripts.append(txt[:400])
+                      except Exception:
+                          pass
+
+              # 5. تقطيع أفضل اللقطات البصرية من فيديوهات المنافسين عبر PySceneDetect
+              competitor_cuts = []
+              for v_idx, cv_path in enumerate(raw_competitor_videos):
+                  dur = get_duration(cv_path)
+                  if dur < 5.0:
+                      continue
+                  candidate_times = []
+                  try:
+                      scenes = detect(cv_path, ContentDetector(threshold=27.0))
+                      for s_start, s_end in scenes:
+                          st = s_start.get_seconds()
+                          et = s_end.get_seconds()
+                          if st >= 0.8 and (et - st) >= 2.2:
+                              candidate_times.append((st, min(3.2, et - st)))
+                  except Exception:
+                      pass
+
+                  if not candidate_times:
+                      candidate_times = [(1.2, 3.0), (max(1.5, dur * 0.5), 3.0)]
+
+                  for c_i, (st, c_dur) in enumerate(candidate_times[:2]):
+                      cut_p = os.path.join(camp_dir, f"comp_broll_{v_idx}_{c_i}.mp4")
+                      # تمويه بصري احترافي وتوحيد المقاس 1080x1920
+                      run_cmd([
+                          "ffmpeg", "-y", "-ss", f"{st:.2f}", "-i", cv_path, "-t", f"{c_dur:.2f}", "-an",
+                          "-vf", "scale=1136:2020:force_original_aspect_ratio=increase,crop=1080:1920,eq=contrast=1.06:brightness=-0.04:saturation=1.10,fps=30,format=yuv420p",
+                          "-c:v", "libx264", "-preset", "ultrafast", "-crf", "21",
+                          cut_p
+                      ], check=False)
+                      if get_duration(cut_p) >= 2.0:
+                          competitor_cuts.append(cut_p)
+
+              print(f"  -> Extracted {len(competitor_transcripts)} competitor scripts & {len(competitor_cuts)} dynamic B-roll cuts.")
+              return competitor_transcripts, competitor_cuts
+
+          # -------------------------------------------------------------------------
+          # المحرك 3: العقل التسويقي الذكي (GitHub Models GPT-4o + g4f + Pollinations)
+          # يدمج بيانات الحملة وشروطها مع أسلوب المنافسين لبناء خطة الفيديو الكاملة
+          # -------------------------------------------------------------------------
+          def call_free_llm_brain(prompt_text):
+              gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+              if gh_token:
+                  try:
+                      r = requests.post(
+                          "https://models.inference.ai.azure.com/chat/completions",
+                          headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
+                          json={
+                              "model": "gpt-4o",
+                              "messages": [
+                                  {"role": "system", "content": "You are an elite Whop affiliate marketing director. Output ONLY valid JSON without markdown fences."},
+                                  {"role": "user", "content": prompt_text}
+                              ],
+                              "temperature": 0.3
+                          },
+                          timeout=20
+                      )
+                      if r.status_code == 200:
+                          content = r.json()["choices"][0]["message"]["content"].strip()
+                          content = re.sub(r"^```(?:json)?|```$", "", content, flags=re.MULTILINE).strip()
+                          print("  -> [AI Brain] Generated strategy via GitHub Models (GPT-4o)!")
+                          return json.loads(content)
+                  except Exception as e:
+                      print(f"  -> GitHub Models note: {e}")
+
+              try:
+                  import g4f
+                  resp = g4f.ChatCompletion.create(
+                      model=g4f.models.gpt_4o,
+                      messages=[
+                          {"role": "system", "content": "Output ONLY valid JSON without markdown."},
+                          {"role": "user", "content": prompt_text}
+                      ]
+                  )
+                  if resp and "{" in str(resp):
+                      raw_j = str(resp)
+                      raw_j = raw_j[raw_j.find("{"):raw_j.rfind("}") + 1]
+                      print("  -> [AI Brain] Generated strategy via g4f (GPT-4o)!")
+                      return json.loads(raw_j)
+              except Exception as e:
+                  print(f"  -> g4f note: {e}")
+
+              try:
+                  r = requests.post(
+                      "https://text.pollinations.ai/openai",
+                      json={
+                          "model": "openai",
+                          "messages": [
+                              {"role": "system", "content": "Output ONLY raw valid JSON."},
+                              {"role": "user", "content": prompt_text}
+                          ],
+                          "temperature": 0.3
+                      },
+                      timeout=20
+                  )
+                  if r.status_code == 200:
+                      content = r.json()["choices"][0]["message"]["content"].strip()
+                      content = re.sub(r"^```(?:json)?|```$", "", content, flags=re.MULTILINE).strip()
+                      print("  -> [AI Brain] Generated strategy via Pollinations OpenAI!")
+                      return json.loads(content)
+              except Exception as e:
+                  print(f"  -> Pollinations note: {e}")
+
               return None
 
-          async def generate_natural_voice(text, voice, out_mp3):
+          def build_campaign_marketing_plan(page_data, competitor_transcripts):
+              comp_context = "\n".join(f"COMPETITOR HOOK SAMPLE {i+1}: {t}" for i, t in enumerate(competitor_transcripts))
+              if not comp_context:
+                  comp_context = "Use fast-paced problem-agitation-solution hooks proven on TikTok and Shorts."
+
+              prompt = f"""Analyze this real high-paying Whop campaign and the competitor video transcripts, then return ONLY valid JSON.
+          STRICT COMPLIANCE RULES:
+          1. Use the exact campaign name ({page_data['title']}) and its real deliverables/features from the page.
+          2. Obey all campaign rules/restrictions (e.g., if it says NOT a promise of income, focus strictly on the operating system, tools, manuals, or data provided).
+          3. Outperform the competitor hooks by making the spoken script clearer, punchier, and highly structured (80 to 95 words).
+
+          SCRAPED CAMPAIGN DATA:
+          {page_data['raw_text'][:3400]}
+
+          COMPETITOR VIDEO INTELLIGENCE:
+          {comp_context}
+
+          Return JSON in this exact format:
+          {{
+            "campaign_name": "Exact clean campaign name",
+            "hook_banner": "PUNCHY UPPERCASE HOOK MAX 6 WORDS",
+            "cards": [
+              {{"badge": "WHY MOST PEOPLE FAIL", "title": "The Core Problem", "body": "Specific mistake beginners make without this system."}},
+              {{"badge": "INSIDE THE SYSTEM", "title": "Deliverable #1", "body": "Specific manual, tool, or alert system from the page."}},
+              {{"badge": "PROVEN WORKFLOW", "title": "Deliverable #2", "body": "How the step-by-step operating loop or community works."}},
+              {{"badge": "OFFICIAL ACCESS", "title": "Built For Execution", "body": "Key advantage and how to start via the official link."}}
+            ],
+            "rules_summary": [
+              "Rule or requirement 1 from page",
+              "Rule or requirement 2 from page"
+            ],
+            "script": "80-to-95 word human-sounding English voiceover script. Open with a scroll-stopping hook inspired by top competitors, break down the exact tools and deliverables inside {page_data['title']}, respect all campaign rules, and end with a clear call to action to check the official link in the description and bio.",
+            "yt_hashtags": "#Tag1 #Tag2 #Tag3 #Whop #Shorts",
+            "tiktok_hashtags": "#tag1 #tag2 #tag3 #whop #fyp",
+            "ig_hashtags": "#tag1 #tag2 #tag3 #whop #reels"
+          }}"""
+
+              plan = call_free_llm_brain(prompt)
+              title = page_data["title"]
+              delivs = page_data["deliverables"]
+              heads = page_data["headings"]
+              rules = page_data["rules"]
+
+              if not plan or not isinstance(plan, dict) or not plan.get("script"):
+                  c1 = delivs[0] if len(delivs) > 0 else (page_data["description"] or f"Complete system inside {title}.")
+                  c2 = delivs[1] if len(delivs) > 1 else f"Structured tools and workflows inside {title}."
+                  c3 = delivs[2] if len(delivs) > 2 else "Built for consistent execution without guesswork."
+                  r1 = rules[0] if len(rules) > 0 else "Follow all official campaign guidelines and brief steps."
+                  slug_clean = re.sub(r"[^a-zA-Z0-9]", "", title)[:16] or "WhopSystem"
+
+                  plan = {
+                      "campaign_name": title,
+                      "hook_banner": (heads[0][:36].upper() if heads else f"INSIDE {title[:26].upper()}"),
+                      "cards": [
+                          {"badge": "THE CORE PROBLEM", "title": f"Why Beginners Struggle", "body": c1},
+                          {"badge": "WHAT YOU GET INSIDE", "title": heads[1] if len(heads) > 1 else "Complete Operating Kit", "body": c2},
+                          {"badge": "STEP-BY-STEP LOOP", "title": heads[2] if len(heads) > 2 else "Structured Execution", "body": c3},
+                          {"badge": "CAMPAIGN STANDARDS", "title": title, "body": r1}
+                      ],
+                      "rules_summary": rules[:3] if rules else ["Follow official campaign brief and tracking rules."],
+                      "script": (
+                          f"Stop guessing your way through trial and error when top performers use a complete system. "
+                          f"Inside {title} on Whop, {c1} "
+                          f"{c2} "
+                          f"{c3} "
+                          f"Instead of random shortcuts, you get a structured workflow designed for real execution. "
+                          f"Tap the official campaign link in the description and bio right now to access {title} today."
+                      ),
+                      "yt_hashtags": f"#{slug_clean} #Whop #CreatorSystems #DigitalWorkflow #Shorts",
+                      "tiktok_hashtags": f"#{slug_clean.lower()} #whop #contentrewards #sidehustle #fyp",
+                      "ig_hashtags": f"#{slug_clean.lower()} #whopcreators #onlinebusiness #digitaltools #reels"
+                  }
+
+              return plan
+
+          # -------------------------------------------------------------------------
+          # المحرك 4: استوديو HTML5/CSS3 الزجاجي + تحريك صفحة الحملة + دمج لقطات المنافسين
+          # -------------------------------------------------------------------------
+          def render_html5_campaign_scenes(page_data, ai_plan, camp_dir):
+              print(f"[Engine 4] Rendering 1080x1920 HTML5/CSS3 Glassmorphism campaign cards...")
+              cards = ai_plan.get("cards", [])
+              shots = page_data["screenshots"] + page_data["product_images"]
+              rendered_scenes = []
+
+              try:
+                  with sync_playwright() as p:
+                      browser = p.chromium.launch(headless=True)
+                      page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
+
+                      for idx, card in enumerate(cards[:4]):
+                          shot_file = shots[idx % len(shots)] if shots else None
+                          bg_url = f"file://{os.path.abspath(shot_file)}" if shot_file else ""
+
+                          badge_txt = html.escape(str(card.get("badge", "VERIFIED FEATURE")).upper())
+                          title_txt = html.escape(str(card.get("title", page_data["title"])))
+                          body_txt = html.escape(str(card.get("body", "")))
+                          camp_title = html.escape(str(ai_plan.get("campaign_name", page_data["title"])))
+                          payout_badge = html.escape(str(page_data.get("payout_estimate", "Verified Whop Campaign")))
+
+                          html_doc = f"""<!DOCTYPE html>
+                          <html>
+                          <head>
+                          <meta charset="utf-8">
+                          <style>
+                            * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+                            body {{
+                              width: 1080px; height: 1920px; overflow: hidden;
+                              background: #090b10;
+                              font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif;
+                              color: #ffffff; position: relative;
+                            }}
+                            .bg-blur {{
+                              position: absolute; inset: -40px;
+                              background-image: url('{bg_url}');
+                              background-size: cover; background-position: center;
+                              filter: blur(30px) brightness(0.26); z-index: 1;
+                            }}
+                            .container {{
+                              position: relative; z-index: 2;
+                              width: 100%; height: 100%;
+                              display: flex; flex-direction: column;
+                              padding: 215px 52px 500px 52px;
+                              justify-content: space-between;
+                            }}
+                            .browser-frame {{
+                              width: 100%; height: 680px;
+                              border-radius: 26px; overflow: hidden;
+                              border: 3px solid rgba(0, 225, 255, 0.7);
+                              box-shadow: 0 25px 60px rgba(0,0,0,0.8);
+                              background: #10141d;
+                              display: flex; flex-direction: column;
+                            }}
+                            .browser-header {{
+                              height: 56px; background: #181e2c;
+                              display: flex; align-items: center; justify-content: space-between;
+                              padding: 0 24px;
+                              border-bottom: 2px solid rgba(255,255,255,0.08);
+                            }}
+                            .dots {{ display: flex; gap: 10px; align-items: center; }}
+                            .dot {{ width: 15px; height: 15px; border-radius: 50%; }}
+                            .r {{ background: #ff5f56; }} .y {{ background: #ffbd2e; }} .g {{ background: #27c93f; }}
+                            .url-bar {{
+                              padding: 6px 18px; background: rgba(255,255,255,0.07);
+                              border-radius: 10px; font-size: 21px; color: #8ce7ff; font-weight: 700;
+                            }}
+                            .payout-tag {{
+                              padding: 6px 14px; background: rgba(0, 230, 118, 0.18);
+                              border: 1px solid #00e676; border-radius: 10px;
+                              font-size: 19px; color: #00e676; font-weight: 800;
+                            }}
+                            .browser-screen {{
+                              flex: 1;
+                              background-image: url('{bg_url}');
+                              background-size: cover; background-position: top center;
+                            }}
+                            .glass-card {{
+                              width: 100%;
+                              background: linear-gradient(145deg, rgba(22, 28, 44, 0.94), rgba(12, 16, 26, 0.96));
+                              border: 3px solid #00e676;
+                              border-radius: 26px;
+                              padding: 36px 40px;
+                              box-shadow: 0 20px 50px rgba(0,0,0,0.7);
+                              display: flex; flex-direction: column; gap: 16px;
+                            }}
+                            .badge {{
+                              align-self: flex-start;
+                              background: #00e676; color: #07120b;
+                              font-size: 23px; font-weight: 900;
+                              padding: 7px 20px; border-radius: 10px;
+                            }}
+                            .card-title {{
+                              font-size: 40px; font-weight: 800; color: #ffffff;
+                              line-height: 1.22; word-wrap: break-word; overflow-wrap: break-word;
+                            }}
+                            .card-body {{
+                              font-size: 31px; font-weight: 500; color: #d6e2f0;
+                              line-height: 1.36; word-wrap: break-word; overflow-wrap: break-word;
+                            }}
+                          </style>
+                          </head>
+                          <body>
+                            <div class="bg-blur"></div>
+                            <div class="container">
+                              <div class="browser-frame">
+                                <div class="browser-header">
+                                  <div class="dots"><div class="dot r"></div><div class="dot y"></div><div class="dot g"></div></div>
+                                  <div class="url-bar">whop.com // {camp_title[:26]}</div>
+                                  <div class="payout-tag">{payout_badge[:24]}</div>
+                                </div>
+                                <div class="browser-screen"></div>
+                              </div>
+                              <div class="glass-card">
+                                <div class="badge">{badge_txt}</div>
+                                <div class="card-title">{title_txt}</div>
+                                <div class="card-body">{body_txt}</div>
+                              </div>
+                            </div>
+                          </body>
+                          </html>"""
+
+                          html_p = os.path.join(camp_dir, f"card_{idx}.html")
+                          png_p = os.path.join(camp_dir, f"card_{idx}.png")
+                          with open(html_p, "w", encoding="utf-8") as f_h:
+                              f_h.write(html_doc)
+
+                          page.goto(f"file://{os.path.abspath(html_p)}")
+                          page.wait_for_timeout(250)
+                          page.screenshot(path=png_p, full_page=False)
+
+                          scene_mp4 = os.path.join(camp_dir, f"glass_scene_{idx}.mp4")
+                          raw_mp4 = os.path.join(camp_dir, f"glass_raw_{idx}.mp4")
+                          img_cv = cv2.imread(png_p)
+                          if img_cv is not None:
+                              fps = 30
+                              frames_n = int(4.2 * fps)
+                              scale_up = cv2.resize(img_cv, (1140, 2026), interpolation=cv2.INTER_CUBIC)
+                              writer = cv2.VideoWriter(raw_mp4, cv2.VideoWriter_fourcc(*"mp4v"), fps, (1080, 1920))
+                              for f_i in range(frames_n):
+                                  p_ratio = f_i / float(max(1, frames_n - 1))
+                                  if idx % 2 == 1:
+                                      p_ratio = 1.0 - p_ratio
+                                  x_o = int(30 * p_ratio)
+                                  y_o = int(52 * p_ratio)
+                                  crop = scale_up[y_o:y_o + 1920, x_o:x_o + 1080]
+                                  writer.write(crop)
+                              writer.release()
+                              run_cmd([
+                                  "ffmpeg", "-y", "-i", raw_mp4,
+                                  "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-pix_fmt", "yuv420p",
+                                  scene_mp4
+                              ], check=False)
+                              if get_duration(scene_mp4) >= 2.5:
+                                  rendered_scenes.append(scene_mp4)
+
+                      browser.close()
+              except Exception as e:
+                  print(f"[Engine 4] HTML5 studio note: {e}")
+
+              return rendered_scenes
+
+          def assemble_hybrid_visual_masterpiece(glass_scenes, competitor_cuts, target_duration, camp_dir):
+              print("[Engine 4] Blending campaign Glassmorphism cards with competitor visual cuts...")
+              sequence = []
+              max_len = max(len(glass_scenes), len(competitor_cuts))
+              for i in range(max_len):
+                  if i < len(glass_scenes):
+                      sequence.append(glass_scenes[i])
+                  if i < len(competitor_cuts):
+                      sequence.append(competitor_cuts[i])
+
+              if not sequence:
+                  raise RuntimeError("No visual scenes available to assemble!")
+
+              final_clips = []
+              acc = 0.0
+              idx = 0
+              while acc < (target_duration + 2.0) and idx < 28:
+                  c = sequence[idx % len(sequence)]
+                  final_clips.append(c)
+                  acc += get_duration(c)
+                  idx += 1
+
+              concat_txt = os.path.join(camp_dir, "concat_list.txt")
+              with open(concat_txt, "w", encoding="utf-8") as f:
+                  for fc in final_clips:
+                      f.write(f"file '{os.path.abspath(fc)}'\n")
+
+              remixed_mp4 = os.path.join(camp_dir, "remixed_visual.mp4")
+              run_cmd([
+                  "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
+                  "-t", f"{target_duration:.2f}",
+                  "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+                  remixed_mp4
+              ])
+              return remixed_mp4
+
+          # -------------------------------------------------------------------------
+          # المحرك 5: الصوت البشري الفائق 44.1kHz + الكاريوكي الموزون (بدون أي قطع للحروف)
+          # -------------------------------------------------------------------------
+          async def synthesize_voice(text, voice, out_mp3):
               communicate = edge_tts.Communicate(text, voice, rate="+4%", pitch="+0Hz")
               await communicate.save(out_mp3)
 
-          def build_voice_and_timestamps(script_text, voice_name, whisper_model, camp_dir):
-              print(f"[Voice Engine] Synthesizing studio-grade 44.1kHz voiceover...")
+          def clean_subtitle_token(w_raw):
+              w = w_raw.strip().upper().replace("{", "").replace("}", "").replace("\\", "")
+              for wrong in ("WAP", "WOP", "WHAP"):
+                  if wrong in w:
+                      w = w.replace(wrong, "WHOP")
+              return w
+
+          def build_voice_and_word_timings(script_text, voice_name, whisper_model, camp_dir):
+              print("[Engine 5] Synthesizing studio-grade 44.1kHz voiceover & word timings...")
               raw_mp3 = os.path.join(camp_dir, "voice_raw.mp3")
               master_wav = os.path.join(camp_dir, "voice_master_44k.wav")
               whisper_wav = os.path.join(camp_dir, "voice_whisper_16k.wav")
 
-              asyncio.run(generate_natural_voice(script_text, voice_name, raw_mp3))
+              asyncio.run(synthesize_voice(script_text, voice_name, raw_mp3))
 
               run_cmd([
                   "ffmpeg", "-y", "-i", raw_mp3,
@@ -189,20 +904,17 @@ jobs:
               for seg in segments:
                   if seg.words:
                       for w in seg.words:
-                          cleaned = w.word.strip().upper().replace("{", "").replace("}", "").replace("\\", "")
-                          if not cleaned:
+                          tok = clean_subtitle_token(w.word)
+                          if not tok:
                               continue
-                          for wrong in ("WAP", "WOP", "WHAP"):
-                              if wrong in cleaned:
-                                  cleaned = cleaned.replace(wrong, "WHOP")
-                          if cleaned.startswith((",", ".", "%")) and words_timed:
-                              words_timed[-1]["word"] += cleaned
+                          if tok.startswith((",", ".", "%")) and words_timed:
+                              words_timed[-1]["word"] += tok
                               words_timed[-1]["end"] = w.end
                           else:
-                              words_timed.append({"word": cleaned, "start": w.start, "end": w.end})
+                              words_timed.append({"word": tok, "start": w.start, "end": w.end})
 
-              voice_duration = min(54.0, max(15.0, get_duration(master_wav)))
-              return master_wav, words_timed, voice_duration
+              voice_dur = min(54.0, max(16.0, get_duration(master_wav)))
+              return master_wav, words_timed, voice_dur
 
           def format_ass_time(seconds):
               seconds = max(0.0, float(seconds))
@@ -214,36 +926,41 @@ jobs:
                   cs = 99
               return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
-          def build_clean_ass_subtitles(words, hook_banner, total_duration, ass_path):
+          def build_safe_karaoke_ass(words, hook_banner, total_duration, ass_path):
               header_lines = [
                   "[Script Info]",
                   "ScriptType: v4.00+",
                   "PlayResX: 1080",
                   "PlayResY: 1920",
-                  "WrapStyle: 2",
+                  "WrapStyle: 0",
                   "ScaledBorderAndShadow: yes",
                   "",
                   "[V4+ Styles]",
                   "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-                  "Style: Karaoke,DejaVu Sans,68,&H0000FFFF,&H00FFFFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,6,3,2,90,90,260,1",
-                  "Style: TopBanner,DejaVu Sans,38,&H0000D7FF,&H00FFFFFF,&H00000000,&HD8000000,-1,0,0,0,100,100,1,0,3,18,0,8,55,55,140,1",
+                  "Style: Karaoke,DejaVu Sans,54,&H0000FFFF,&H00FFFFFF,&H00000000,&H96000000,-1,0,0,0,100,100,1,0,1,6,3,2,100,100,210,1",
+                  "Style: TopBanner,DejaVu Sans,32,&H0000D7FF,&H00FFFFFF,&H00000000,&HD8000000,-1,0,0,0,100,100,1,0,3,16,0,8,70,70,115,1",
                   "",
                   "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
               ]
 
               events = []
-              clean_banner = hook_banner.replace("{", "").replace("}", "")[:48]
+              clean_banner = hook_banner.replace("{", "").replace("}", "")[:40]
               end_banner = format_ass_time(total_duration)
               events.append(f"Dialogue: 1,0:00:00.00,{end_banner},TopBanner,,0,0,0,,{clean_banner}")
 
               chunks = []
               cur_chunk = []
+              cur_chars = 0
               for w in words:
-                  cur_chunk.append(w)
-                  if len(cur_chunk) >= 3:
+                  w_len = len(w["word"])
+                  if cur_chunk and (cur_chars + 1 + w_len > 15 or len(cur_chunk) >= 2):
                       chunks.append(cur_chunk)
-                      cur_chunk = []
+                      cur_chunk = [w]
+                      cur_chars = w_len
+                  else:
+                      cur_chunk.append(w)
+                      cur_chars += (w_len + (1 if cur_chars > 0 else 0))
               if cur_chunk:
                   chunks.append(cur_chunk)
 
@@ -259,16 +976,14 @@ jobs:
               with open(ass_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(header_lines + events) + "\n")
 
-          def render_final_video(bg_video, master_wav, ass_path, final_mp4, duration):
+          def render_final_masterpiece(remixed_visual, master_wav, ass_path, final_mp4, duration):
               vf_filter = (
-                  f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,"
                   f"drawbox=x=0:y=0:w='iw*(t/{duration:.2f})':h=14:color=0xFFD700@1.0:t=fill,"
                   f"ass={ass_path}"
               )
-              cmd = [
+              run_cmd([
                   "ffmpeg", "-y",
-                  "-stream_loop", "-1",
-                  "-i", bg_video,
+                  "-i", remixed_visual,
                   "-i", master_wav,
                   "-vf", vf_filter,
                   "-map", "0:v:0", "-map", "1:a:0",
@@ -278,78 +993,132 @@ jobs:
                   "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
                   "-movflags", "+faststart",
                   final_mp4
-              ]
-              run_cmd(cmd, check=False)
+              ])
 
-          def write_promo_kit(promo_path, campaign, tracking_link, duration):
+          def write_complete_promo_kit(promo_path, page_data, ai_plan, competitor_transcripts, duration):
+              camp_name = ai_plan.get("campaign_name", page_data["title"])
+              hook_banner = ai_plan.get("hook_banner", camp_name.upper())
+              yt_tags = ai_plan.get("yt_hashtags", "#Whop #DigitalSystems #Shorts")
+              tt_tags = ai_plan.get("tiktok_hashtags", "#whop #contentrewards #fyp")
+              ig_tags = ai_plan.get("ig_hashtags", "#whop #onlinebusiness #reels")
+              rules_list = ai_plan.get("rules_summary", []) or page_data.get("rules", [])
+              assets_list = page_data.get("external_assets", [])
+
               lines = [
                   "==========================================================================",
-                  f"💰 WHOP STABLE CAMPAIGN KIT - {BRAND_HANDLE}",
+                  f"💰 WHOP HIGH-PAYOUT AUTONOMOUS CAMPAIGN KIT - {BRAND_HANDLE}",
                   "==========================================================================",
-                  f"🏆 Campaign Name   : {campaign['name']}",
-                  f"📂 Category        : {campaign['category']}",
-                  f"💵 Payout          : {campaign['payout']}",
-                  f"⏱️ Video Duration  : {duration:.1f} Seconds",
-                  f"🔗 Tracking Link   : {tracking_link}",
+                  f"🏆 Exact Campaign Name   : {camp_name}",
+                  f"🌐 Direct Campaign URL   : {page_data['url']}",
+                  f"💵 Payout / Value Score  : {page_data['payout_estimate']} (Score: {page_data['score']}/100)",
+                  f"🕵️ Competitor Clips Used : Yes ({len(competitor_transcripts)} Winning Competitor Hooks Analyzed)",
+                  f"⏱️ Video Duration        : {duration:.1f} Seconds (1080x1920 Hybrid Studio)",
+                  "==========================================================================",
+                  "📋 CAMPAIGN RULES & DISCOVERED ASSETS:",
+              ]
+              for r_item in (rules_list[:4] if rules_list else ["Standard Whop affiliate & content rewards rules apply."]):
+                  lines.append(f"  • Rule: {r_item}")
+              for a_item in assets_list[:4]:
+                  lines.append(f"  • Asset Link: {a_item}")
+
+              lines += [
                   "==========================================================================",
                   "",
-                  "🟥 [1] YOUTUBE SHORTS:",
-                  f"📌 Title: {campaign['hook_banner']} 🤯 {campaign['yt_hashtags'].split()[0]} #shorts",
-                  f"📝 Description: {campaign['hook_banner']} 🚨\n👉 Official Link: {tracking_link}\n{campaign['yt_hashtags']}",
+                  "🟥 [1] YOUTUBE SHORTS (العنوان والوصف والهاشتاغات المخصصة ليوتيوب شورتس):",
+                  "--------------------------------------------------------------------------",
+                  "📌 YOUTUBE TITLE:",
+                  f"{hook_banner} 🤯 {yt_tags.split()[0]} #shorts",
                   "",
-                  "⬛ [2] TIKTOK:",
-                  f"📝 Caption: {campaign['hook_banner']} 🔥\n🔗 Link in bio: {tracking_link}\n{campaign['tiktok_hashtags']}",
+                  "📝 YOUTUBE DESCRIPTION:",
+                  f"{hook_banner} 🚨",
+                  f"👉 Official {camp_name} Link: [ضع رابط التتبع الخاص بك من Whop هنا قبل النشر]",
+                  f"(Direct Campaign Page to Join on Whop: {page_data['url']})",
                   "",
-                  "🟪 [3] INSTAGRAM REELS:",
-                  f"📝 Caption: {campaign['hook_banner']} ⚡\n🚀 Access here: {tracking_link}\n{campaign['ig_hashtags']}",
+                  f"Full breakdown of {camp_name} on Whop and how the complete system works.",
+                  f"Subscribe to {BRAND_HANDLE} for daily high-income digital systems!",
+                  "",
+                  f"{yt_tags}",
+                  "",
+                  "==========================================================================",
+                  "⬛ [2] TIKTOK (الوصف والهاشتاغات المخصصة لخوارزمية تيك توك):",
+                  "--------------------------------------------------------------------------",
+                  "📝 TIKTOK CAPTION:",
+                  f"{hook_banner} 🔥 Inside {camp_name} on Whop.",
+                  f"🔗 Official link in bio / pinned comment: [ضع رابط التتبع الخاص بك من Whop هنا قبل النشر]",
+                  f"Follow {BRAND_HANDLE} for daily systems!",
+                  "",
+                  "🏷️ TIKTOK HASHTAGS:",
+                  f"{tt_tags}",
+                  "",
+                  "==========================================================================",
+                  "🟪 [3] INSTAGRAM REELS (الكابشن والهاشتاغات المخصصة لإنستغرام ريلز):",
+                  "--------------------------------------------------------------------------",
+                  "📝 INSTAGRAM REELS CAPTION:",
+                  f"{hook_banner} ⚡",
+                  ".",
+                  f"🚀 Access {camp_name} right here: [ضع رابط التتبع الخاص بك من Whop هنا قبل النشر]",
+                  ".",
+                  f"Save this Reel & follow {BRAND_HANDLE} for daily leverage.",
+                  ".",
+                  "🏷️ INSTAGRAM HASHTAGS:",
+                  f"{ig_tags}",
                   "=========================================================================="
               ]
               with open(promo_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(lines) + "\n")
 
-          def read_tracking_link(slot):
-              p = os.path.join(LINKS_DIR, f"campaign_{slot}_link.txt")
-              if os.path.exists(p):
-                  with open(p, "r", encoding="utf-8") as f:
-                      val = f.read().strip()
-                      if val and "AUTO_" not in val and "PASTE_YOUR" not in val:
-                          return val
-              return "[ضع رابط التتبع الخاص بك هنا]"
-
           def main():
-              print("Loading Faster-Whisper CPU model...")
+              print("Loading Faster-Whisper CPU model for competitor spy & word alignment...")
               whisper_model = WhisperModel("base.en", device="cpu", compute_type="int8")
 
+              # 1. البحث الذاتي واختيار أعلى حملتين أجراً وقابلية للتنفيذ
+              top_campaigns = discover_and_rank_top_two_campaigns()
+              voices = ["en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural"]
               success_count = 0
-              for idx, camp in enumerate(CAMPAIGNS, start=1):
+
+              for idx, page_data in enumerate(top_campaigns, start=1):
                   print(f"\n=======================================================")
-                  print(f"🚀 BUILDING STABLE CAMPAIGN #{idx}: {camp['name']}")
+                  print(f"🚀 BUILDING TOP-RANKED CAMPAIGN #{idx}: {page_data['title']} (Score: {page_data['score']})")
                   print(f"=======================================================")
-                  camp_dir = os.path.join(WORK_DIR, f"camp_{idx}")
+                  camp_dir = os.path.join(WORK_DIR, f"build_{idx}")
                   os.makedirs(camp_dir, exist_ok=True)
 
                   try:
-                      bg_video = download_stable_background(camp_dir)
-                      if not bg_video:
-                          print(f"❌ Failed to get background video for campaign #{idx}")
-                          continue
-
-                      master_wav, words_timed, duration = build_voice_and_timestamps(
-                          camp["script"], camp["voice"], whisper_model, camp_dir
+                      # 2. التجسس على فيديوهات المنافسين لنفس الحملة وتقطيع أفضل مشاهدها
+                      comp_transcripts, comp_cuts = spy_on_competitor_videos(
+                          page_data, whisper_model, camp_dir
                       )
 
-                      ass_path = os.path.join(camp_dir, "karaoke.ass")
-                      build_clean_ass_subtitles(words_timed, camp["hook_banner"], duration, ass_path)
+                      # 3. تحليل شروط الحملة وأسرار المنافسين عبر الذكاء الاصطناعي
+                      ai_plan = build_campaign_marketing_plan(page_data, comp_transcripts)
 
+                      # 4. توليد الصوت البشري الفائق 44.1kHz ومزامنة الكلمات
+                      voice_choice = voices[(idx - 1) % len(voices)]
+                      master_wav, words_timed, duration = build_voice_and_word_timings(
+                          ai_plan["script"], voice_choice, whisper_model, camp_dir
+                      )
+
+                      # 5. تصميم بطاقات HTML5/CSS3 الزجاجية ودمجها مع لقطات المنافسين الحقيقية
+                      glass_scenes = render_html5_campaign_scenes(page_data, ai_plan, camp_dir)
+                      remixed_visual = assemble_hybrid_visual_masterpiece(
+                          glass_scenes, comp_cuts, duration, camp_dir
+                      )
+
+                      # 6. بناء الترجمة الكاريوكي الموزونة وإخراج الفيديو النهائي وحقيبة النشر
+                      ass_path = os.path.join(camp_dir, "karaoke.ass")
+                      build_safe_karaoke_ass(words_timed, ai_plan["hook_banner"], duration, ass_path)
+
+                      slug = re.sub(r"[^a-zA-Z0-9]+", "_", ai_plan.get("campaign_name", f"camp_{idx}")).strip("_").lower()[:24]
                       date_tag = datetime.utcnow().strftime("%Y%m%d")
-                      base_out = f"Campaign_{idx}_{camp['id']}_{date_tag}"
+                      base_out = f"Campaign_{idx}_{slug}_{date_tag}"
                       final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
                       promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
-                      render_final_video(bg_video, master_wav, ass_path, final_mp4, duration)
+                      render_final_masterpiece(
+                          remixed_visual, master_wav, ass_path, final_mp4, duration
+                      )
 
-                      link = read_tracking_link(idx)
-                      write_promo_kit(promo_txt, camp, link, duration)
+                      write_complete_promo_kit(promo_txt, page_data, ai_plan, comp_transcripts, duration)
 
                       if get_duration(final_mp4) >= 10.0:
                           success_count += 1
@@ -363,7 +1132,7 @@ jobs:
                   print("CRITICAL ERROR: 0 clips were generated!")
                   sys.exit(1)
 
-              print(f"\n🎉 Stable Direct Factory finished! Generated {success_count}/2 videos.")
+              print(f"\n🎉 Autonomous High-Payout Hunter finished! Generated {success_count}/2 campaign videos.")
 
           if __name__ == "__main__":
               main()
@@ -371,10 +1140,10 @@ jobs:
           python3 run_factory.py
           rm -f run_factory.py
 
-      - name: Commit and Push Generated Files
+      - name: Commit and Push Generated Clips & Link Templates
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Whop Factory Bot"
           git add -A Ready_To_Publish/ Campaign_Links/
-          git diff --staged --quiet || git commit -m "Generate stable direct campaign videos"
+          git diff --staged --quiet || git commit -m "Auto-select top-paying campaigns, spy on competitors & build hybrid videos"
           git push

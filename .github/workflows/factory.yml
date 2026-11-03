@@ -1,4 +1,4 @@
-name: Apex Minds Daily - OpenSource HD Clipper & Face-Tracking Studio
+name: Apex Minds Daily - Deep Campaign Files Inspector & HD Clipper
 
 on:
   workflow_dispatch:
@@ -25,7 +25,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl
 
-      - name: Install Open-Source Clipping Stack (Crawl4AI, Whisper, OpenCV, Playwright, Yt-dlp)
+      - name: Install Open-Source AI & Clipping Stack
         run: |
           pip install --upgrade pip
           pip install crawl4ai faster-whisper edge-tts gTTS yt-dlp "scenedetect[opencv]" beautifulsoup4 lxml opencv-python-headless Pillow numpy requests playwright g4f
@@ -43,7 +43,7 @@ jobs:
             echo "AUTO_DISCOVER_CONTENT_REWARDS" > Campaign_Links/campaign_2_link.txt
           fi
 
-      - name: Run Autonomous ContentRewards.com Hunter & Face-Tracking HD Clipper
+      - name: Run Deep Campaign Asset Inspector & HD Video Studio
         run: |
           cat << 'EOF' > run_factory.py
           import os
@@ -61,6 +61,7 @@ jobs:
           import cv2
           import numpy as np
           from datetime import datetime
+          from urllib.parse import urljoin
           import edge_tts
           from gtts import gTTS
           from faster_whisper import WhisperModel
@@ -72,7 +73,7 @@ jobs:
           LOCAL_ASSETS_DIR = "Campaign_Assets"
           WORK_DIR = "temp_workspace"
 
-          # شرط صارم: ألا يتجاوز إنفاق الحملة 60% من الميزانية الكلية لضمان وقت كافٍ للترويج والربح
+          # شرط الميزانية: ألا يتجاوز إنفاق الحملة 60% من الميزانية الكلية
           MAX_BUDGET_SPENT_RATIO = 0.60
 
           os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -90,7 +91,7 @@ jobs:
               return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check)
 
           def get_duration(file_path):
-              if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 12000:
+              if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 10000:
                   return 0.0
               try:
                   res = run_cmd([
@@ -150,281 +151,51 @@ jobs:
               return re.sub(r"\s+", " ", cleaned).strip()
 
           # -------------------------------------------------------------------------
-          # المحرك 1: فاحص ومصفي حملات ContentRewards.com (يمنع قراءة الأرقام مثل $2.1K كأسماء)
+          # المحرك 1: استكشاف الحملات والدخول العميق لصفحة كل حملة وفحص ملفاتها وشروطها
           # -------------------------------------------------------------------------
           UI_NOISE_WORDS = {
               "discover", "découvrir", "clipping", "ugc", "tout", "filtres", "filters",
               "budget", "cpm", "par 1k vues", "per 1k views", "rejoindre", "join",
               "new campaign", "accepte les clips", "content creator", "meilleurs clippeurs",
-              "trier", "modèle", "catégorie", "effacer"
+              "trier", "modèle", "catégorie", "effacer", "voir plus", "read more"
           }
 
-          def is_valid_campaign_or_creator_name(text):
+          def is_valid_title_line(text):
               if not text:
                   return False
               t = text.strip()
-              # رفض السطور القصيرة أو التي تبدأ بشرطة مائلة مثل /$50K أو التي تتكون من أرقام وأسعار فقط مثل $2.1K
               if len(t) < 4 or t.startswith("/"):
                   return False
               if re.match(r"^[\$\d\.,/\s%+kKmM\-–—]+$", t):
                   return False
-              # يجب أن يحتوي الاسم على 4 حروف أبجدية حقيقية على الأقل
+              if re.search(r"^\d+\s*(?:mo|w|d|h|j|sem)\b", t.lower()):
+                  return False
               alpha_chars = re.findall(r"[a-zA-ZÀ-ÿ]", t)
               if len(alpha_chars) < 4:
                   return False
               if t.lower() in UI_NOISE_WORDS:
                   return False
-              if re.search(r"^\$\d+(?:[.,]\d+)?[kKmM]?\s*/\s*\$\d+", t):
+              if re.search(r"\$\d+(?:[.,]\d+)?[kKmM]?\s*/\s*\$\d+", t):
                   return False
               return True
 
-          def extract_clean_creator_name(raw_campaign_title, raw_brand=""):
-              if is_valid_campaign_or_creator_name(raw_brand):
-                  b_clean = re.sub(
-                      r"\b(clipping|clips|clip|strategy|official|campaign|campagne|army)\b",
-                      " ",
-                      raw_brand,
-                      flags=re.IGNORECASE
-                  )
-                  b_clean = re.sub(r"\s+", " ", b_clean).strip()
-                  if len(re.findall(r"[a-zA-ZÀ-ÿ]", b_clean)) >= 3:
-                      return b_clean
-
-              cleaned = re.sub(r"\$\s*\d+(?:[.,]\d+)?[kKmM]?", " ", raw_campaign_title)
-              cleaned = re.sub(
-                  r"\b(clipping|campaign|campagne|principale|clips|clip|budget|cpm|2025|2026|fr|en français|by|reach|clipix|strategy|army)\b",
+          def derive_search_subject_from_title(campaign_title, brand_name=""):
+              """
+              تستخرج الموضوع الحقيقي أو اسم صانع المحتوى/اللعبة/المنتج من عنوان الحملة نفسه
+              بحيث لا يحدث أي خلط بين بطاقات الحملات المختلفة (مثل Boxabl أو Roblox أو Marlon).
+              """
+              clean_t = re.sub(r"\$\s*\d+(?:[.,]\d+)?[kKmM]?", " ", campaign_title)
+              clean_t = re.sub(
+                  r"\b(official|clipping|campaign|campagne|principale|clips|clip|budget|cpm|2025|2026|en français|by|reach|clipix|strategy|army)\b",
                   " ",
-                  cleaned,
+                  clean_t,
                   flags=re.IGNORECASE
               )
-              cleaned = re.sub(r"[|$•\-–—/()]", " ", cleaned)
-              cleaned = re.sub(r"\s+", " ", cleaned).strip()
-              return cleaned if len(cleaned) >= 3 else "Creator"
-
-          # قائمة الحملات الحقيقية المؤكدة من واجهة ContentRewards.com (جميعها بإنفاق أقل من 60%)
-          VERIFIED_CONTENT_REWARDS_QUEUE = [
-              {
-                  "exact_search_name": "$5,000 Marlon Clipping Campaign",
-                  "creator_brand": "Marlon",
-                  "creator_search_keywords": [
-                      "Marlon stream clip",
-                      "Marlon3lg clip",
-                      "Marlon funny stream moment",
-                      "Marlonirl"
-                  ],
-                  "must_match_tokens": ["marlon", "marlon3lg", "marlonirl", "stream"],
-                  "campaign_url": "https://contentrewards.com",
-                  "external_brief_url": "https://reachclipping.com/Marlon",
-                  "external_brief_password": "Marlon123",
-                  "cpm_rate": 3.00,
-                  "cpm_display": "$3.00 / 1K Views (Min $30 - Max $300)",
-                  "budget_spent": 1906,
-                  "budget_total": 5000,
-                  "allowed_platforms": ["instagram", "tiktok"],
-                  "required_mentions": ["@marlon3lg"],
-                  "required_hashtags": ["#marlon", "#marlon3lg", "#streamerclips", "#viralclips"],
-                  "campaign_rules": [
-                      "Get paid $3.00 per 1,000 views to clip Marlon's content (20s to 45s).",
-                      "External Brief & Rules: https://reachclipping.com/Marlon (Password: Marlon123).",
-                      "Allowed platforms ONLY: Instagram Reels and TikTok (YouTube Shorts is NOT enabled).",
-                      "Minimum payout: $30.00 | Maximum payout per clip: $300.00."
-                  ],
-                  "default_hook": "MARLON CAUGHT EVERYONE OFF GUARD HERE",
-                  "fallback_script": (
-                      "Watch how fast this moment on Marlon's stream completely escalates out of nowhere. "
-                      "Every single time Marlon goes live, the unscripted reactions and chaotic energy turn into pure entertainment. "
-                      "Wait until the very end of this clip to see his reaction, drop your thoughts in the comments below, and follow for daily Marlon highlights."
-                  )
-              },
-              {
-                  "exact_search_name": "The Iced Coffee Hour Podcast x Greg Lav",
-                  "creator_brand": "The Iced Coffee Hour",
-                  "creator_search_keywords": [
-                      "The Iced Coffee Hour podcast",
-                      "Iced Coffee Hour Graham Stephan",
-                      "Graham Stephan podcast clip",
-                      "The Iced Coffee Hour clip"
-                  ],
-                  "must_match_tokens": ["iced", "coffee", "graham", "stephan", "podcast", "jack", "greg", "money", "million"],
-                  "campaign_url": "https://contentrewards.com",
-                  "external_brief_url": "",
-                  "external_brief_password": "",
-                  "cpm_rate": 2.75,
-                  "cpm_display": "$2.75 / 1K Views",
-                  "budget_spent": 2700,
-                  "budget_total": 9000,
-                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
-                  "required_mentions": ["@icedcoffeehour"],
-                  "required_hashtags": ["#icedcoffeehour", "#podcastclips", "#grahamstephan", "#financepodcast"],
-                  "campaign_rules": [
-                      "Clip high-retention 25s-50s moments from The Iced Coffee Hour Podcast x Greg Lav.",
-                      "Keep original podcast voices clear with dynamic word-by-word captions and face-centered framing.",
-                      "Allowed platforms: Instagram Reels, TikTok, and YouTube Shorts.",
-                      "Tag @icedcoffeehour and include #icedcoffeehour in the description."
-                  ],
-                  "default_hook": "THIS PODCAST MOMENT CHANGED EVERYTHING",
-                  "fallback_script": (
-                      "Listen closely to this breakdown on The Iced Coffee Hour Podcast because almost nobody talks about how money actually works behind the scenes. "
-                      "When high level operators sit down to compare numbers, habits, and leverage, you realize why traditional advice keeps most people stuck. "
-                      "Let us know if you agree in the comments and follow for daily clips from The Iced Coffee Hour."
-                  )
-              },
-              {
-                  "exact_search_name": "Michael Sartain's Clipper Army",
-                  "creator_brand": "Michael Sartain",
-                  "creator_search_keywords": [
-                      "Michael Sartain podcast",
-                      "Michael Sartain interview",
-                      "Michael Sartain clip"
-                  ],
-                  "must_match_tokens": ["michael", "sartain", "podcast", "status", "mindset", "men"],
-                  "campaign_url": "https://contentrewards.com",
-                  "external_brief_url": "",
-                  "external_brief_password": "",
-                  "cpm_rate": 2.50,
-                  "cpm_display": "$2.50 / 1K Views",
-                  "budget_spent": 8400,
-                  "budget_total": 25000,
-                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
-                  "required_mentions": ["@michaelsartain"],
-                  "required_hashtags": ["#michaelsartain", "#menofaction", "#podcastclips"],
-                  "campaign_rules": [
-                      "Clip high-retention moments (25s to 50s) from Michael Sartain podcasts & interviews.",
-                      "Include bold dynamic subtitles and a strong hook banner at the top.",
-                      "Allowed platforms: Instagram Reels, TikTok, and YouTube Shorts."
-                  ],
-                  "default_hook": "THE HARSH TRUTH NOBODY TELLS YOU",
-                  "fallback_script": (
-                      "Pay attention to what Michael Sartain explains right here about building high status networks and real world competence. "
-                      "Most people blame luck, when in reality your results come down to who you surround yourself with and how clearly you communicate value. "
-                      "Drop your thoughts below and follow for daily clips from Michael Sartain."
-                  )
-              },
-              {
-                  "exact_search_name": "Call of Duty MW4 (en Français)",
-                  "creator_brand": "Call of Duty FR",
-                  "creator_search_keywords": [
-                      "Call of Duty Modern Warfare gameplay",
-                      "Warzone France clip",
-                      "Call of Duty clip fr"
-                  ],
-                  "must_match_tokens": ["call", "duty", "warzone", "mw", "cod", "modern", "warfare"],
-                  "campaign_url": "https://contentrewards.com",
-                  "external_brief_url": "",
-                  "external_brief_password": "",
-                  "cpm_rate": 2.00,
-                  "cpm_display": "$2.00 / 1K Views",
-                  "budget_spent": 11000,
-                  "budget_total": 23000,
-                  "allowed_platforms": ["instagram", "tiktok"],
-                  "required_mentions": ["@callofdutyfr"],
-                  "required_hashtags": ["#callofduty", "#mw4", "#codfr", "#warzonefr"],
-                  "campaign_rules": [
-                      "Publish dynamic vertical Call of Duty Modern Warfare gameplay or news clips.",
-                      "Allowed platforms ONLY: Instagram Reels and TikTok (YouTube Shorts is NOT enabled).",
-                      "Include #callofduty and #mw4 in caption."
-                  ],
-                  "default_hook": "CE MOMENT INCROYABLE SUR CALL OF DUTY",
-                  "fallback_script": (
-                      "Regardez cette action incroyable sur Call of Duty Modern Warfare. "
-                      "La précision du tir et la vitesse de déplacement montrent exactement comment dominer chaque duel même dans les situations les plus tendues. "
-                      "Dites-moi en commentaire quelle est votre classe préférée et abonnez-vous pour plus de clips Call of Duty."
-                  )
-              },
-              {
-                  "exact_search_name": "La Martingale Podcast Clips",
-                  "creator_brand": "La Martingale",
-                  "creator_search_keywords": [
-                      "La Martingale podcast",
-                      "Matthieu Stefani podcast",
-                      "investissement podcast france"
-                  ],
-                  "must_match_tokens": ["martingale", "matthieu", "stefani", "podcast", "investissement", "argent", "finance"],
-                  "campaign_url": "https://contentrewards.com",
-                  "external_brief_url": "",
-                  "external_brief_password": "",
-                  "cpm_rate": 2.00,
-                  "cpm_display": "$2.00 / 1K Views",
-                  "budget_spent": 309,
-                  "budget_total": 1000,
-                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
-                  "required_mentions": ["@lamartingale"],
-                  "required_hashtags": ["#lamartingale", "#podcastfrance", "#investissement", "#financespersonnelles"],
-                  "campaign_rules": [
-                      "Découpez des moments pertinents du podcast La Martingale avec sous-titres dynamiques.",
-                      "Plateformes autorisées : Instagram Reels, TikTok et YouTube Shorts.",
-                      "Taguer @lamartingale et #lamartingale dans le post."
-                  ],
-                  "default_hook": "LE CONSEIL FINANCIER QU'ON NE VOUS DIT JAMAIS",
-                  "fallback_script": (
-                      "Écoutez bien cette analyse tirée du podcast La Martingale sur la gestion de patrimoine et l'investissement intelligent. "
-                      "La majorité des débutants font l'erreur de chercher des gains rapides au lieu de construire une stratégie solide sur le long terme. "
-                      "Partagez votre avis en commentaire et abonnez-vous pour les meilleurs extraits de La Martingale."
-                  )
-              },
-              {
-                  "exact_search_name": "59 Trades Clips",
-                  "creator_brand": "59Trades",
-                  "creator_search_keywords": [
-                      "59 Trades",
-                      "day trading live setup clip",
-                      "smart money trading clip"
-                  ],
-                  "must_match_tokens": ["trade", "trading", "59", "market", "chart", "profit", "funded"],
-                  "campaign_url": "https://contentrewards.com",
-                  "external_brief_url": "",
-                  "external_brief_password": "",
-                  "cpm_rate": 1.50,
-                  "cpm_display": "$1.50 / 1K Views",
-                  "budget_spent": 626,
-                  "budget_total": 2000,
-                  "allowed_platforms": ["instagram", "tiktok"],
-                  "required_mentions": ["@59trades"],
-                  "required_hashtags": ["#59trades", "#daytrading", "#tradingclips", "#fundedtrader"],
-                  "campaign_rules": [
-                      "Clip high-energy trading setups, live market reactions, and mindset breakdowns from 59 Trades.",
-                      "Allowed platforms ONLY: Instagram Reels and TikTok.",
-                      "Must include @59trades and #59trades in caption."
-                  ],
-                  "default_hook": "HOW 59 TRADES EXECUTES THIS SETUP LIVE",
-                  "fallback_script": (
-                      "Watch how 59 Trades breaks down price action and risk management in real time. "
-                      "Successful trading is never about guessing every candle, it is about waiting patiently for high probability liquidity setups and protecting your capital. "
-                      "Save this clip for your next session and follow for daily trading insights."
-                  )
-              },
-              {
-                  "exact_search_name": "Sabri Malle Clipping",
-                  "creator_brand": "Sabri Malle",
-                  "creator_search_keywords": [
-                      "Sabri Malle",
-                      "Sabri Malle business",
-                      "ecommerce france motivation"
-                  ],
-                  "must_match_tokens": ["sabri", "malle", "business", "argent", "entrepreneur", "ecommerce"],
-                  "campaign_url": "https://contentrewards.com",
-                  "external_brief_url": "",
-                  "external_brief_password": "",
-                  "cpm_rate": 1.00,
-                  "cpm_display": "$1.00 / 1K Views ($10K Total Pool)",
-                  "budget_spent": 2100,
-                  "budget_total": 10000,
-                  "allowed_platforms": ["instagram", "tiktok"],
-                  "required_mentions": ["@sabrimalle"],
-                  "required_hashtags": ["#sabrimalle", "#businessenligne", "#entrepreneurfr", "#clippingfr"],
-                  "campaign_rules": [
-                      "Publiez les meilleurs extraits de Sabri Malle (25s à 45s) avec sous-titres dynamiques.",
-                      "Plateformes autorisées : Instagram Reels et TikTok uniquement.",
-                      "Mentionner @sabrimalle et #sabrimalle dans la description."
-                  ],
-                  "default_hook": "LA VÉRITÉ DE SABRI MALLE SUR LE BUSINESS",
-                  "fallback_script": (
-                      "Voici le conseil le plus direct de Sabri Malle pour tous ceux qui veulent lancer un business en ligne rentable cette année. "
-                      "Arrêtez de chercher la perfection théorique et concentrez-vous sur l'exécution rapide et la création de valeur réelle sur le marché. "
-                      "Abonnez-vous pour plus d'extraits quotidiens de Sabri Malle."
-                  )
-              }
-          ]
+              clean_t = re.sub(r"[\[\]()|$•\-–—/!]", " ", clean_t)
+              clean_t = re.sub(r"\s+", " ", clean_t).strip()
+              if len(clean_t) >= 3:
+                  return clean_t
+              return brand_name.strip() or campaign_title.strip()
 
           def parse_budget_and_cpm(card_text):
               cpm = 0.0
@@ -441,19 +212,141 @@ jobs:
 
               return cpm, spent, total
 
-          def inspect_external_brief_if_present(campaign):
-              ext_url = campaign.get("external_brief_url", "").strip()
-              ext_pw = campaign.get("external_brief_password", "").strip()
-              if not ext_url:
-                  return
+          VERIFIED_BACKUP_CAMPAIGNS = [
+              {
+                  "exact_search_name": "$5,000 Marlon Clipping Campaign",
+                  "creator_brand": "Marlon",
+                  "search_subject": "Marlon stream clip",
+                  "campaign_url": "https://contentrewards.com",
+                  "external_brief_url": "https://reachclipping.com/Marlon",
+                  "external_brief_password": "Marlon123",
+                  "cpm_rate": 3.00,
+                  "cpm_display": "$3.00 / 1K Views",
+                  "budget_spent": 1906,
+                  "budget_total": 5000,
+                  "allowed_platforms": ["instagram", "tiktok"],
+                  "required_mentions": ["@marlon3lg"],
+                  "required_hashtags": ["#marlon", "#marlon3lg", "#streamerclips", "#viralclips"],
+                  "campaign_rules": [
+                      "Get paid $3.00 per 1,000 views to clip Marlon's stream & IRL content.",
+                      "Reference Brief & Files: https://reachclipping.com/Marlon (Password: Marlon123).",
+                      "Allowed platforms ONLY: Instagram Reels and TikTok."
+                  ],
+                  "discovered_files": ["https://reachclipping.com/Marlon (4 Reference Files & Guidelines)"],
+                  "what_owner_promotes": "Marlon's live streams, IRL viral moments, and gaming/chat reactions.",
+                  "default_hook": "MARLON CAUGHT EVERYONE OFF GUARD HERE"
+              },
+              {
+                  "exact_search_name": "The Iced Coffee Hour Podcast x Greg Lav",
+                  "creator_brand": "The Iced Coffee Hour",
+                  "search_subject": "The Iced Coffee Hour podcast",
+                  "campaign_url": "https://contentrewards.com",
+                  "external_brief_url": "",
+                  "external_brief_password": "",
+                  "cpm_rate": 2.75,
+                  "cpm_display": "$2.75 / 1K Views",
+                  "budget_spent": 2700,
+                  "budget_total": 9000,
+                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
+                  "required_mentions": ["@icedcoffeehour"],
+                  "required_hashtags": ["#icedcoffeehour", "#podcastclips", "#grahamstephan", "#financepodcast"],
+                  "campaign_rules": [
+                      "Clip high-retention 25s-45s moments from The Iced Coffee Hour Podcast x Greg Lav.",
+                      "Allowed platforms: Instagram Reels, TikTok, and YouTube Shorts.",
+                      "Tag @icedcoffeehour and include #icedcoffeehour in the description."
+                  ],
+                  "discovered_files": ["Official Podcast Episode & Reference Clips on ContentRewards"],
+                  "what_owner_promotes": "The Iced Coffee Hour Podcast episode featuring Greg Lav discussing business, wealth, and entrepreneurship.",
+                  "default_hook": "THIS PODCAST MOMENT CHANGED EVERYTHING"
+              }
+          ]
 
-              print(f"  [Brief Unlocker] Unlocking external campaign rules page: {ext_url}")
-              try:
-                  with sync_playwright() as p:
-                      browser = p.chromium.launch(headless=True)
-                      page = browser.new_page()
+          def deep_inspect_campaign_page_and_files(page, camp, camp_dir):
+              """
+              يدخل إلى صفحة الحملة نفسها في contentrewards.com، ويقرأ ما يروج له صاحب الحملة بالتفصيل،
+              ويستخرج أي روابط ملفات مرفقة (Google Drive, Notion, YouTube, Brief Links) ويلتقط صوراً عالية الدقة لمرفقات الحملة.
+              """
+              c_url = camp.get("campaign_url", "")
+              c_name = camp["exact_search_name"]
+              print(f"  [Deep Inspector] Opening campaign page & reading owner's files/brief for: '{c_name}'")
+
+              camp.setdefault("discovered_files", [])
+              camp.setdefault("page_screenshots", [])
+              camp.setdefault("direct_video_urls", [])
+              camp.setdefault("what_owner_promotes", f"{c_name} by {camp['creator_brand']}")
+
+              if c_url and c_url.startswith("http") and "/c/" in c_url:
+                  try:
+                      page.goto(c_url, timeout=18000, wait_until="domcontentloaded")
+                      page.wait_for_timeout(2400)
+
+                      # التقاط صورة عالية الدقة لواجهة الحملة وصورتها المرجعية
+                      shot_1 = os.path.join(camp_dir, "campaign_overview_1.png")
+                      page.screenshot(path=shot_1, full_page=False)
+                      if os.path.exists(shot_1) and os.path.getsize(shot_1) > 20000:
+                          camp["page_screenshots"].append(shot_1)
+
+                      page.mouse.wheel(0, 550)
+                      page.wait_for_timeout(600)
+                      shot_2 = os.path.join(camp_dir, "campaign_overview_2.png")
+                      page.screenshot(path=shot_2, full_page=False)
+                      if os.path.exists(shot_2) and os.path.getsize(shot_2) > 20000:
+                          camp["page_screenshots"].append(shot_2)
+
+                      body_text = page.evaluate("() => document.body ? document.body.innerText : ''")
+                      all_hrefs = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)""")
+                      video_srcs = page.evaluate("""() => Array.from(document.querySelectorAll('video, video source')).map(v => v.src || v.currentSrc).filter(Boolean)""")
+
+                      for vs in video_srcs:
+                          if vs.startswith("http") and vs not in camp["direct_video_urls"]:
+                              camp["direct_video_urls"].append(vs)
+
+                      # البحث عن روابط خارجية وضعها صاحب الحملة داخل النص (حتى لو لم تكن قابلة للضغط)
+                      text_urls = re.findall(r"https?://[^\s\"'<>)+]+", body_text)
+                      pw_match = re.search(r"(?:password|mot de passe|pass|code)\s*[:=-]\s*([A-Za-z0-9_!@#\$%\^&\*]+)", body_text, re.IGNORECASE)
+                      if pw_match:
+                          camp["external_brief_password"] = pw_match.group(1).strip()
+
+                      for u in all_hrefs + text_urls:
+                          u_low = u.lower()
+                          if any(d in u_low for d in [
+                              "drive.google.com", "docs.google.com", "notion.so", "notion.site",
+                              "dropbox.com", "mega.nz", "reachclipping.com", "youtu.be",
+                              "youtube.com", "twitch.tv", "kick.com", "tiktok.com"
+                          ]):
+                              if u not in camp["discovered_files"]:
+                                  camp["discovered_files"].append(u)
+                              if not camp.get("external_brief_url") and not any(s in u_low for s in ["tiktok.com", "instagram.com"]):
+                                  camp["external_brief_url"] = u
+
+                      # استخراج عدد الملفات والشروط المذكورة في الصفحة
+                      cleaned_lines = [strip_emojis_and_clean(l) for l in body_text.splitlines() if len(strip_emojis_and_clean(l)) >= 12]
+                      promo_sentences = []
+                      for cl in cleaned_lines:
+                          low = cl.lower()
+                          if any(k in low for k in ["fichier", "file", "document", "reference", "référence", "asset", "drive", "dossier"]):
+                              if cl not in camp["discovered_files"]:
+                                  camp["discovered_files"].append(cl)
+                          if any(k in low for k in ["rule", "require", "must", "condition", "exigence", "interdit", "minimum", "maximum"]):
+                              if cl not in camp["campaign_rules"]:
+                                  camp["campaign_rules"].append(cl)
+                          elif 25 <= len(cl) <= 220 and not any(ui in low for ui in ["meilleurs clippeurs", "rejoindre la campagne", "lancee il y a"]):
+                              promo_sentences.append(cl)
+
+                      if promo_sentences:
+                          camp["what_owner_promotes"] = " | ".join(promo_sentences[:4])
+
+                  except Exception as e:
+                      print(f"  -> Deep campaign page note: {e}")
+
+              # إذا وجدنا رابط ملفات أو شروط خارجي (مثل reachclipping.com أو Notion أو Drive)، نفتح الصفحة لقراءة محتواها
+              ext_url = camp.get("external_brief_url", "").strip()
+              ext_pw = camp.get("external_brief_password", "").strip()
+              if ext_url:
+                  try:
+                      print(f"  [Files & Brief Reader] Inspecting owner's external asset link: {ext_url}")
                       page.goto(ext_url, timeout=16000, wait_until="domcontentloaded")
-                      page.wait_for_timeout(1800)
+                      page.wait_for_timeout(2000)
 
                       if ext_pw:
                           page.evaluate(f"""(pw) => {{
@@ -467,21 +360,32 @@ jobs:
                               const btns = Array.from(document.querySelectorAll('button, input[type="submit"]'));
                               btns.forEach(b => {{ try {{ b.click(); }} catch(e) {{}} }});
                           }}""", ext_pw)
-                          page.wait_for_timeout(1800)
+                          page.wait_for_timeout(2000)
 
-                      links = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)""")
-                      for lk in links:
-                          if any(d in lk.lower() for d in ["drive.google.com", "notion", "youtube.com", "youtu.be", "twitch.tv", "kick.com"]):
-                              note = f"Official Source Asset Link: {lk}"
-                              if note not in campaign["campaign_rules"]:
-                                  campaign["campaign_rules"].append(note)
-                      browser.close()
-              except Exception as e:
-                  print(f"  -> External brief note: {e}")
+                      ext_shot = os.path.join(camp_dir, "external_brief_shot.png")
+                      page.screenshot(path=ext_shot, full_page=False)
+                      if os.path.exists(ext_shot) and os.path.getsize(ext_shot) > 20000:
+                          camp["page_screenshots"].append(ext_shot)
 
-          def build_ranked_campaign_queue():
-              print(f"[Engine 1] Crawling contentrewards.com for active campaigns (Spent <= {int(MAX_BUDGET_SPENT_RATIO*100)}%)...")
-              live_discovered = []
+                      ext_text = page.evaluate("() => document.body ? document.body.innerText : ''")
+                      ext_links = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)""")
+                      for lk in ext_links:
+                          if any(d in lk.lower() for d in ["drive.google", "dropbox", "mega.nz", "youtube.com", "youtu.be", ".mp4", ".mov"]):
+                              if lk not in camp["discovered_files"]:
+                                  camp["discovered_files"].append(lk)
+                          if lk.lower().endswith((".mp4", ".mov", ".webm")):
+                              camp["direct_video_urls"].append(lk)
+
+                      for line in ext_text.splitlines():
+                          cl = strip_emojis_and_clean(line)
+                          if 20 <= len(cl) <= 160 and cl not in camp["campaign_rules"]:
+                              camp["campaign_rules"].append(cl)
+                  except Exception as e:
+                      print(f"  -> External asset link note: {e}")
+
+          def discover_and_inspect_top_campaigns():
+              print(f"[Engine 1] Scanning contentrewards.com & inspecting campaign files (Budget Spent <= {int(MAX_BUDGET_SPENT_RATIO*100)}%)...")
+              discovered_cards = []
 
               try:
                   with sync_playwright() as p:
@@ -494,64 +398,55 @@ jobs:
                       )
                       page = context.new_page()
 
-                      for url in ["https://contentrewards.com", "https://contentrewards.com/discover"]:
+                      for url in ["https://contentrewards.com/discover", "https://contentrewards.com"]:
                           try:
-                              resp = page.goto(url, timeout=16000, wait_until="domcontentloaded")
-                              page.wait_for_timeout(2500)
+                              resp = page.goto(url, timeout=18000, wait_until="domcontentloaded")
+                              page.wait_for_timeout(2800)
                               if not resp or resp.status >= 400:
                                   continue
 
-                              for _ in range(3):
-                                  page.mouse.wheel(0, 700)
-                                  page.wait_for_timeout(500)
+                              for _ in range(4):
+                                  page.mouse.wheel(0, 750)
+                                  page.wait_for_timeout(550)
 
-                              cards_data = page.evaluate("""() => {
-                                  const results = [];
-                                  const elements = Array.from(document.querySelectorAll('a[href*="/c/"], article'));
-                                  elements.forEach(el => {
-                                      const txt = (el.innerText || '').trim();
-                                      if ((txt.includes('/1K') || txt.includes('CPM')) && txt.includes('$') && txt.length > 20 && txt.length < 350) {
-                                          const htmlStr = (el.innerHTML || '').toLowerCase();
-                                          const platforms = [];
-                                          if (htmlStr.includes('tiktok')) platforms.push('tiktok');
-                                          if (htmlStr.includes('instagram')) platforms.push('instagram');
-                                          if (htmlStr.includes('youtube')) platforms.push('youtube');
-                                          results.push({text: txt, platforms: platforms, href: el.href || ''});
+                              # قراءة كل بطاقة حملة بشكل معزول تماماً لمنع اختلاط الأسماء بين البطاقات
+                              raw_cards = page.evaluate("""() => {
+                                  const out = [];
+                                  const links = Array.from(document.querySelectorAll('a[href*="/c/"]'));
+                                  links.forEach(a => {
+                                      const txt = (a.innerText || '').trim();
+                                      if ((txt.includes('/1K') || txt.includes('CPM')) && txt.includes('$')) {
+                                          const htmlStr = (a.innerHTML || '').toLowerCase();
+                                          const plats = [];
+                                          if (htmlStr.includes('tiktok')) plats.push('tiktok');
+                                          if (htmlStr.includes('instagram')) plats.push('instagram');
+                                          if (htmlStr.includes('youtube')) plats.push('youtube');
+                                          out.push({href: a.href, text: txt, platforms: plats});
                                       }
                                   });
-                                  return results;
+                                  return out;
                               }""")
 
-                              for cd in cards_data:
-                                  raw_lines = [l.strip() for l in cd["text"].splitlines() if l.strip()]
-                                  # تصفية السطور لاستخراج السطور الأبجدية الحقيقية فقط ومنع قراءة $2.1K أو /$50K كأسماء!
-                                  valid_text_lines = [l for l in raw_lines if is_valid_campaign_or_creator_name(l)]
-                                  if len(valid_text_lines) < 2:
+                              for rc in raw_cards:
+                                  lines = [l.strip() for l in rc["text"].splitlines() if is_valid_title_line(l)]
+                                  if not lines:
                                       continue
-
-                                  cpm, spent, total = parse_budget_and_cpm(cd["text"])
+                                  cpm, spent, total = parse_budget_and_cpm(rc["text"])
                                   spent_ratio = spent / float(max(1.0, total))
 
                                   if cpm > 0 and spent_ratio <= MAX_BUDGET_SPENT_RATIO:
-                                      c_brand_raw = valid_text_lines[0]
-                                      c_title_raw = valid_text_lines[1]
-                                      clean_creator = extract_clean_creator_name(c_title_raw, c_brand_raw)
-                                      if not is_valid_campaign_or_creator_name(clean_creator):
-                                          continue
+                                      # في بطاقة ContentRewards: السطر الأخير الصالح قبل السعر يكون هو عنوان الحملة، والأول هو اسم الناشر
+                                      c_title = lines[-1] if len(lines) >= 2 else lines[0]
+                                      c_brand = lines[0] if len(lines) >= 2 else c_title
+                                      search_subj = derive_search_subject_from_title(c_title, c_brand)
 
-                                      plats = cd["platforms"] if cd["platforms"] else ["instagram", "tiktok"]
-                                      clean_tag = re.sub(r"[^a-zA-Z0-9]", "", clean_creator.lower())[:16] or "creator"
-                                      tokens = [w.lower() for w in re.findall(r"[a-zA-Z0-9]{3,}", clean_creator)]
-                                      live_discovered.append({
-                                          "exact_search_name": c_title_raw,
-                                          "creator_brand": clean_creator,
-                                          "creator_search_keywords": [
-                                              f"{clean_creator} clip",
-                                              f"{clean_creator} podcast",
-                                              f"{clean_creator} stream"
-                                          ],
-                                          "must_match_tokens": tokens if tokens else [clean_tag],
-                                          "campaign_url": cd["href"] or "https://contentrewards.com",
+                                      plats = rc["platforms"] if rc["platforms"] else ["instagram", "tiktok"]
+                                      clean_tag = re.sub(r"[^a-zA-Z0-9]", "", search_subj.lower())[:16] or "creator"
+                                      discovered_cards.append({
+                                          "exact_search_name": c_title,
+                                          "creator_brand": c_brand,
+                                          "search_subject": search_subj,
+                                          "campaign_url": rc["href"],
                                           "external_brief_url": "",
                                           "external_brief_password": "",
                                           "cpm_rate": cpm,
@@ -562,75 +457,228 @@ jobs:
                                           "required_mentions": [f"@{clean_tag}"],
                                           "required_hashtags": [f"#{clean_tag}", "#contentrewards", "#viralclips"],
                                           "campaign_rules": [
-                                              f"Clip authentic high-retention moments from {clean_creator} ({c_title_raw}).",
-                                              f"Allowed platforms: {', '.join(p.upper() for p in plats)}.",
-                                              f"Include @{clean_tag} and #{clean_tag} in your post caption."
+                                              f"Promote and clip content for '{c_title}' ({search_subj}).",
+                                              f"Allowed platforms: {', '.join(p.upper() for p in plats)}."
                                           ],
-                                          "default_hook": f"WATCH WHAT {clean_creator.upper()} SAID HERE"[:36],
-                                          "fallback_script": (
-                                              f"Listen closely to what {clean_creator} breaks down right here because almost everyone misses this crucial detail. "
-                                              f"When you look at how top performers actually operate, they focus on high leverage execution and daily consistency. "
-                                              f"Drop your thoughts in the comments and follow for daily clips from {clean_creator}."
-                                          )
+                                          "discovered_files": [],
+                                          "what_owner_promotes": f"{c_title} ({search_subj})",
+                                          "default_hook": f"INSIDE {search_subj.upper()}"[:36]
                                       })
                           except Exception:
                               pass
 
+                      # تصفية وترتيب الحملات المكتشفة + الاحتياطية الموثقة
+                      all_candidates = discovered_cards + VERIFIED_BACKUP_CAMPAIGNS
+                      eligible = []
+                      seen = set()
+                      for camp in all_candidates:
+                          key = camp["exact_search_name"].lower().strip()
+                          if key in seen or not is_valid_title_line(camp["exact_search_name"]):
+                              continue
+                          spent = float(camp["budget_spent"])
+                          total = float(max(1.0, camp["budget_total"]))
+                          s_ratio = spent / total
+                          if s_ratio > MAX_BUDGET_SPENT_RATIO:
+                              continue
+                          seen.add(key)
+                          camp["spent_percent"] = int(round(s_ratio * 100))
+                          camp["remaining_percent"] = int(round((1.0 - s_ratio) * 100))
+                          camp["budget_display"] = (
+                              f"${spent:,.0f} / ${total:,.0f} "
+                              f"(Spent: {camp['spent_percent']}% | Remaining: {camp['remaining_percent']}% ✅)"
+                          )
+                          camp["priority_score"] = round((camp["cpm_rate"] * 30.0) + ((1.0 - s_ratio) * 25.0), 2)
+                          eligible.append(camp)
+
+                      eligible.sort(key=lambda x: x["priority_score"], reverse=True)
+                      top_queue = eligible[:6]
+
+                      # الدخول الفعلي لصفحة كل حملة من الحملات الأعلى تقييماً لقراءة ملفاتها وشروطها وصورها
+                      for idx, camp in enumerate(top_queue):
+                          c_dir = os.path.join(WORK_DIR, f"inspect_{idx}")
+                          os.makedirs(c_dir, exist_ok=True)
+                          deep_inspect_campaign_page_and_files(page, camp, c_dir)
+
                       context.close()
                       browser.close()
               except Exception as e:
-                  print(f"  -> Live crawl note: {e}")
+                  print(f"  -> Browser discovery note: {e}")
+                  top_queue = VERIFIED_BACKUP_CAMPAIGNS
 
-              # نضع الحملات الموثقة ذات صناع المحتوى المعروفين في المقدمة ثم ندمج المكتشف حياً
-              all_candidates = VERIFIED_CONTENT_REWARDS_QUEUE + live_discovered
-
-              eligible_queue = []
-              seen_names = set()
-              for camp in all_candidates:
-                  name_key = camp["exact_search_name"].lower().strip()
-                  if name_key in seen_names:
-                      continue
-                  if not is_valid_campaign_or_creator_name(camp["exact_search_name"]):
-                      continue
-                  spent = float(camp["budget_spent"])
-                  total = float(max(1.0, camp["budget_total"]))
-                  spent_ratio = spent / total
-                  rem_ratio = 1.0 - spent_ratio
-
-                  if spent_ratio > MAX_BUDGET_SPENT_RATIO:
-                      continue
-
-                  seen_names.add(name_key)
-                  camp["spent_percent"] = int(round(spent_ratio * 100))
-                  camp["remaining_percent"] = int(round(rem_ratio * 100))
-                  camp["budget_display"] = (
-                      f"${spent:,.0f} / ${total:,.0f} "
-                      f"(Spent: {camp['spent_percent']}% | Remaining: {camp['remaining_percent']}% ✅)"
-                  )
-                  camp["priority_score"] = round((camp["cpm_rate"] * 30.0) + (rem_ratio * 25.0), 2)
-                  eligible_queue.append(camp)
-
-              eligible_queue.sort(key=lambda x: x["priority_score"], reverse=True)
-              print(f"  -> Built ranked queue of {len(eligible_queue)} verified active campaigns (<60% budget spent).")
-              return eligible_queue
+              return top_queue
 
           # -------------------------------------------------------------------------
-          # المحرك 2: جامع الفيديوهات عالية الدقة (HD 1080p) مع فلتر الهوية وتحديد أفضل لحظة (LLM Highlight Picker)
+          # المحرك 2: العقل الذكي (GPT-4o / Pollinations) لتحليل ما يروج له صاحب الحملة وملفاته
+          # -------------------------------------------------------------------------
+          def extract_json_object(raw_text):
+              if not raw_text:
+                  return None
+              cleaned = re.sub(r"^```(?:json)?|```$", "", str(raw_text).strip(), flags=re.MULTILINE).strip()
+              s_i = cleaned.find("{")
+              e_i = cleaned.rfind("}")
+              if s_i != -1 and e_i != -1 and e_i > s_i:
+                  return json.loads(cleaned[s_i:e_i + 1])
+              return None
+
+          def call_llm_brain(prompt_text):
+              gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+              if gh_token:
+                  for ep, m_id in [
+                      ("https://models.inference.ai.azure.com/chat/completions", "gpt-4o"),
+                      ("https://models.github.ai/inference/chat/completions", "openai/gpt-4o")
+                  ]:
+                      try:
+                          r = requests.post(
+                              ep,
+                              headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
+                              json={
+                                  "model": m_id,
+                                  "messages": [
+                                      {"role": "system", "content": "You are an expert ContentRewards campaign analyst. Output ONLY valid JSON."},
+                                      {"role": "user", "content": prompt_text}
+                                  ],
+                                  "temperature": 0.3
+                              },
+                              timeout=20
+                          )
+                          if r.status_code == 200:
+                              parsed = extract_json_object(r.json()["choices"][0]["message"]["content"])
+                              if parsed:
+                                  print(f"  -> [AI Brain] Analyzed campaign brief & files via GitHub Models ({m_id})!")
+                                  return parsed
+                      except Exception:
+                          pass
+
+              try:
+                  r = requests.post(
+                      "https://text.pollinations.ai/openai",
+                      json={
+                          "model": "openai",
+                          "messages": [
+                              {"role": "system", "content": "Output ONLY valid JSON."},
+                              {"role": "user", "content": prompt_text}
+                          ],
+                          "temperature": 0.3
+                      },
+                      timeout=20
+                  )
+                  if r.status_code == 200:
+                      body_s = r.text
+                      try:
+                          jr = r.json()
+                          if "choices" in jr:
+                              body_s = jr["choices"][0]["message"]["content"]
+                      except Exception:
+                          pass
+                      parsed = extract_json_object(body_s)
+                      if parsed:
+                          print("  -> [AI Brain] Analyzed campaign brief & files via Pollinations OpenAI!")
+                          return parsed
+              except Exception:
+                  pass
+
+              return None
+
+          def analyze_campaign_promotion_and_build_plan(campaign, transcript_text=""):
+              c_name = campaign["exact_search_name"]
+              subject = campaign["search_subject"]
+              allowed = campaign["allowed_platforms"]
+              mentions = " ".join(campaign.get("required_mentions", []))
+              req_tags = " ".join(campaign.get("required_hashtags", []))
+              rules_str = "\n".join(campaign.get("campaign_rules", [])[:8])
+              files_str = "\n".join(campaign.get("discovered_files", [])[:6]) or "Standard ContentRewards campaign brief & reference assets."
+              what_promotes = campaign.get("what_owner_promotes", c_name)
+
+              prompt = f"""Analyze this ContentRewards.com campaign in detail:
+          Exact Campaign Name: {c_name}
+          Core Subject / Brand: {subject}
+          What the Campaign Owner Promotes: {what_promotes}
+          Discovered Reference Files & Links: {files_str}
+          Campaign Rules & Requirements: {rules_str}
+          Allowed Platforms: {', '.join(allowed)}
+          Extracted Clip Speech (if any): {transcript_text[:900]}
+
+          Return ONLY valid JSON with:
+          {{
+            "what_owner_is_promoting_ar": "شرح دقيق باللغة العربية لما يروج له صاحب هذه الحملة وما هي الملفات والشروط التي وضعها",
+            "search_queries": ["{subject} clip", "{subject}"],
+            "hook_headline": "PUNCHY 4-TO-6 WORD VIRAL HOOK MATCHING WHAT THE OWNER PROMOTES",
+            "creator_pill": "{subject.upper()[:22]} • {campaign['cpm_display'].split('(')[0].strip()}",
+            "showcase_cards": [
+              ["CAMPAIGN FOCUS", "Short Headline #1", "Specific detail about what {subject} promotes or offers."],
+              ["KEY HIGHLIGHT", "Short Headline #2", "Second specific feature, moment, or benefit of {subject}."],
+              ["OFFICIAL DETAILS", "Short Headline #3", "How viewers can engage with {subject} today."]
+            ],
+            "voiceover_script": "75-to-90 word natural, high-retention English spoken script tailored 100% to what {c_name} ({subject}) is promoting, with ZERO emojis.",
+            "youtube_title": "Viral YouTube Shorts title with {mentions} and {req_tags}",
+            "youtube_description": "Full YouTube Shorts description matching all rules",
+            "tiktok_caption": "Viral TikTok caption with {mentions} and {req_tags}",
+            "instagram_caption": "Viral Instagram Reels caption with {mentions} and {req_tags}"
+          }}"""
+
+              ai_plan = call_llm_brain(prompt)
+              if not ai_plan or not isinstance(ai_plan, dict):
+                  ai_plan = {}
+
+              hook = strip_emojis_and_clean(ai_plan.get("hook_headline", "")) or campaign.get("default_hook", f"INSIDE {subject.upper()}")
+              words_h = hook.upper().split()
+              safe_hook = []
+              cur_l = 0
+              for wh in words_h:
+                  if cur_l + len(wh) + 1 <= 36:
+                      safe_hook.append(wh)
+                      cur_l += len(wh) + 1
+                  else:
+                      break
+              ai_plan["hook_headline"] = " ".join(safe_hook) if safe_hook else f"WATCH {subject.upper()}"[:34]
+              ai_plan["creator_pill"] = f"{subject.upper()[:20]} • {campaign['cpm_display'].split('(')[0].strip()}"
+
+              if not ai_plan.get("what_owner_is_promoting_ar"):
+                  ai_plan["what_owner_is_promoting_ar"] = (
+                      f"يروج صاحب الحملة لـ ({c_name} - {subject})، ويدفع {campaign['cpm_display']} مقابل نشر مقاطع قصيرة "
+                      f"تستعرض {what_promotes[:140]} على المنصات المحددة."
+                  )
+
+              if not ai_plan.get("showcase_cards") or len(ai_plan.get("showcase_cards", [])) < 3:
+                  ai_plan["showcase_cards"] = [
+                      ["OFFICIAL CAMPAIGN", c_name[:38], what_promotes[:110]],
+                      ["KEY HIGHLIGHT", f"Inside {subject[:28]}", (campaign["campaign_rules"][0] if campaign["campaign_rules"] else f"High-impact content from {subject}.")[:110]],
+                      ["VERIFIED REWARDS", f"Creator: {subject[:24]}", f"Active campaign on ContentRewards ({campaign['cpm_display']})."]
+                  ]
+
+              vo = strip_emojis_and_clean(ai_plan.get("voiceover_script", ""))
+              if len(vo.split()) < 35:
+                  vo = (
+                      f"Look closely at what {subject} is doing right now because this is taking over timelines everywhere. "
+                      f"Inside {c_name}, the focus is on delivering high impact moments and real value that immediately grabs attention. "
+                      f"Whether you are following {subject} for the latest updates, strategy, or entertainment, you can see why everyone is talking about this. "
+                      f"Drop your thoughts in the comments below and follow for daily highlights from {subject}."
+                  )
+              ai_plan["voiceover_script"] = vo
+
+              if not ai_plan.get("youtube_title"):
+                  ai_plan["youtube_title"] = f"{ai_plan['hook_headline']} 🤯 {mentions} {req_tags} #shorts"
+              if not ai_plan.get("youtube_description"):
+                  ai_plan["youtube_description"] = (
+                      f"{ai_plan['hook_headline']} 🚨\n\nFeaturing {subject} ({c_name}).\n"
+                      f"Credit: {mentions}\n\nFollow {BRAND_HANDLE} for daily viral clips!\n\n{req_tags} #shorts #viral"
+                  )
+              if not ai_plan.get("tiktok_caption"):
+                  ai_plan["tiktok_caption"] = f"{ai_plan['hook_headline']} 🔥 ({subject}) {mentions} | Follow {BRAND_HANDLE} for more! {req_tags} #fyp #viral"
+              if not ai_plan.get("instagram_caption"):
+                  ai_plan["instagram_caption"] = (
+                      f"{ai_plan['hook_headline']} ⚡\n.\nFeaturing {subject} {mentions}\n"
+                      f"Follow {BRAND_HANDLE} for daily high-retention clips.\n.\n{req_tags} #reels #viralreels"
+                  )
+
+              return ai_plan
+
+          # -------------------------------------------------------------------------
+          # المحرك 3: سحب الفيديوهات والملفات المرئية الخاصة بموضوع الحملة (بدون اختلاط الأسماء)
           # -------------------------------------------------------------------------
           BANNED_VIDEO_WORDS = [
-              "apartments", "real estate", "condo", "rent", "ptv", "news",
-              "layoffs", "weather", "traffic", "commercial", "dealer", "activision"
+              "apartments", "real estate", "condo", "rent", "ptv", "layoffs", "activision"
           ]
-
-          def is_video_relevant_to_creator(video_meta_text, campaign):
-              low_meta = (video_meta_text or "").lower()
-              for bad_w in BANNED_VIDEO_WORDS:
-                  if bad_w in low_meta:
-                      return False
-              tokens = campaign.get("must_match_tokens", [])
-              if not tokens:
-                  return True
-              return any(tok.lower() in low_meta for tok in tokens)
 
           def should_merge_token(token):
               if token.startswith((",", ".", "%", "!", "?", ":", ";")):
@@ -639,21 +687,52 @@ jobs:
                   return True
               return False
 
-          def harvest_hd_creator_clip(campaign, whisper_model, camp_dir):
+          def harvest_campaign_media(campaign, whisper_model, camp_dir):
               c_name = campaign["exact_search_name"]
-              creator = campaign["creator_brand"]
-              print(f"[Engine 2] Hunting HD 1080p creator clips for: '{creator}' (Campaign: '{c_name}')")
+              subject = campaign["search_subject"]
+              print(f"[Engine 3] Harvesting media & creator footage specifically for subject: '{subject}' (Campaign: '{c_name}')")
 
-              verified_clips = []
-              headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-              queries = campaign.get("creator_search_keywords", [f"{creator} clip", creator])
+              downloaded_clips = []
+              headers = {
+                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+                  "Referer": "https://www.tikwm.com/",
+                  "Origin": "https://www.tikwm.com"
+              }
 
-              # 1. البحث في TikWM مع تفضيل رابط hdplay غير المضغوط للحصول على أعلى دقة فيديو
-              for q_i, query in enumerate(queries):
-                  if len(verified_clips) >= 3:
+              # 1. تحميل أي فيديو مباشر وُجد داخل صفحة الحملة أو صفحة الملفات المرجعية
+              for d_idx, dv_url in enumerate(campaign.get("direct_video_urls", [])[:2]):
+                  try:
+                      dp = os.path.join(camp_dir, f"direct_asset_{d_idx}.mp4")
+                      r_d = requests.get(dv_url, headers=headers, timeout=18, stream=True)
+                      if r_d.status_code == 200:
+                          with open(dp, "wb") as f_o:
+                              for ch in r_d.iter_content(chunk_size=65536):
+                                  if ch:
+                                      f_o.write(ch)
+                          if get_duration(dp) >= 6.0:
+                              downloaded_clips.append(dp)
+                              print(f"  ✅ Downloaded direct video file provided inside campaign page!")
+                  except Exception:
+                      pass
+
+              # 2. البحث باستخدام الموضوع الحقيقي للحملة (search_subject) وليس اسم الحساب الوسيط
+              search_queries = []
+              for q_cand in [
+                  subject,
+                  f"{subject} clip",
+                  campaign.get("creator_brand", "")
+              ] + campaign.get("creator_search_keywords", []):
+                  q_clean = q_cand.strip()
+                  if q_clean and len(q_clean) >= 3 and q_clean not in search_queries:
+                      search_queries.append(q_clean)
+
+              subject_tokens = [w.lower() for w in re.findall(r"[a-zA-Z0-9]{3,}", subject) if len(w) >= 3]
+
+              for q_i, query in enumerate(search_queries[:3]):
+                  if len(downloaded_clips) >= 3:
                       break
                   try:
-                      time.sleep(2.0)
+                      time.sleep(1.8)
                       r = requests.post(
                           "https://www.tikwm.com/api/feed/search",
                           data={"keywords": query, "count": 15, "cursor": 0, "HD": 1},
@@ -669,61 +748,49 @@ jobs:
                               author_info = v.get("author") or {}
                               a_nick = str(author_info.get("nickname") or "")
                               a_uid = str(author_info.get("unique_id") or "")
-                              combined_meta = f"{v_title} {a_nick} {a_uid}"
+                              meta_low = f"{v_title} {a_nick} {a_uid}".lower()
 
-                              if not is_video_relevant_to_creator(combined_meta, campaign):
+                              if any(bw in meta_low for bw in BANNED_VIDEO_WORDS):
                                   continue
 
-                              # تفضيل hdplay أولاً لضمان جودة HD فائقة الوضوح
-                              play_u = v.get("hdplay") or v.get("play")
-                              if not play_u:
+                              # التحقق المرن: في الجولة الأولى نفضل تطابق كلمة من موضوع الحملة، وفي الجولة الثانية نقبل أفضل نتيجة للبحث المباشر
+                              if q_i == 0 and subject_tokens and not any(tok in meta_low for tok in subject_tokens):
                                   continue
-                              if play_u.startswith("/"):
-                                  play_u = "https://www.tikwm.com" + play_u
 
-                              dl_p = os.path.join(camp_dir, f"hd_tt_{q_i}_{v_i}.mp4")
-                              vr = requests.get(play_u, headers=headers, timeout=20, stream=True)
-                              if vr.status_code == 200:
-                                  with open(dl_p, "wb") as f_o:
-                                      for ch in vr.iter_content(chunk_size=65536):
-                                          if ch:
-                                              f_o.write(ch)
-                                  real_dur = get_duration(dl_p)
-                                  w_v, h_v = get_video_dimensions(dl_p)
-                                  # اشتراط جودة واضحة (ألا يقل البعد الأصغر عن 480p) وطول بين 14 و110 ثانية
-                                  if 14.0 <= real_dur <= 110.0 and min(w_v, h_v) >= 480:
-                                      verified_clips.append(dl_p)
-                                      print(f"  ✅ Verified HD Clip ({w_v}x{h_v}, {real_dur:.1f}s) | @{a_uid}: '{v_title[:42]}'")
-                                      if len(verified_clips) >= 3:
+                              # نجرب رابط play السريع والمضمون أو hdplay
+                              for url_key in ("hdplay", "play", "wmplay"):
+                                  play_u = v.get(url_key)
+                                  if not play_u:
+                                      continue
+                                  if play_u.startswith("/"):
+                                      play_u = "https://www.tikwm.com" + play_u
+
+                                  dl_p = os.path.join(camp_dir, f"media_{q_i}_{v_i}.mp4")
+                                  vr = requests.get(play_u, headers=headers, timeout=18, stream=True)
+                                  if vr.status_code == 200:
+                                      with open(dl_p, "wb") as f_o:
+                                          for ch in vr.iter_content(chunk_size=65536):
+                                              if ch:
+                                                  f_o.write(ch)
+                                      real_dur = get_duration(dl_p)
+                                      if 8.0 <= real_dur <= 120.0:
+                                          downloaded_clips.append(dl_p)
+                                          print(f"  ✅ Pulled Campaign Media ({real_dur:.1f}s) for '{query}' | @{a_uid}")
                                           break
+                              if len(downloaded_clips) >= 3:
+                                  break
                   except Exception as e:
-                      print(f"  -> TikWM search note ({query}): {e}")
+                      print(f"  -> Media search note ({query}): {e}")
 
-              # 2. البحث الرديف في YouTube Shorts عبر yt-dlp إذا لزم الأمر
-              if not verified_clips:
-                  yt_tmpl = os.path.join(camp_dir, "yt_hd_%(id)s.%(ext)s")
-                  run_cmd([
-                      "yt-dlp", "--no-playlist",
-                      "--match-filter", "duration > 15 & duration < 95",
-                      "-f", "bestvideo[height>=720][ext=mp4]+bestaudio[ext=m4a]/best[height>=720][ext=mp4]/best[ext=mp4]",
-                      "--socket-timeout", "12", "--max-downloads", "2",
-                      "-o", yt_tmpl,
-                      f"ytsearch3:{creator} podcast stream shorts"
-                  ], check=False)
-                  for yf in glob.glob(os.path.join(camp_dir, "yt_hd_*.mp4")):
-                      if get_duration(yf) >= 14.0:
-                          verified_clips.append(yf)
-
-              # 3. فحص الكلام البشري عبر Faster-Whisper واختيار أفضل نافذة (26-38 ثانية) الأكثر كثافة بالكلام
+              # 3. تحليل الصوت في المقاطع المسحوبة عبر Faster-Whisper
               best_clip = None
               best_words = []
               best_transcript = ""
 
-              for idx, clip_p in enumerate(verified_clips):
+              for idx, clip_p in enumerate(downloaded_clips):
                   dur = get_duration(clip_p)
-                  # اختيار أفضل جزء حيوي في المقطع
-                  start_trim = 0.5 if dur > 30.0 else 0.0
-                  target_len = min(36.0, max(16.0, dur - start_trim))
+                  start_trim = 0.4 if dur > 28.0 else 0.0
+                  target_len = min(35.0, max(12.0, dur - start_trim))
                   trimmed_v = os.path.join(camp_dir, f"trim_{idx}.mp4")
                   wav_16k = os.path.join(camp_dir, f"audio_16k_{idx}.wav")
 
@@ -756,7 +823,6 @@ jobs:
                                       raw_tok = strip_emojis_and_clean(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
                                       if not raw_tok:
                                           continue
-                                      # دمج الأرقام والفواصل والنسب المئوية مع الكلمة السابقة لمنع ظهور ",900" أو "% OF"
                                       if (
                                           should_merge_token(raw_tok)
                                           or (words_list and words_list[-1]["word"].endswith(("$", "#")) and raw_tok[0].isdigit())
@@ -768,29 +834,24 @@ jobs:
                                           words_list.append({"word": raw_tok, "start": w.start, "end": w.end})
 
                           t_str = " ".join(full_txt)
-                          if any(bw in t_str.lower() for bw in BANNED_VIDEO_WORDS):
-                              continue
-
                           if len(words_list) > len(best_words):
                               best_clip = trimmed_v
                               best_words = words_list
                               best_transcript = t_str
-                          if len(words_list) >= 38:
+                          if len(words_list) >= 35:
                               break
-                      except Exception as e:
-                          print(f"  -> Whisper analysis note: {e}")
+                      except Exception:
+                          pass
 
-              return best_clip, best_words, best_transcript, verified_clips
+              if not best_clip and downloaded_clips:
+                  best_clip = downloaded_clips[0]
+
+              return best_clip, best_words, best_transcript, downloaded_clips
 
           # -------------------------------------------------------------------------
-          # المحرك 3: تتبع الوجه بالذكاء الاصطناعي والزوم السينمائي الذكي (OpenCV Face-Tracking & Smart Zoom)
-          # يفحص مكان وجه المتحدث في الفيديو لتوسيطه تلقائياً، ويضبط الزوم بدقة بدون قص الوجوه أو تشويه الدقة
+          # المحرك 4: تتبع الوجه الذكي (OpenCV Face-Tracker) + مشاهد ملفات الحملة عالية الدقة HD
           # -------------------------------------------------------------------------
           def detect_speaker_face_center_ratio(video_path):
-              """
-              يستخدم OpenCV Haar Cascade لفحص 12 إطاراً موزعة على الفيديو وتحديد المركز الأفقي لوجه المتحدث (0.0 إلى 1.0).
-              وبذلك لا ينقطع وجه المتحدث عند التحويل أو الزوم أبداً!
-              """
               try:
                   cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
                   face_cascade = cv2.CascadeClassifier(cascade_path)
@@ -812,101 +873,288 @@ jobs:
                       gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                       faces = face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=5, minSize=(45, 45))
                       if len(faces) > 0:
-                          # اختيار الوجه الأكبر في الكادر (المتحدث الرئيسي)
                           largest_face = max(faces, key=lambda r: r[2] * r[3])
                           fx, fy, fw, fh = largest_face
-                          center_x = (fx + fw * 0.5) / vid_w
-                          x_ratios.append(center_x)
+                          x_ratios.append((fx + fw * 0.5) / vid_w)
 
                   cap.release()
                   if x_ratios:
-                      median_x = float(np.median(x_ratios))
-                      # تقييد النسبة في نطاق آمن (0.22 إلى 0.78)
-                      clamped_x = max(0.22, min(0.78, median_x))
-                      print(f"  [OpenCV Face-Tracker] Detected speaker face at X-ratio={clamped_x:.2f} ({len(x_ratios)} frames locked)")
+                      clamped_x = max(0.22, min(0.78, float(np.median(x_ratios))))
+                      print(f"  [OpenCV Face-Tracker] Speaker face centered at X={clamped_x:.2f}")
                       return clamped_x
-              except Exception as e:
-                  print(f"  -> Face tracker note: {e}")
-
+              except Exception:
+                  pass
               return 0.5
 
-          def build_face_tracked_hd_visual_track(source_clip, target_duration, camp_dir):
-              src_w, src_h = get_video_dimensions(source_clip)
-              face_x_ratio = detect_speaker_face_center_ratio(source_clip)
-              print(f"  [HD Zoom & Quality Engine] Source={src_w}x{src_h} | FaceCenter={face_x_ratio:.2f} | Applying Lanczos + Unsharp HD Mastering...")
+          def generate_campaign_asset_showcase_scenes(campaign, ai_plan, camp_dir):
+              """
+              يبني مشاهد بصرية عالية الدقة 1080x1920 من صور ومرفقات صفحة الحملة الحقيقية وما يروج له صاحب الحملة،
+              لدمجها مع لقطات الفيديو أو استخدامها عند كون مرفقات الحملة عبارة عن صور وملفات.
+              """
+              cards = ai_plan.get("showcase_cards", [])
+              shots = campaign.get("page_screenshots", [])
+              c_name = html.escape(campaign["exact_search_name"])
+              subject = html.escape(campaign["search_subject"])
+              cpm_str = html.escape(campaign["cpm_display"])
+              spent_pct = campaign.get("spent_percent", 35)
+              rem_pct = campaign.get("remaining_percent", 65)
+              scenes = []
 
-              # نقسم المقطع إلى مشاهد فرعية كل 3.6 ثوانٍ لتطبيق Dynamic Beat Zoom ناعم واحترافي (1.0x <-> 1.05x)
+              try:
+                  with sync_playwright() as p:
+                      browser = p.chromium.launch(headless=True)
+                      page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
+
+                      for idx, card_item in enumerate(cards[:3]):
+                          tag_t = html.escape(str(card_item[0]))
+                          head_t = html.escape(str(card_item[1]))
+                          body_t = html.escape(str(card_item[2]))
+                          bg_shot = shots[idx % len(shots)] if shots else None
+                          bg_css = f"url('file://{os.path.abspath(bg_shot)}')" if bg_shot else "none"
+                          accent = ["#00e676", "#00e5ff", "#ffd600"][idx % 3]
+
+                          html_doc = f"""<!DOCTYPE html>
+                          <html>
+                          <head>
+                          <meta charset="utf-8">
+                          <style>
+                            * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+                            body {{
+                              width: 1080px; height: 1920px; overflow: hidden;
+                              background: radial-gradient(circle at 50% 20%, #17223b 0%, #070a12 80%);
+                              font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif;
+                              color: #fff; position: relative;
+                            }}
+                            .bg-blur {{
+                              position: absolute; inset: -30px;
+                              background-image: {bg_css};
+                              background-size: cover; background-position: center;
+                              filter: blur(28px) brightness(0.25); z-index: 1;
+                            }}
+                            .wrap {{
+                              position: relative; z-index: 2;
+                              width: 100%; height: 100%;
+                              padding: 280px 52px 480px 52px;
+                              display: flex; flex-direction: column;
+                              justify-content: space-between;
+                            }}
+                            .asset-window {{
+                              width: 100%; height: 620px;
+                              border-radius: 28px; overflow: hidden;
+                              border: 3px solid {accent};
+                              background: rgba(12, 17, 28, 0.95);
+                              box-shadow: 0 25px 60px rgba(0,0,0,0.85);
+                              display: flex; flex-direction: column;
+                            }}
+                            .win-bar {{
+                              height: 60px; background: #161f33;
+                              display: flex; align-items: center; justify-content: space-between;
+                              padding: 0 26px; border-bottom: 2px solid rgba(255,255,255,0.08);
+                            }}
+                            .win-title {{ font-size: 23px; font-weight: 900; color: #9be7ff; }}
+                            .win-cpm {{
+                              background: rgba(0,230,118,0.18); border: 1.5px solid #00e676;
+                              color: #00e676; padding: 5px 16px; border-radius: 10px;
+                              font-size: 21px; font-weight: 900;
+                            }}
+                            .win-body {{
+                              flex: 1;
+                              background-image: {bg_css};
+                              background-size: cover; background-position: top center;
+                              display: flex; flex-direction: column; justify-content: flex-end;
+                              padding: 28px;
+                              background-color: #0d1322;
+                            }}
+                            .budget-strip {{
+                              background: rgba(8, 12, 20, 0.92);
+                              border: 2px solid rgba(255,255,255,0.12);
+                              border-radius: 18px; padding: 18px 22px;
+                            }}
+                            .b-labels {{
+                              display: flex; justify-content: space-between;
+                              font-size: 21px; font-weight: 800; margin-bottom: 10px;
+                            }}
+                            .b-track {{
+                              width: 100%; height: 16px; background: rgba(255,255,255,0.12);
+                              border-radius: 8px; overflow: hidden;
+                            }}
+                            .b-fill {{
+                              width: {spent_pct}%; height: 100%;
+                              background: linear-gradient(90deg, #00e5ff, #00e676);
+                            }}
+                            .info-card {{
+                              background: linear-gradient(155deg, rgba(20, 28, 46, 0.96), rgba(10, 14, 24, 0.98));
+                              border: 4px solid {accent};
+                              border-radius: 30px; padding: 38px 42px;
+                              box-shadow: 0 25px 60px rgba(0,0,0,0.85);
+                              display: flex; flex-direction: column; gap: 18px;
+                            }}
+                            .tag {{
+                              align-self: flex-start;
+                              background: {accent}; color: #061018;
+                              font-size: 22px; font-weight: 900;
+                              padding: 7px 20px; border-radius: 10px;
+                            }}
+                            .head {{ font-size: 40px; font-weight: 900; line-height: 1.2; }}
+                            .body {{ font-size: 30px; font-weight: 600; color: #d6e2f2; line-height: 1.36; }}
+                          </style>
+                          </head>
+                          <body>
+                            <div class="bg-blur"></div>
+                            <div class="wrap">
+                              <div class="asset-window">
+                                <div class="win-bar">
+                                  <div class="win-title">CAMPAIGN // {subject.upper()[:24]}</div>
+                                  <div class="win-cpm">{cpm_str}</div>
+                                </div>
+                                <div class="win-body">
+                                  <div class="budget-strip">
+                                    <div class="b-labels">
+                                      <span>{c_name[:32]}</span>
+                                      <span style="color:#00e676;">{rem_pct}% Budget Available ✅</span>
+                                    </div>
+                                    <div class="b-track"><div class="b-fill"></div></div>
+                                  </div>
+                                </div>
+                              </div>
+                              <div class="info-card">
+                                <div class="tag">{tag_t}</div>
+                                <div class="head">{head_t}</div>
+                                <div class="body">{body_t}</div>
+                              </div>
+                            </div>
+                          </body>
+                          </html>"""
+
+                          hp = os.path.join(camp_dir, f"asset_card_{idx}.html")
+                          pp = os.path.join(camp_dir, f"asset_card_{idx}.png")
+                          with open(hp, "w", encoding="utf-8") as f_h:
+                              f_h.write(html_doc)
+
+                          page.goto(f"file://{os.path.abspath(hp)}")
+                          page.wait_for_timeout(180)
+                          page.screenshot(path=pp, full_page=False)
+
+                          sc_mp4 = os.path.join(camp_dir, f"asset_scene_{idx}.mp4")
+                          raw_mp4 = os.path.join(camp_dir, f"asset_raw_{idx}.mp4")
+                          im_cv = cv2.imread(pp)
+                          if im_cv is not None:
+                              fps = 30
+                              frames_n = int(3.8 * fps)
+                              scale_up = cv2.resize(im_cv, (1134, 2016), interpolation=cv2.INTER_CUBIC)
+                              writer = cv2.VideoWriter(raw_mp4, cv2.VideoWriter_fourcc(*"mp4v"), fps, (1080, 1920))
+                              for f_i in range(frames_n):
+                                  pr = f_i / float(max(1, frames_n - 1))
+                                  if idx % 2 == 1:
+                                      pr = 1.0 - pr
+                                  xo = int(27 * pr)
+                                  yo = int(48 * pr)
+                                  writer.write(scale_up[yo:yo + 1920, xo:xo + 1080])
+                              writer.release()
+                              run_cmd([
+                                  "ffmpeg", "-y", "-i", raw_mp4,
+                                  "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+                                  sc_mp4
+                              ], check=False)
+                              if get_duration(sc_mp4) >= 2.5:
+                                  scenes.append(sc_mp4)
+
+                      browser.close()
+              except Exception as e:
+                  print(f"  -> Asset scene builder note: {e}")
+
+              return scenes
+
+          def build_face_tracked_hd_visual_track(source_clip, all_clips, campaign, ai_plan, target_duration, camp_dir):
+              seg_files = []
               seg_len = 3.6
               cur_t = 0.0
               seg_idx = 0
-              seg_files = []
-              src_dur = get_duration(source_clip)
 
-              while cur_t < target_duration and seg_idx < 18:
-                  this_dur = min(seg_len, target_duration - cur_t)
-                  if this_dur < 0.6:
-                      break
-                  read_t = cur_t % max(3.0, src_dur - this_dur)
-                  seg_out = os.path.join(camp_dir, f"hd_seg_{seg_idx:03d}.mp4")
-                  is_zoom_beat = (seg_idx % 2 == 1)
+              if source_clip and get_duration(source_clip) >= 6.0:
+                  src_w, src_h = get_video_dimensions(source_clip)
+                  face_x_ratio = detect_speaker_face_center_ratio(source_clip)
+                  src_dur = get_duration(source_clip)
+                  print(f"  [HD Zoom & Quality Engine] Source={src_w}x{src_h} | FaceCenter={face_x_ratio:.2f} | Lanczos + Unsharp Mastering...")
 
-                  if src_h >= src_w:
-                      # الحالة 1: الفيديو الأصلي عمودي (9:16)
-                      # نحافظ على الكادر الكامل في اللقطة العادية (1.0x)، وفي لقطة الزوم نكبر بنسبة 5% فقط (1.05x) مع التركيز على وجه المتحدث!
-                      if not is_zoom_beat:
-                          vf_chain = (
-                              "scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,"
-                              "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#07090e,"
-                              "unsharp=5:5:0.75:3:3:0.35,"
-                              "eq=contrast=1.04:saturation=1.07,fps=30,format=yuv420p"
-                          )
+                  while cur_t < target_duration and seg_idx < 16:
+                      this_dur = min(seg_len, target_duration - cur_t)
+                      if this_dur < 0.6:
+                          break
+                      read_t = cur_t % max(2.5, src_dur - this_dur)
+                      seg_out = os.path.join(camp_dir, f"hd_seg_{seg_idx:03d}.mp4")
+                      is_zoom_beat = (seg_idx % 2 == 1)
+
+                      if src_h >= src_w:
+                          if not is_zoom_beat:
+                              vf_chain = (
+                                  "scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,"
+                                  "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#07090e,"
+                                  "unsharp=5:5:0.75:3:3:0.35,"
+                                  "eq=contrast=1.04:saturation=1.07,fps=30,format=yuv420p"
+                              )
+                          else:
+                              scaled_w, scaled_h = 1134, 2016
+                              crop_x = int((scaled_w - 1080) * face_x_ratio)
+                              crop_y = int((scaled_h - 1920) * 0.38)
+                              vf_chain = (
+                                  f"scale={scaled_w}:{scaled_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                                  f"crop=1080:1920:{crop_x}:{crop_y},"
+                                  "unsharp=5:5:0.80:3:3:0.40,"
+                                  "eq=contrast=1.05:saturation=1.09,fps=30,format=yuv420p"
+                              )
                       else:
-                          # زوم ناعم 5% ممركز على إحداثيات وجه المتحدث المكتشف بـ OpenCV
-                          scaled_w = 1134
-                          scaled_h = 2016
-                          crop_x = int((scaled_w - 1080) * face_x_ratio)
-                          crop_y = int((scaled_h - 1920) * 0.38)
+                          zoom_factor = 1.06 if is_zoom_beat else 1.00
+                          fg_h = int(1120 * zoom_factor)
+                          aspect = float(src_w) / float(max(1, src_h))
+                          fg_w = max(1080, int(fg_h * aspect))
+                          crop_x = int(max(0, (fg_w - 1020) * face_x_ratio))
+                          crop_y = int(max(0, (fg_h - 1080) * 0.35))
+
                           vf_chain = (
-                              f"scale={scaled_w}:{scaled_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                              f"crop=1080:1920:{crop_x}:{crop_y},"
+                              "split[bg][fg];"
+                              "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+                              "crop=1080:1920,boxblur=38:6,eq=brightness=-0.22:contrast=1.05[bg_out];"
+                              f"[fg]scale={fg_w}:{fg_h}:flags=lanczos,"
+                              f"crop=1020:1080:{crop_x}:{crop_y},"
                               "unsharp=5:5:0.80:3:3:0.40,"
-                              "eq=contrast=1.05:saturation=1.09,fps=30,format=yuv420p"
+                              "eq=contrast=1.05:saturation=1.08,"
+                              "pad=1032:1092:6:6:color=#00e676[fg_framed];"
+                              "[bg_out][fg_framed]overlay=(W-w)/2:370,fps=30,format=yuv420p"
                           )
-                  else:
-                      # الحالة 2: الفيديو الأصلي أفقي (16:9)
-                      # بدلاً من تكبيره بجنون وتشويه جودته وقص نصف الوجه، نصنع كادر سينمائي (1080x1180) ممركز على وجه المتحدث فوق خلفية زجاجية مضببة!
-                      zoom_factor = 1.06 if is_zoom_beat else 1.00
-                      fg_h = int(1120 * zoom_factor)
-                      # حساب العرض المناسب مع الحفاظ على نسبة العرض للأصل
-                      aspect = float(src_w) / float(max(1, src_h))
-                      fg_w = max(1080, int(fg_h * aspect))
-                      crop_x = int(max(0, (fg_w - 1020) * face_x_ratio))
-                      crop_y = int(max(0, (fg_h - 1080) * 0.35))
 
-                      vf_chain = (
-                          "split[bg][fg];"
-                          "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-                          "crop=1080:1920,boxblur=38:6,eq=brightness=-0.22:contrast=1.05[bg_out];"
-                          f"[fg]scale={fg_w}:{fg_h}:flags=lanczos,"
-                          f"crop=1020:1080:{crop_x}:{crop_y},"
-                          "unsharp=5:5:0.80:3:3:0.40,"
-                          "eq=contrast=1.05:saturation=1.08,"
-                          "pad=1032:1092:6:6:color=#00e676[fg_framed];"
-                          "[bg_out][fg_framed]overlay=(W-w)/2:370,fps=30,format=yuv420p"
-                      )
+                      res = run_cmd([
+                          "ffmpeg", "-y", "-ss", f"{read_t:.2f}", "-i", source_clip,
+                          "-t", f"{this_dur:.2f}", "-an",
+                          "-vf", vf_chain,
+                          "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+                          seg_out
+                      ], check=False)
 
-                  res = run_cmd([
-                      "ffmpeg", "-y", "-ss", f"{read_t:.2f}", "-i", source_clip,
-                      "-t", f"{this_dur:.2f}", "-an",
-                      "-vf", vf_chain,
-                      "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                      seg_out
-                  ], check=False)
+                      if res.returncode == 0 and get_duration(seg_out) >= 0.5:
+                          seg_files.append(seg_out)
+                          cur_t += get_duration(seg_out)
+                      seg_idx += 1
 
-                  if res.returncode == 0 and get_duration(seg_out) >= 0.5:
-                      seg_files.append(seg_out)
-                  cur_t += this_dur
-                  seg_idx += 1
+              # دمج أو استكمال المسار البصري بمشاهد ملفات الحملة الحقيقية عالية الدقة
+              if cur_t < (target_duration - 1.0):
+                  asset_scenes = generate_campaign_asset_showcase_scenes(campaign, ai_plan, camp_dir)
+                  if asset_scenes:
+                      combined = []
+                      max_l = max(len(seg_files), len(asset_scenes))
+                      for i in range(max_l):
+                          if i < len(seg_files):
+                              combined.append(seg_files[i])
+                          if i < len(asset_scenes):
+                              combined.append(asset_scenes[i])
+                      seg_files = []
+                      acc = 0.0
+                      k = 0
+                      while acc < (target_duration + 2.0) and k < 24:
+                          c = combined[k % len(combined)]
+                          seg_files.append(c)
+                          acc += get_duration(c)
+                          k += 1
 
               concat_txt = os.path.join(camp_dir, "hd_concat.txt")
               with open(concat_txt, "w", encoding="utf-8") as f:
@@ -923,142 +1171,7 @@ jobs:
               return framed_visual
 
           # -------------------------------------------------------------------------
-          # المحرك 4: العقل الذكي (GitHub Models GPT-4o + Pollinations) لتوليد العنوان وأوصاف المنصات
-          # -------------------------------------------------------------------------
-          def extract_json_object(raw_text):
-              if not raw_text:
-                  return None
-              cleaned = re.sub(r"^```(?:json)?|```$", "", str(raw_text).strip(), flags=re.MULTILINE).strip()
-              s_i = cleaned.find("{")
-              e_i = cleaned.rfind("}")
-              if s_i != -1 and e_i != -1 and e_i > s_i:
-                  return json.loads(cleaned[s_i:e_i + 1])
-              return None
-
-          def call_llm_brain(prompt_text):
-              gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
-              if gh_token:
-                  for ep, m_id in [
-                      ("https://models.inference.ai.azure.com/chat/completions", "gpt-4o"),
-                      ("https://models.github.ai/inference/chat/completions", "openai/gpt-4o")
-                  ]:
-                      try:
-                          r = requests.post(
-                              ep,
-                              headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
-                              json={
-                                  "model": m_id,
-                                  "messages": [
-                                      {"role": "system", "content": "You are an expert viral video editor for ContentRewards.com. Output ONLY valid JSON."},
-                                      {"role": "user", "content": prompt_text}
-                                  ],
-                                  "temperature": 0.3
-                              },
-                              timeout=20
-                          )
-                          if r.status_code == 200:
-                              parsed = extract_json_object(r.json()["choices"][0]["message"]["content"])
-                              if parsed:
-                                  print(f"  -> [AI Brain] Generated packaging via GitHub Models ({m_id})!")
-                                  return parsed
-                      except Exception:
-                          pass
-
-              try:
-                  r = requests.post(
-                      "https://text.pollinations.ai/openai",
-                      json={
-                          "model": "openai",
-                          "messages": [
-                              {"role": "system", "content": "Output ONLY valid JSON."},
-                              {"role": "user", "content": prompt_text}
-                          ],
-                          "temperature": 0.3
-                      },
-                      timeout=20
-                  )
-                  if r.status_code == 200:
-                      body_s = r.text
-                      try:
-                          jr = r.json()
-                          if "choices" in jr:
-                              body_s = jr["choices"][0]["message"]["content"]
-                      except Exception:
-                          pass
-                      parsed = extract_json_object(body_s)
-                      if parsed:
-                          print("  -> [AI Brain] Generated packaging via Pollinations OpenAI!")
-                          return parsed
-              except Exception:
-                  pass
-
-              return None
-
-          def generate_viral_packaging(campaign, transcript_text):
-              c_name = campaign["exact_search_name"]
-              creator = campaign["creator_brand"]
-              allowed = campaign["allowed_platforms"]
-              mentions = " ".join(campaign.get("required_mentions", []))
-              req_tags = " ".join(campaign.get("required_hashtags", []))
-              rules_str = "\n".join(campaign.get("campaign_rules", []))
-              default_hook = campaign.get("default_hook", f"WATCH WHAT {creator.upper()} SAID")
-
-              prompt = f"""You are packaging a viral short-form clip for the ContentRewards.com campaign '{c_name}' (Creator: '{creator}').
-          Clip Spoken Transcript:
-          {transcript_text[:1200] if transcript_text else f'Viral highlight from {creator}'}
-
-          Campaign Rules:
-          {rules_str}
-          Allowed Platforms: {', '.join(allowed)}
-          Required Mentions: {mentions}
-          Required Hashtags: {req_tags}
-
-          Return ONLY valid JSON:
-          {{
-            "hook_headline": "PUNCHY 4-TO-6 WORD VIRAL HOOK BASED ON THE TRANSCRIPT (COMPLETE WORDS ONLY)",
-            "creator_pill": "{creator.upper()} • {campaign['cpm_display'].split('(')[0].strip()}",
-            "youtube_title": "Viral YouTube Shorts title with {mentions} and {req_tags}",
-            "youtube_description": "Complete YouTube Shorts description obeying all campaign rules",
-            "tiktok_caption": "Complete TikTok caption obeying all campaign rules, {mentions}, and {req_tags}",
-            "instagram_caption": "Complete Instagram Reels caption obeying all campaign rules, {mentions}, and {req_tags}"
-          }}"""
-
-              ai_data = call_llm_brain(prompt)
-              if not ai_data or not isinstance(ai_data, dict):
-                  ai_data = {}
-
-              hook = strip_emojis_and_clean(ai_data.get("hook_headline", "")) or default_hook
-              words_h = hook.upper().split()
-              safe_hook = []
-              cur_l = 0
-              for wh in words_h:
-                  if cur_l + len(wh) + 1 <= 36:
-                      safe_hook.append(wh)
-                      cur_l += len(wh) + 1
-                  else:
-                      break
-              ai_data["hook_headline"] = " ".join(safe_hook) if safe_hook else default_hook[:34]
-              ai_data["creator_pill"] = f"{creator.upper()} • {campaign['cpm_display'].split('(')[0].strip()}"
-
-              if not ai_data.get("youtube_title"):
-                  ai_data["youtube_title"] = f"{ai_data['hook_headline']} 🤯 {mentions} {req_tags} #shorts"
-              if not ai_data.get("youtube_description"):
-                  ai_data["youtube_description"] = (
-                      f"{ai_data['hook_headline']} 🚨\n\nClip from {creator} ({c_name}).\n"
-                      f"Credit: {mentions}\n\nFollow {BRAND_HANDLE} for daily viral clips!\n\n{req_tags} #shorts #viral"
-                  )
-              if not ai_data.get("tiktok_caption"):
-                  ai_data["tiktok_caption"] = f"{ai_data['hook_headline']} 🔥 ({creator}) {mentions} | Follow {BRAND_HANDLE} for more! {req_tags} #fyp #viral"
-              if not ai_data.get("instagram_caption"):
-                  ai_data["instagram_caption"] = (
-                      f"{ai_data['hook_headline']} ⚡\n.\nFeaturing {creator} {mentions}\n"
-                      f"Follow {BRAND_HANDLE} for daily high-retention clips.\n.\n{req_tags} #reels #viralreels"
-                  )
-
-              return ai_data
-
-          # -------------------------------------------------------------------------
-          # المحرك 5: واجهة HTML5 الشفافة + ترجمة OpusClip النابضة + الدمج النهائي بترميز CRF 18 HD
+          # المحرك 5: واجهة HTML5 الشفافة + ترجمة OpusClip + إخراج الفيديو وحقيبة النشر الكاملة
           # -------------------------------------------------------------------------
           def render_transparent_html5_header_overlay(hook_headline, creator_pill, camp_dir):
               overlay_png = os.path.join(camp_dir, "header_overlay.png")
@@ -1079,7 +1192,7 @@ jobs:
                 }}
                 .top-gradient {{
                   position: absolute; top: 0; left: 0; right: 0; height: 320px;
-                  background: linear-gradient(180deg, rgba(0,0,0,0.80) 0%, rgba(0,0,0,0.40) 60%, rgba(0,0,0,0.0) 100%);
+                  background: linear-gradient(180deg, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0.42) 60%, rgba(0,0,0,0.0) 100%);
                 }}
                 .bottom-gradient {{
                   position: absolute; bottom: 0; left: 0; right: 0; height: 460px;
@@ -1090,7 +1203,7 @@ jobs:
                   display: flex; flex-direction: column; align-items: center; gap: 12px;
                 }}
                 .creator-badge {{
-                  background: rgba(12, 18, 30, 0.92);
+                  background: rgba(12, 18, 30, 0.94);
                   border: 2px solid #00e676;
                   color: #00e676;
                   padding: 6px 22px;
@@ -1212,20 +1325,22 @@ jobs:
               voices = ["fr-FR-HenriNeural", "fr-FR-RemyMultilingualNeural"] if is_french else ["en-US-AndrewMultilingualNeural", "en-US-BrianMultilingualNeural"]
               for vn in voices:
                   try:
+                      if os.path.exists(raw_mp3):
+                          os.remove(raw_mp3)
                       asyncio.run(run_edge_tts_safe(script_text, vn, raw_mp3))
                       if os.path.exists(raw_mp3) and os.path.getsize(raw_mp3) > 8000:
                           return raw_mp3
                   except Exception:
-                      pass
+                      time.sleep(0.8)
               tts = gTTS(text=script_text, lang="fr" if is_french else "en", slow=False)
               tts.save(raw_mp3)
               return raw_mp3
 
-          def master_final_clipping_video(best_clip, words_timed, campaign, ai_data, whisper_model, index_num, camp_dir):
+          def master_final_clipping_video(best_clip, words_timed, all_clips, campaign, ai_plan, whisper_model, index_num, camp_dir):
               master_wav = os.path.join(camp_dir, "master_44k.wav")
               is_french = "français" in campaign["exact_search_name"].lower()
 
-              if len(words_timed) >= 18:
+              if best_clip and len(words_timed) >= 20:
                   print(f"  -> Mastering 100% Authentic Creator Audio ({len(words_timed)} words synced)...")
                   run_cmd([
                       "ffmpeg", "-y", "-i", best_clip, "-vn",
@@ -1233,11 +1348,11 @@ jobs:
                       "-ar", "44100", "-ac", "2", "-acodec", "pcm_s16le",
                       master_wav
                   ])
-                  duration = min(46.0, max(15.0, get_duration(master_wav)))
+                  duration = min(38.0, max(16.0, get_duration(master_wav)))
               else:
-                  print("  -> Clip is gameplay/visual-focused; adding studio voiceover commentary...")
-                  fb_script = strip_emojis_and_clean(campaign.get("fallback_script", ""))
-                  raw_mp3 = synthesize_backup_voice(fb_script, is_french, camp_dir)
+                  print("  -> Synthesizing tailored studio voiceover explaining what the campaign owner promotes...")
+                  vo_script = strip_emojis_and_clean(ai_plan.get("voiceover_script", ""))
+                  raw_mp3 = synthesize_backup_voice(vo_script, is_french, camp_dir)
                   w_16k = os.path.join(camp_dir, "fb_16k.wav")
                   run_cmd([
                       "ffmpeg", "-y", "-i", raw_mp3,
@@ -1258,12 +1373,18 @@ jobs:
                           for w in seg.words:
                               tok = strip_emojis_and_clean(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
                               if tok:
-                                  words_timed.append({"word": tok, "start": w.start, "end": w.end})
-                  duration = min(46.0, max(15.0, get_duration(master_wav)))
+                                  if should_merge_token(tok) and words_timed:
+                                      words_timed[-1]["word"] += tok
+                                      words_timed[-1]["end"] = w.end
+                                  else:
+                                      words_timed.append({"word": tok, "start": w.start, "end": w.end})
+                  duration = min(38.0, max(18.0, get_duration(master_wav)))
 
-              framed_visual = build_face_tracked_hd_visual_track(best_clip, duration, camp_dir)
+              framed_visual = build_face_tracked_hd_visual_track(
+                  best_clip, all_clips, campaign, ai_plan, duration, camp_dir
+              )
               overlay_png = render_transparent_html5_header_overlay(
-                  ai_data["hook_headline"], ai_data["creator_pill"], camp_dir
+                  ai_plan["hook_headline"], ai_plan["creator_pill"], camp_dir
               )
 
               ass_path = os.path.join(camp_dir, "opus_subs.ass")
@@ -1297,12 +1418,13 @@ jobs:
 
               return final_mp4, promo_txt, duration
 
-          def write_content_rewards_submission_kit(promo_path, campaign, ai_data, duration):
+          def write_content_rewards_submission_kit(promo_path, campaign, ai_plan, duration):
               exact_name = campaign["exact_search_name"]
-              creator = campaign["creator_brand"]
+              subject = campaign["search_subject"]
               allowed = [p.lower() for p in campaign["allowed_platforms"]]
               mentions = " ".join(campaign.get("required_mentions", []))
               hashtags = " ".join(campaign.get("required_hashtags", []))
+              files_list = campaign.get("discovered_files", [])
 
               allowed_ar = []
               if "tiktok" in allowed:
@@ -1319,14 +1441,29 @@ jobs:
 
               lines = [
                   "================================================================================",
-                  f"💰 CONTENTREWARDS.COM OFFICIAL CLIPPING SUBMISSION KIT - {BRAND_HANDLE}",
+                  f"💰 CONTENTREWARDS.COM DEEP CAMPAIGN & FILES REPORT - {BRAND_HANDLE}",
                   "================================================================================",
                   f"🔍 Exact Campaign Name (انسخ هذا الاسم حرفياً وابحث عنه في contentrewards.com):",
                   f"   👉 {exact_name}",
-                  f"👤 Creator / Brand Name : {creator}",
+                  f"🎯 Core Subject / Brand : {subject}",
+                  f"🌐 Campaign Page URL    : {campaign.get('campaign_url', 'https://contentrewards.com')}",
                   f"💵 Payout Rate ($/1K)   : {campaign['cpm_display']}",
                   f"📊 Campaign Budget      : {campaign['budget_display']}",
-                  f"⏱️ Generated Clip Length: {duration:.1f} Seconds (1080x1920 Face-Tracked HD Edit)",
+                  f"⏱️ Generated Clip Length: {duration:.1f} Seconds (1080x1920 Face-Tracked HD)",
+                  "================================================================================",
+                  "🔎 ما يروج له صاحب الحملة بالتدقيق (What the Campaign Owner Promotes):",
+                  f"   • {ai_plan.get('what_owner_is_promoting_ar', '')}",
+                  f"   • Summary: {campaign.get('what_owner_promotes', '')}",
+                  "================================================================================",
+                  "📂 الملفات والروابط المرجعية المستخرجة من الحملة (Owner's Reference Files & Briefs):"
+              ]
+              if files_list:
+                  for f_item in files_list[:6]:
+                      lines.append(f"   📄 {f_item}")
+              else:
+                  lines.append("   📄 الملفات المرجعية مدمجة داخل تبويب Documents de référence في صفحة الحملة بعد الضغط على Rejoindre.")
+
+              lines += [
                   "================================================================================",
                   "📱 ALLOWED PLATFORMS FOR THIS CAMPAIGN (المنصات التي يقبلها صاحب الحملة):",
                   f"   ✅ المسموح للنشر والربح : {' | '.join(allowed_ar)}",
@@ -1338,7 +1475,7 @@ jobs:
                   "================================================================================",
                   "📋 CAMPAIGN RULES & REQUIREMENTS (شروط صاحب الحملة لقبول الفيديو):",
               ]
-              for r_line in campaign.get("campaign_rules", []):
+              for r_line in campaign.get("campaign_rules", [])[:8]:
                   lines.append(f"   • {r_line}")
               lines.append(f"   • Required Mentions : {mentions}")
               lines.append(f"   • Required Hashtags : {hashtags}")
@@ -1349,8 +1486,8 @@ jobs:
                   lines += [
                       "⬛ [TIKTOK - مطلوب ومقبول في هذه الحملة ✅]:",
                       "--------------------------------------------------------------------------------",
-                      "📝 TIKTOK CAPTION (انسخ هذا الوصف كما هو عند النشر في تيك توك):",
-                      f"{ai_data.get('tiktok_caption', '')}",
+                      "📝 TIKTOK CAPTION:",
+                      f"{ai_plan.get('tiktok_caption', '')}",
                       ""
                   ]
               else:
@@ -1363,8 +1500,8 @@ jobs:
                   lines += [
                       "🟪 [INSTAGRAM REELS - مطلوب ومقبول في هذه الحملة ✅]:",
                       "--------------------------------------------------------------------------------",
-                      "📝 INSTAGRAM REELS CAPTION (انسخ هذا الوصف عند النشر في إنستغرام ريلز):",
-                      f"{ai_data.get('instagram_caption', '')}",
+                      "📝 INSTAGRAM REELS CAPTION:",
+                      f"{ai_plan.get('instagram_caption', '')}",
                       ""
                   ]
               else:
@@ -1378,10 +1515,10 @@ jobs:
                       "🟥 [YOUTUBE SHORTS - مطلوب ومقبول في هذه الحملة ✅]:",
                       "--------------------------------------------------------------------------------",
                       "📌 YOUTUBE SHORTS TITLE:",
-                      f"{ai_data.get('youtube_title', '')}",
+                      f"{ai_plan.get('youtube_title', '')}",
                       "",
                       "📝 YOUTUBE SHORTS DESCRIPTION:",
-                      f"{ai_data.get('youtube_description', '')}",
+                      f"{ai_plan.get('youtube_description', '')}",
                       ""
                   ]
               else:
@@ -1407,54 +1544,47 @@ jobs:
               print("Loading Faster-Whisper CPU model for speech recognition & word alignment...")
               whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
 
-              ranked_queue = build_ranked_campaign_queue()
+              top_campaigns = discover_and_inspect_top_campaigns()
               success_count = 0
 
-              # يفحص الطابور بالترتيب ويتخطى تلقائياً أي حملة لا يتوفر لها فيديو HD موثق حتى ينتج فيديوهين كاملين!
-              for cand_idx, camp in enumerate(ranked_queue, start=1):
+              for cand_idx, camp in enumerate(top_campaigns, start=1):
                   if success_count >= 2:
                       break
 
                   c_name = camp["exact_search_name"]
                   print(f"\n=======================================================")
-                  print(f"🚀 TRYING CAMPAIGN CANDIDATE #{cand_idx}: {c_name} ({camp['cpm_display']})")
+                  print(f"🚀 PROCESSING CAMPAIGN #{cand_idx}: {c_name} ({camp['cpm_display']})")
                   print(f"=======================================================")
-                  camp_dir = os.path.join(WORK_DIR, f"cr_cand_{cand_idx}")
+                  camp_dir = os.path.join(WORK_DIR, f"cr_build_{cand_idx}")
                   os.makedirs(camp_dir, exist_ok=True)
 
                   try:
-                      inspect_external_brief_if_present(camp)
-
-                      best_clip, words_timed, transcript_str, all_clips = harvest_hd_creator_clip(
+                      best_clip, words_timed, transcript_str, all_clips = harvest_campaign_media(
                           camp, whisper_model, camp_dir
                       )
 
-                      if not best_clip or get_duration(best_clip) < 12.0:
-                          print(f"  ⚠️ Auto-Skip: Could not verify HD footage for '{c_name}', moving to next campaign in queue...")
-                          continue
-
-                      ai_data = generate_viral_packaging(camp, transcript_str)
+                      ai_plan = analyze_campaign_promotion_and_build_plan(camp, transcript_str)
 
                       target_slot = success_count + 1
                       final_mp4, promo_txt, duration = master_final_clipping_video(
-                          best_clip, words_timed, camp, ai_data, whisper_model, target_slot, camp_dir
+                          best_clip, words_timed, all_clips, camp, ai_plan, whisper_model, target_slot, camp_dir
                       )
 
-                      write_content_rewards_submission_kit(promo_txt, camp, ai_data, duration)
+                      write_content_rewards_submission_kit(promo_txt, camp, ai_plan, duration)
 
                       if get_duration(final_mp4) >= 12.0:
                           success_count += 1
                           print(f"✅ SUCCESS [{success_count}/2]: Generated HD Clip {final_mp4} ({duration:.1f}s) for '{c_name}'")
                   except Exception as e:
-                      print(f"  ⚠️ Auto-Skip Error on '{c_name}': {e} -> trying next campaign...")
+                      print(f"  ⚠️ Error on '{c_name}': {e} -> moving to next campaign...")
 
               shutil.rmtree(WORK_DIR, ignore_errors=True)
 
               if success_count == 0:
-                  print("CRITICAL ERROR: 0 clips were generated after checking full queue!")
+                  print("CRITICAL ERROR: 0 clips were generated!")
                   sys.exit(1)
 
-              print(f"\n🎉 OpenSource HD Clipper & Face-Tracking Studio finished! Generated {success_count}/2 campaign videos.")
+              print(f"\n🎉 Deep Campaign Files Inspector & HD Clipper finished! Generated {success_count}/2 campaign videos.")
 
           if __name__ == "__main__":
               main()
@@ -1467,5 +1597,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "ContentRewards Clipper Bot"
           git add -A Ready_To_Publish/ Campaign_Links/
-          git diff --staged --quiet || git commit -m "Build HD face-tracked ContentRewards clips with auto-skip queue"
+          git diff --staged --quiet || git commit -m "Deep campaign page & files inspection with HD face-tracked clipping"
           git push

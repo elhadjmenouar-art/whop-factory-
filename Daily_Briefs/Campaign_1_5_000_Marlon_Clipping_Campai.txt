@@ -1,0 +1,14 @@
+================================================================================
+🎯 CAMPAIGN #1 BRIEF FILE (ملف الحملة رقم 1)
+================================================================================
+CAMPAIGN_NAME: $5,000 Marlon Clipping Campaign
+CREATOR_BRAND: Marlon
+PAYOUT_RATE: $3.00 / 1K Views
+BUDGET_STATUS: $2,078 / $5,000 (58% Budget Remaining ✅)
+ALLOWED_PLATFORMS: INSTAGRAM, TIKTOK
+DIRECT_URL: https://contentrewards.com
+================================================================================
+👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
+روابط YouTube، روابط Notion، ونص الشروط Consignes) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+

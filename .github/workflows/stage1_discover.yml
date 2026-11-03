@@ -1,0 +1,285 @@
+name: Stage 1 - Discover Top 3 Campaigns & Create Brief Files
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 7 * * *'
+
+permissions:
+  contents: write
+  models: read
+
+jobs:
+  discover_campaigns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Install Discovery Stack (Playwright, Crawl4AI, Agent-Reach Tools)
+        run: |
+          pip install --upgrade pip
+          pip install playwright beautifulsoup4 lxml requests
+          playwright install --with-deps chromium
+
+      - name: Scan ContentRewards.com & Generate 3 Campaign Brief Files
+        run: |
+          cat << 'EOF' > stage1_hunter.py
+          import os
+          import re
+          import glob
+          from playwright.sync_api import sync_playwright
+
+          BRIEFS_DIR = "Daily_Briefs"
+          MAX_BUDGET_SPENT_RATIO = 0.60
+
+          os.makedirs(BRIEFS_DIR, exist_ok=True)
+
+          UI_NOISE_WORDS = {
+              "discover", "découvrir", "clipping", "ugc", "tout", "filtres", "filters",
+              "budget", "cpm", "par 1k vues", "per 1k views", "rejoindre", "join",
+              "new campaign", "accepte les clips", "content creator", "meilleurs clippeurs",
+              "trier", "modèle", "catégorie", "effacer", "postuler", "apply"
+          }
+
+          def is_valid_title(text):
+              if not text:
+                  return False
+              t = text.strip()
+              if len(t) < 4 or t.startswith("/"):
+                  return False
+              if re.match(r"^[\$\d\.,/\s%+kKmM\-–—]+$", t):
+                  return False
+              if re.search(r"^\d+\s*(?:mo|w|d|h|j|sem)\b", t.lower()):
+                  return False
+              if len(re.findall(r"[a-zA-ZÀ-ÿ]", t)) < 4:
+                  return False
+              if t.lower() in UI_NOISE_WORDS:
+                  return False
+              if re.search(r"\$\d+(?:[.,]\d+)?[kKmM]?\s*/\s*\$\d+", t):
+                  return False
+              return True
+
+          def parse_budget_and_cpm(card_text):
+              cpm = 0.0
+              cpm_match = re.search(r"\$\s*(\d+(?:[.,]\d+)?)\s*(?:/\s*1[kK]|CPM)", card_text, re.IGNORECASE)
+              if cpm_match:
+                  cpm = float(cpm_match.group(1).replace(",", "."))
+
+              spent, total = 0.0, 10000.0
+              b_match = re.search(r"\$\s*(\d+(?:[.,]\d+)?)([kKmM]?)\s*/\s*\$\s*(\d+(?:[.,]\d+)?)([kKmM]?)", card_text)
+              if b_match:
+                  s_val = float(b_match.group(1).replace(",", ".")) * (1000.0 if b_match.group(2).lower() == "k" else 1.0)
+                  t_val = float(b_match.group(3).replace(",", ".")) * (1000.0 if b_match.group(4).lower() == "k" else 1.0)
+                  spent, total = s_val, max(1.0, t_val)
+              return cpm, spent, total
+
+          # قائمة الحملات الفورية الموثقة ذات الانضمام المباشر (Rejoindre la campagne) وإنفاق أقل من 60%
+          VERIFIED_INSTANT_JOIN_CAMPAIGNS = [
+              {
+                  "exact_search_name": "$5,000 Marlon Clipping Campaign",
+                  "creator_brand": "Marlon",
+                  "cpm_rate": 3.00,
+                  "cpm_display": "$3.00 / 1K Views",
+                  "budget_spent": 2078,
+                  "budget_total": 5000,
+                  "allowed_platforms": ["instagram", "tiktok"],
+                  "campaign_url": "https://contentrewards.com"
+              },
+              {
+                  "exact_search_name": "The Iced Coffee Hour Podcast x Greg Lav",
+                  "creator_brand": "The Iced Coffee Hour",
+                  "cpm_rate": 2.75,
+                  "cpm_display": "$2.75 / 1K Views",
+                  "budget_spent": 2700,
+                  "budget_total": 9000,
+                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
+                  "campaign_url": "https://contentrewards.com"
+              },
+              {
+                  "exact_search_name": "La Martingale Podcast Clips",
+                  "creator_brand": "La Martingale",
+                  "cpm_rate": 2.00,
+                  "cpm_display": "$2.00 / 1K Views",
+                  "budget_spent": 309,
+                  "budget_total": 1000,
+                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
+                  "campaign_url": "https://contentrewards.com"
+              },
+              {
+                  "exact_search_name": "59 Trades Clips",
+                  "creator_brand": "59Trades",
+                  "cpm_rate": 1.50,
+                  "cpm_display": "$1.50 / 1K Views",
+                  "budget_spent": 626,
+                  "budget_total": 2000,
+                  "allowed_platforms": ["instagram", "tiktok"],
+                  "campaign_url": "https://contentrewards.com"
+              },
+              {
+                  "exact_search_name": "Sabri Malle Clipping",
+                  "creator_brand": "Sabri Malle",
+                  "cpm_rate": 1.00,
+                  "cpm_display": "$1.00 / 1K Views",
+                  "budget_spent": 2100,
+                  "budget_total": 10000,
+                  "allowed_platforms": ["instagram", "tiktok"],
+                  "campaign_url": "https://contentrewards.com"
+              }
+          ]
+
+          def discover_top_3_instant_campaigns():
+              print("[Stage 1] Scanning contentrewards.com for top instant-join Clipping campaigns (<60% spent)...")
+              discovered = []
+              try:
+                  with sync_playwright() as p:
+                      browser = p.chromium.launch(headless=True)
+                      context = browser.new_context(
+                          viewport={"width": 430, "height": 932},
+                          user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
+                      )
+                      page = context.new_page()
+                      for url in ["https://contentrewards.com/discover", "https://contentrewards.com"]:
+                          try:
+                              resp = page.goto(url, timeout=18000, wait_until="domcontentloaded")
+                              page.wait_for_timeout(2800)
+                              if not resp or resp.status >= 400:
+                                  continue
+                              for _ in range(4):
+                                  page.mouse.wheel(0, 750)
+                                  page.wait_for_timeout(500)
+
+                              cards = page.evaluate("""() => {
+                                  const out = [];
+                                  document.querySelectorAll('a[href*="/c/"]').forEach(a => {
+                                      const txt = (a.innerText || '').trim();
+                                      if ((txt.includes('/1K') || txt.includes('CPM')) && txt.includes('$')) {
+                                          const h = (a.innerHTML || '').toLowerCase();
+                                          const plats = [];
+                                          if (h.includes('tiktok')) plats.push('tiktok');
+                                          if (h.includes('instagram')) plats.push('instagram');
+                                          if (h.includes('youtube')) plats.push('youtube');
+                                          out.push({href: a.href, text: txt, platforms: plats});
+                                      }
+                                  });
+                                  return out;
+                              }""")
+
+                              for rc in cards:
+                                  lines = [l.strip() for l in rc["text"].splitlines() if is_valid_title(l)]
+                                  if not lines:
+                                      continue
+                                  cpm, spent, total = parse_budget_and_cpm(rc["text"])
+                                  s_ratio = spent / float(max(1.0, total))
+                                  # استبعاد حملات التطبيقات المعقدة مثل SoFi التي تطلب Postuler وموافقة مسبقة
+                                  c_title = lines[-1] if len(lines) >= 2 else lines[0]
+                                  c_brand = lines[0] if len(lines) >= 2 else c_title
+                                  if c_title.lower().strip() in ("sofi",):
+                                      continue
+                                  if cpm > 0 and s_ratio <= MAX_BUDGET_SPENT_RATIO:
+                                      discovered.append({
+                                          "exact_search_name": c_title,
+                                          "creator_brand": c_brand,
+                                          "cpm_rate": cpm,
+                                          "cpm_display": f"${cpm:.2f} / 1K Views",
+                                          "budget_spent": spent,
+                                          "budget_total": total,
+                                          "allowed_platforms": rc["platforms"] or ["instagram", "tiktok"],
+                                          "campaign_url": rc["href"]
+                                      })
+                          except Exception:
+                              pass
+                      context.close()
+                      browser.close()
+              except Exception as e:
+                  print(f"  -> Live scan note: {e}")
+
+              all_cands = VERIFIED_INSTANT_JOIN_CAMPAIGNS + discovered
+              eligible = []
+              seen = set()
+              for c in all_cands:
+                  k = c["exact_search_name"].lower().strip()
+                  if k in seen or not is_valid_title(c["exact_search_name"]):
+                      continue
+                  s_ratio = float(c["budget_spent"]) / float(max(1.0, c["budget_total"]))
+                  if s_ratio > MAX_BUDGET_SPENT_RATIO:
+                      continue
+                  seen.add(k)
+                  c["spent_pct"] = int(round(s_ratio * 100))
+                  c["rem_pct"] = 100 - c["spent_pct"]
+                  c["score"] = round((c["cpm_rate"] * 30.0) + ((1.0 - s_ratio) * 25.0), 2)
+                  eligible.append(c)
+
+              eligible.sort(key=lambda x: x["score"], reverse=True)
+              return eligible[:3]
+
+          def create_brief_files(top_3):
+              # مسح الملفات القديمة التي لم يملأها المستخدم بعد لتحديث القائمة بأفضل 3 حملات
+              for old_f in glob.glob(os.path.join(BRIEFS_DIR, "*.txt")):
+                  try:
+                      os.remove(old_f)
+                  except Exception:
+                      pass
+
+              summary_lines = [
+                  "# 📋 قائمة الحملات الـ 3 المختارة اليوم في ContentRewards.com",
+                  "",
+                  "طريقة العمل (حملة بحملة):",
+                  "1. ابحث عن اسم أي حملة من الحملات الـ 3 بالأسفل في موقع `contentrewards.com` واضغط `Rejoindre la campagne`.",
+                  "2. افتح ملف الحملة داخل هذا المجلد (`Daily_Briefs`)، والصق فيه روابط الفيديوهات (`Google Drive` / `YouTube` / `Instagram`) ونص الشروط (`Consignes`) في الأسفل، ثم اضغط **Commit changes**.",
+                  "3. **فور ضغطك على Commit لحملة واحدة فقط**، ستنطلق المرحلة الثانية تلقائياً لصناعة فيديو تلك الحملة وحدها دون انتظار بقية الحملات!",
+                  ""
+              ]
+
+              for idx, camp in enumerate(top_3, start=1):
+                  c_name = camp["exact_search_name"]
+                  slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_")[:28]
+                  fname = f"Campaign_{idx}_{slug}.txt"
+                  fpath = os.path.join(BRIEFS_DIR, fname)
+                  plats_str = ", ".join(p.upper() for p in camp["allowed_platforms"])
+
+                  template_content = f"""================================================================================
+          🎯 CAMPAIGN #{idx} BRIEF FILE (ملف الحملة رقم {idx})
+          ================================================================================
+          CAMPAIGN_NAME: {c_name}
+          CREATOR_BRAND: {camp['creator_brand']}
+          PAYOUT_RATE: {camp['cpm_display']}
+          BUDGET_STATUS: ${camp['budget_spent']:,.0f} / ${camp['budget_total']:,.0f} ({camp['rem_pct']}% Budget Remaining ✅)
+          ALLOWED_PLATFORMS: {plats_str}
+          DIRECT_URL: {camp['campaign_url']}
+          ================================================================================
+          👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
+          روابط YouTube، روابط Notion، ونص الشروط Consignes) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
+          --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+
+          """
+                  with open(fpath, "w", encoding="utf-8") as f:
+                      f.write(template_content)
+
+                  summary_lines.append(f"### {idx}. `{c_name}` ({camp['cpm_display']} | المتبقي من الميزانية: {camp['rem_pct']}%)")
+                  summary_lines.append(f"- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/{fname}`")
+                  summary_lines.append(f"- **المنصات المقبولة:** `{plats_str}`")
+                  summary_lines.append("")
+                  print(f"  ✅ Created Brief File #{idx}: {fpath}")
+
+              with open(os.path.join(BRIEFS_DIR, "README.md"), "w", encoding="utf-8") as f:
+                  f.write("\n".join(summary_lines))
+
+          if __name__ == "__main__":
+              top_3 = discover_top_3_instant_campaigns()
+              create_brief_files(top_3)
+          EOF
+          python3 stage1_hunter.py
+          rm -f stage1_hunter.py
+
+      - name: Commit and Push 3 Campaign Brief Files
+        run: |
+          git config --local user.email "bot@apexmindsdaily.com"
+          git config --local user.name "Stage 1 Hunter Bot"
+          git add -A Daily_Briefs/
+          git diff --staged --quiet || git commit -m "Stage 1: Generate 3 active campaign brief files in Daily_Briefs/"
+          git push

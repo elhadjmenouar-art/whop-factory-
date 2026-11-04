@@ -1,4 +1,4 @@
-name: Stage 2 - Instant Single-Campaign Video Studio (OpenMontage + Auto-Unlocker)
+name: Stage 2 - Instant Single-Campaign Video Studio (OpenMontage 2D FaceTrack + Multi-Theme)
 
 on:
   push:
@@ -37,7 +37,7 @@ jobs:
           git clone --depth 1 https://github.com/calesthio/OpenMontage.git /tmp/OpenMontage || true
           git clone --depth 1 https://github.com/Panniantong/Agent-Reach.git /tmp/Agent-Reach || true
 
-      - name: Auto-Unlock Campaign Hub, Read Docs & Build Compliant HD Clip
+      - name: Auto-Unlock Campaign Hub, Read Docs & Build 2D Face-Tracked HD Clip
         run: |
           cat << 'EOF' > stage2_builder.py
           import os
@@ -49,14 +49,13 @@ jobs:
           import wave
           import html
           import shutil
+          import hashlib
           import asyncio
           import subprocess
           import requests
           import cv2
           import numpy as np
           from datetime import datetime
-          import edge_tts
-          from gtts import gTTS
           from faster_whisper import WhisperModel
           from playwright.sync_api import sync_playwright
 
@@ -132,7 +131,96 @@ jobs:
               return re.sub(r"\s+", " ", cleaned).strip()
 
           # -------------------------------------------------------------------------
-          # 1. قراءة ملف الحملة الذي عدله المستخدم واستخراج الروابط وكلمات السر
+          # محرك القوالب البصرية الـ 5 المتغيرة (5 Dynamic Studio Visual Themes)
+          # يمنع تكرار نفس شكل الفيديو والألوان والإطارات بين الحملات المختلفة
+          # -------------------------------------------------------------------------
+          STUDIO_VISUAL_THEMES = {
+              "luxury_gold": {
+                  "name": "Luxury Gold & Obsidian",
+                  "badge_bg": "rgba(18, 15, 10, 0.92)",
+                  "badge_border": "#FFD700",
+                  "badge_text": "#FFD700",
+                  "hook_bg": "linear-gradient(135deg, rgba(20, 18, 14, 0.96), rgba(38, 30, 18, 0.96))",
+                  "hook_text": "#FFFFFF",
+                  "hook_border": "#FFD700",
+                  "frame_hex": "#FFD700",
+                  "bar_ffmpeg": "0xFFD700",
+                  "ass_active_bgr": "&H0000D7FF&",  # Gold in ASS BGR
+                  "framed_box": True
+              },
+              "podcast_cyan": {
+                  "name": "Podcast Neon Cyan & Slate",
+                  "badge_bg": "rgba(10, 20, 32, 0.92)",
+                  "badge_border": "#00E5FF",
+                  "badge_text": "#00E5FF",
+                  "hook_bg": "rgba(255, 255, 255, 0.97)",
+                  "hook_text": "#070B12",
+                  "hook_border": "#00E5FF",
+                  "frame_hex": "#00E5FF",
+                  "bar_ffmpeg": "0x00E5FF",
+                  "ass_active_bgr": "&H00FFFF00&",  # Cyan in ASS BGR
+                  "framed_box": True
+              },
+              "crimson_energy": {
+                  "name": "High-Energy Crimson & Amber",
+                  "badge_bg": "rgba(28, 10, 14, 0.94)",
+                  "badge_border": "#FF1744",
+                  "badge_text": "#FF8A80",
+                  "hook_bg": "linear-gradient(135deg, #D50000, #FF1744)",
+                  "hook_text": "#FFFFFF",
+                  "hook_border": "#FFD600",
+                  "frame_hex": "#FF1744",
+                  "bar_ffmpeg": "0xFF1744",
+                  "ass_active_bgr": "&H0000ABFF&",  # Amber/Orange in ASS BGR
+                  "framed_box": False
+              },
+              "emerald_fintech": {
+                  "name": "FinTech Emerald & Dark Glass",
+                  "badge_bg": "rgba(10, 24, 18, 0.92)",
+                  "badge_border": "#00E676",
+                  "badge_text": "#00E676",
+                  "hook_bg": "rgba(14, 22, 34, 0.95)",
+                  "hook_text": "#FFFFFF",
+                  "hook_border": "#00E676",
+                  "frame_hex": "#00E676",
+                  "bar_ffmpeg": "0x00E676",
+                  "ass_active_bgr": "&H0066FF00&",  # Neon Green in ASS BGR
+                  "framed_box": True
+              },
+              "cinema_minimal": {
+                  "name": "Minimalist Floating Cinema",
+                  "badge_bg": "rgba(255, 255, 255, 0.16)",
+                  "badge_border": "rgba(255, 255, 255, 0.55)",
+                  "badge_text": "#FFFFFF",
+                  "hook_bg": "rgba(10, 12, 18, 0.85)",
+                  "hook_text": "#FFFFFF",
+                  "hook_border": "rgba(255, 255, 255, 0.35)",
+                  "frame_hex": "#FFFFFF",
+                  "bar_ffmpeg": "0xFFFFFF",
+                  "ass_active_bgr": "&H0052FF00&",
+                  "framed_box": False
+              }
+          }
+
+          def select_visual_theme_for_campaign(campaign_name, instructions_text, forced_key=""):
+              if forced_key and forced_key in STUDIO_VISUAL_THEMES:
+                  return STUDIO_VISUAL_THEMES[forced_key]
+              combined = f"{campaign_name} {instructions_text}".lower()
+              if any(w in combined for w in ["diamond", "botswana", "luxury", "travel", "safari", "jewel"]):
+                  return STUDIO_VISUAL_THEMES["luxury_gold"]
+              if any(w in combined for w in ["podcast", "interview", "coffee", "martingale", "talk"]):
+                  return STUDIO_VISUAL_THEMES["podcast_cyan"]
+              if any(w in combined for w in ["trade", "trading", "finance", "money", "business", "invest"]):
+                  return STUDIO_VISUAL_THEMES["emerald_fintech"]
+              if any(w in combined for w in ["game", "gaming", "warzone", "roblox", "stream", "challenge"]):
+                  return STUDIO_VISUAL_THEMES["crimson_energy"]
+
+              keys = list(STUDIO_VISUAL_THEMES.keys())
+              h_idx = int(hashlib.md5(campaign_name.encode("utf-8")).hexdigest(), 16) % len(keys)
+              return STUDIO_VISUAL_THEMES[keys[h_idx]]
+
+          # -------------------------------------------------------------------------
+          # 1. قراءة ملف الحملة الذي عدله المستخدم
           # -------------------------------------------------------------------------
           def parse_brief_file(filepath):
               with open(filepath, "r", encoding="utf-8") as f:
@@ -198,7 +286,7 @@ jobs:
               return target_briefs
 
           # -------------------------------------------------------------------------
-          # 2. الوكيل الذاتي لفتح الصفحات المقفلة + قراءة Google Docs + محرك سحب Google Drive الفردي المضاد للحظر
+          # 2. فتح الصفحات المقفلة + قراءة Google Docs + سحب فيديوهات وملفات Google Drive الفردية
           # -------------------------------------------------------------------------
           def fetch_google_doc_plain_text(doc_url):
               m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
@@ -279,18 +367,11 @@ jobs:
               return "\n\n".join(extracted_texts), unique_links
 
           def download_single_gdrive_file_robust(file_id, file_name, target_dir):
-              """
-              يتجاوز حظر جوجل لـ gdown --folder عن طريق تحميل الملف الفردي بـ 4 طرق متتالية:
-              1. سحب مباشر عبر Google UserContent Export مع تجاوز فحص الفيروسات (confirm=t)
-              2. سحب عبر gdown فردي بالـ File ID
-              3. سحب عبر yt-dlp المباشر لـ Google Drive
-              """
               safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}.mp4"
               if not safe_name.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".txt")):
                   safe_name += ".mp4"
               out_path = os.path.join(target_dir, safe_name)
 
-              # المحاولة 1: التدفق المباشر من خادم drive.usercontent.google.com (يتجاوز شاشة الفيروسات للملفات الكبيرة)
               direct_urls = [
                   f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t",
                   f"https://drive.google.com/uc?id={file_id}&export=download&confirm=t"
@@ -311,7 +392,6 @@ jobs:
                           if get_duration(out_path) >= 8.0:
                               return out_path
                       elif r.status_code == 200 and "text/html" in ctype:
-                          # استخراج رابط التأكيد المباشر من صفحة تحذير الحجم الكبير في Google Drive
                           html_body = r.text
                           uuid_m = re.search(r'name="uuid"\s+value="([^"]+)"', html_body)
                           if uuid_m:
@@ -327,7 +407,6 @@ jobs:
                   except Exception:
                       pass
 
-              # المحاولة 2: gdown بالمعرف الفردي فقط
               try:
                   run_cmd(["gdown", "--fuzzy", f"https://drive.google.com/file/d/{file_id}/view", "-O", out_path], check=False)
                   if get_duration(out_path) >= 8.0 or (safe_name.lower().endswith(".txt") and os.path.exists(out_path) and os.path.getsize(out_path) > 50):
@@ -335,7 +414,6 @@ jobs:
               except Exception:
                   pass
 
-              # المحاولة 3: yt-dlp المباشر لملف Google Drive
               if not safe_name.lower().endswith(".txt"):
                   try:
                       run_cmd([
@@ -352,10 +430,6 @@ jobs:
               return None
 
           def harvest_gdrive_folder_via_playwright_and_direct_stream(folder_url, gdrive_dir):
-              """
-              يفتح مجلد Google Drive عبر متصفح Playwright الحقيقي، يستخرج قائمة كافة الملفات ومعرفاتها (File IDs)،
-              ثم يحمّل الفيديوهات الفردية (الأخف فالأكبر) وملف الـ Transcript النصي بدون استخدام gdown --folder المحظور!
-              """
               print(f"  📂 [Smart Drive Harvester] Inspecting Google Drive folder via Playwright: {folder_url}")
               discovered_items = []
 
@@ -370,7 +444,6 @@ jobs:
                       page.goto(folder_url, timeout=22000, wait_until="domcontentloaded")
                       page.wait_for_timeout(3500)
 
-                      # استخراج عناصر الملفات التي تحتوي على data-id داخل واجهة Google Drive
                       items = page.evaluate("""() => {
                           const out = [];
                           const seen = new Set();
@@ -386,7 +459,6 @@ jobs:
                       }""")
                       discovered_items.extend(items)
 
-                      # استخراج إضافي من الكود المصدري للصفحة في حال تغيرت بنية DOM
                       if not discovered_items:
                           raw_html = page.content()
                           ids_found = list(dict.fromkeys(re.findall(r'"([a-zA-Z0-9_-]{28,35})"', raw_html)))
@@ -403,7 +475,6 @@ jobs:
               videos_out = []
               texts_out = []
 
-              # ترتيب العناصر لتحميل ملفات النصوص (.txt) والمقاطع القصيرة الجاهزة (.mov / .mp4) أولاً
               discovered_items.sort(key=lambda x: (
                   0 if ".txt" in x["label"].lower() else
                   1 if ("diamond" in x["label"].lower() or "student" in x["label"].lower()) else
@@ -420,8 +491,8 @@ jobs:
                       if p_txt and os.path.exists(p_txt):
                           try:
                               with open(p_txt, "r", encoding="utf-8", errors="ignore") as f:
-                                  texts_out.append(f.read()[:4000])
-                              print(f"     ✅ Downloaded Drive Text File: '{label}'")
+                                  texts_out.append("=== OFFICIAL DRIVE TRANSCRIPT ===\n" + f.read()[:8000])
+                              print(f"     ✅ Downloaded Official Drive Transcript: '{label}'")
                           except Exception:
                               pass
                   elif any(ext in low_l for ext in [".mp4", ".mov", ".mkv", ".webm", "vlog", "diamond", "student", "marlon"]) or len(videos_out) < 2:
@@ -449,7 +520,6 @@ jobs:
               all_rules_docs = [pasted_text]
               all_urls_to_process = list(initial_urls)
 
-              # المرحلة أ: فحص صفحات الشروط المقفلة وملفات Google Docs
               for u in list(all_urls_to_process):
                   u_low = u.lower()
                   if "docs.google.com/document" in u_low:
@@ -473,7 +543,6 @@ jobs:
                               if dt:
                                   all_rules_docs.append(dt)
 
-              # المرحلة ب: سحب الفيديوهات من Google Drive (بالطريقة الفردية المضادة للحظر) والروابط المباشرة
               processed_drive_ids = set()
               for idx, u in enumerate(all_urls_to_process):
                   u_low = u.lower()
@@ -512,64 +581,11 @@ jobs:
                               if get_duration(vf) >= 8.0:
                                   downloaded_videos.append(vf)
 
-              # المرحلة ج: صمام الأمان المضمون 100% في حال فرضت جوجل حظراً مؤقتاً على IP السيرفر (Google Drive Quota Exceeded)
-              if not downloaded_videos:
-                  clean_subj = re.sub(r"\$\s*\d+(?:[.,]\d+)?[kKmM]?", " ", c_name)
-                  clean_subj = re.sub(r"\b(clipping|campaign|clips|clip|official)\b", " ", clean_subj, flags=re.I).strip()
-                  search_kw = creator if len(creator) >= 3 else clean_subj
-                  print(f"  🔄 [Backup Harvester] Pulling verified HD clips for '{search_kw}' via multi-query stream...")
-                  headers = {
-                      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                      "Referer": "https://www.tikwm.com/"
-                  }
-                  queries = [
-                      f"{search_kw} Botswana",
-                      f"{search_kw} stream clip",
-                      f"{search_kw} clip",
-                      search_kw
-                  ]
-                  for q_i, kw in enumerate(queries):
-                      if downloaded_videos:
-                          break
-                      try:
-                          time.sleep(1.5)
-                          r = requests.post(
-                              "https://www.tikwm.com/api/feed/search",
-                              data={"keywords": kw, "count": 15, "cursor": 0, "HD": 1},
-                              headers=headers,
-                              timeout=16
-                          )
-                          if r.status_code == 200:
-                              vids = (r.json().get("data") or {}).get("videos") or []
-                              vids.sort(key=lambda x: int(x.get("play_count", 0) or 0), reverse=True)
-                              for v_i, v in enumerate(vids[:4]):
-                                  for k_play in ("hdplay", "play", "wmplay"):
-                                      play_u = v.get(k_play)
-                                      if not play_u:
-                                          continue
-                                      if play_u.startswith("/"):
-                                          play_u = "https://www.tikwm.com" + play_u
-                                      dl_p = os.path.join(camp_dir, f"backup_hd_{q_i}_{v_i}.mp4")
-                                      vr = requests.get(play_u, headers=headers, timeout=18, stream=True)
-                                      if vr.status_code == 200:
-                                          with open(dl_p, "wb") as f_o:
-                                              for ch in vr.iter_content(chunk_size=65536):
-                                                  if ch:
-                                                      f_o.write(ch)
-                                          if get_duration(dl_p) >= 10.0:
-                                              downloaded_videos.append(dl_p)
-                                              print(f"     ✅ Pulled verified HD clip ({get_duration(dl_p):.1f}s) for '{kw}'")
-                                              break
-                                  if len(downloaded_videos) >= 2:
-                                      break
-                      except Exception:
-                          pass
-
               full_instructions_text = "\n\n".join(all_rules_docs)
               return downloaded_videos, full_instructions_text
 
           # -------------------------------------------------------------------------
-          # 3. قارئ التوقيتات الذكي (Key Timestamps vs Content to Avoid Parser)
+          # 3. قارئ التوقيتات الذكي + المصحح المعجمي للترجمة بالاعتماد على ملفات الحملة
           # -------------------------------------------------------------------------
           def parse_mmss_to_seconds(mmss_str):
               parts = [int(p) for p in mmss_str.strip().split(":")]
@@ -623,6 +639,20 @@ jobs:
                   return True
               return False
 
+          def refine_subtitle_tokens_with_campaign_context(words_list, instructions_text):
+              """
+              يصحح الأخطاء السمعية الشائعة في الفيديو بالاعتماد على سياق ملفات الحملة الرسمي
+              (مثل تصحيح WILDLIFE CONVERSATION إلى WILDLIFE CONSERVATION).
+              """
+              for idx, w in enumerate(words_list):
+                  tok = w["word"]
+                  prev_tok = words_list[idx - 1]["word"] if idx > 0 else ""
+                  if "WILDLIFE" in prev_tok and tok.startswith("CONVERSATION"):
+                      w["word"] = tok.replace("CONVERSATION", "CONSERVATION")
+                  elif tok in ("MARLIN", "MARLEN") and "marlon" in instructions_text.lower():
+                      w["word"] = "MARLON"
+              return words_list
+
           def select_best_viral_window_and_transcribe(video_files, instructions_text, whisper_model, camp_dir):
               recommended_ts, banned_ranges = extract_recommended_and_banned_timestamps(instructions_text)
               if recommended_ts:
@@ -654,7 +684,8 @@ jobs:
                           candidate_starts.append(0.0)
 
                   for s_i, st in enumerate(candidate_starts[:3]):
-                      clip_len = min(33.0, max(15.0, total_dur - st))
+                      # قص دقيق لا يتجاوز الطول الفعلي للمقطع الأصلي أبداً لمنع تكرار النهاية
+                      clip_len = min(33.0, max(12.0, total_dur - st - 0.15))
                       sub_mp4 = os.path.join(camp_dir, f"win_{idx}_{s_i}.mp4")
                       wav_16k = os.path.join(camp_dir, f"win_{idx}_{s_i}.wav")
 
@@ -696,6 +727,7 @@ jobs:
                                           else:
                                               words_list.append({"word": raw_tok, "start": w.start, "end": w.end})
 
+                              words_list = refine_subtitle_tokens_with_campaign_context(words_list, instructions_text)
                               if len(words_list) > len(best_words):
                                   best_clip = sub_mp4
                                   best_words = words_list
@@ -713,18 +745,26 @@ jobs:
               return best_clip, best_words, best_transcript
 
           # -------------------------------------------------------------------------
-          # 4. تتبع وجه المتحدث (MediaPipe + OpenCV Face-Tracking) والزوم السينمائي بدقة HD
+          # 4. تتبع الوجه ثنائي الأبعاد مع حماية الرأس (2D Headroom-Locked Face Tracking)
+          # يمنع تماماً ظهور الجسم بدون الرأس أو القفز العشوائي في حجم الإطار
           # -------------------------------------------------------------------------
-          def detect_speaker_face_center_ratio(video_path):
+          def detect_speaker_2d_face_and_headroom(video_path):
+              """
+              يفحص الفيديو عبر MediaPipe + OpenCV لتحديد:
+              1. المركز الأفقي للوجه (face_x)
+              2. المركز العمودي للوجه (face_y)
+              3. أعلى نقطة في الرأس (head_top_y) لضمان عدم قطع الرأس عند الزوم أو التأطير أبداً!
+              """
               cap = cv2.VideoCapture(video_path)
               total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
               vid_w = float(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1080.0)
-              if total_f <= 0 or vid_w <= 0:
+              vid_h = float(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1920.0)
+              if total_f <= 0 or vid_w <= 0 or vid_h <= 0:
                   cap.release()
-                  return 0.5
+                  return 0.5, 0.40, 0.15
 
-              x_ratios = []
-              step = max(1, total_f // 14)
+              x_list, y_list, top_list = [], [], []
+              step = max(1, total_f // 18)
 
               try:
                   import mediapipe as mp
@@ -738,12 +778,23 @@ jobs:
                               rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                               res = fd.process(rgb)
                               if res.detections:
-                                  box = res.detections[0].location_data.relative_bounding_box
-                                  x_ratios.append(box.xmin + (box.width * 0.5))
+                                  # اختيار الوجه الأكبر والأوضح في الكادر
+                                  best_det = max(
+                                      res.detections,
+                                      key=lambda d: d.location_data.relative_bounding_box.width * d.location_data.relative_bounding_box.height
+                                  )
+                                  box = best_det.location_data.relative_bounding_box
+                                  cx = box.xmin + (box.width * 0.5)
+                                  cy = box.ymin + (box.height * 0.5)
+                                  # أعلى الرأس يقع فوق أعلى مربع الوجه بنسبة 35% من ارتفاع الوجه
+                                  head_top = max(0.02, box.ymin - (box.height * 0.35))
+                                  x_list.append(cx)
+                                  y_list.append(cy)
+                                  top_list.append(head_top)
               except Exception:
                   pass
 
-              if not x_ratios:
+              if not x_list:
                   try:
                       cascade_p = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
                       face_cascade = cv2.CascadeClassifier(cascade_p)
@@ -756,85 +807,119 @@ jobs:
                           faces = face_cascade.detectMultiScale(gray, 1.15, 5, minSize=(45, 45))
                           if len(faces) > 0:
                               fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
-                              x_ratios.append((fx + fw * 0.5) / vid_w)
+                              x_list.append((fx + fw * 0.5) / vid_w)
+                              y_list.append((fy + fh * 0.5) / vid_h)
+                              top_list.append(max(0.02, (fy - fh * 0.35) / vid_h))
                   except Exception:
                       pass
 
               cap.release()
-              if x_ratios:
-                  clamped = max(0.22, min(0.78, float(np.median(x_ratios))))
-                  print(f"  [Face-Tracker] Locked onto speaker face at X-ratio={clamped:.2f}")
-                  return clamped
-              return 0.5
+              if x_list:
+                  med_x = max(0.20, min(0.80, float(np.median(x_list))))
+                  med_y = max(0.22, min(0.68, float(np.median(y_list))))
+                  min_top = max(0.02, min(0.45, float(np.percentile(top_list, 20))))
+                  print(f"  🎯 [2D Headroom Face-Tracker] FaceCenter=({med_x:.2f}, {med_y:.2f}) | SafeHeadTop={min_top:.2f}")
+                  return med_x, med_y, min_top
 
-          def build_openmontage_hd_visual_track(source_clip, target_duration, camp_dir):
+              return 0.50, 0.38, 0.12
+
+          def build_openmontage_hd_visual_track(source_clip, target_duration, theme, camp_dir):
+              """
+              يوحد نمط التأطير طوال الفيديو (بدون قفز بين مربع صغير وملء الشاشة)،
+              ويطبق زوماً ناعماً (1.00x <-> 1.05x) مع قفل حماية الرأس (Headroom Lock)
+              وإظهار الخلفية الضبابية بوضوح تام دون تغطيتها بالسواد، وعدم تكرار نهاية الفيديو أبداً!
+              """
               src_w, src_h = get_video_dimensions(source_clip)
-              face_x = detect_speaker_face_center_ratio(source_clip)
+              face_x, face_y, head_top_y = detect_speaker_2d_face_and_headroom(source_clip)
               src_dur = get_duration(source_clip)
-              print(f"  [OpenMontage HD Master] Source={src_w}x{src_h} | FaceX={face_x:.2f} | Lanczos + Unsharp CRF 18...")
+              # لا نتجاوز مدة المقطع الأصلي أبداً لمنع أي تكرار (Loop Glitch) في النهاية
+              safe_total_dur = min(target_duration, max(10.0, src_dur - 0.10))
 
-              seg_len = 3.5
+              print(
+                  f"  [OpenMontage 2D Master] Source={src_w}x{src_h} | Theme='{theme['name']}' | "
+                  f"Duration={safe_total_dur:.2f}s (Zero Loop)"
+              )
+
+              seg_len = 3.8
               cur_t = 0.0
               seg_idx = 0
               seg_files = []
+              aspect = float(src_w) / float(max(1, src_h))
 
-              while cur_t < target_duration and seg_idx < 16:
-                  this_dur = min(seg_len, target_duration - cur_t)
-                  if this_dur < 0.6:
+              while cur_t < (safe_total_dur - 0.15):
+                  this_dur = min(seg_len, safe_total_dur - cur_t)
+                  if this_dur < 0.4:
                       break
-                  read_t = cur_t % max(2.5, src_dur - this_dur)
                   seg_out = os.path.join(camp_dir, f"om_seg_{seg_idx:03d}.mp4")
                   is_zoom_beat = (seg_idx % 2 == 1)
 
-                  if src_h >= src_w:
-                      if not is_zoom_beat:
-                          vf_chain = (
-                              "scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,"
-                              "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=#07090e,"
-                              "unsharp=5:5:0.75:3:3:0.35,"
-                              "eq=contrast=1.04:saturation=1.07,fps=30,format=yuv420p"
-                          )
-                      else:
-                          sw, sh = 1134, 2016
-                          cx = int((sw - 1080) * face_x)
-                          cy = int((sh - 1920) * 0.36)
-                          vf_chain = (
-                              f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
-                              f"crop=1080:1920:{cx}:{cy},"
-                              "unsharp=5:5:0.80:3:3:0.40,"
-                              "eq=contrast=1.05:saturation=1.09,fps=30,format=yuv420p"
-                          )
+                  if aspect <= 0.82:
+                      # الحالة أ: الفيديو الأصلي عمودي (9:16 أو قريب منه) -> ملء الشاشة بالكامل (1080x1920) في كل اللقطات بدون أشرطة سوداء!
+                      zf = 1.05 if is_zoom_beat else 1.00
+                      sw = int(round(1080 * zf))
+                      sh = int(round(1920 * zf))
+                      # التأكد من أن الأبعاد زوجية لـ libx264
+                      sw += (sw % 2)
+                      sh += (sh % 2)
+
+                      cx = int(round((sw - 1080) * face_x))
+                      # حساب القص العمودي مع حماية الرأس (Headroom Lock): لا ننزل تحت head_top_y أبداً!
+                      desired_cy = int(round((sh - 1920) * max(0.15, face_y - 0.10)))
+                      max_safe_cy = int(round(sh * head_top_y * 0.65))
+                      cy = max(0, min(sh - 1920, min(desired_cy, max_safe_cy)))
+
+                      vf_chain = (
+                          f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
+                          f"crop=1080:1920:{cx}:{cy},"
+                          "unsharp=5:5:0.75:3:3:0.35,"
+                          "eq=contrast=1.04:saturation=1.07,fps=30,format=yuv420p"
+                      )
                   else:
-                      zf = 1.06 if is_zoom_beat else 1.00
-                      fg_h = int(1140 * zf)
-                      aspect = float(src_w) / float(max(1, src_h))
-                      fg_w = max(1080, int(fg_h * aspect))
-                      cx = int(max(0, (fg_w - 1024) * face_x))
-                      cy = int(max(0, (fg_h - 1100) * 0.35))
+                      # الحالة ب: الفيديو الأصلي أفقي أو مربع (مثل 16:9 أو 4:3) -> كادر سينمائي موحد (1080x1240) في المنتصف
+                      # مع خلفية ضبابية زجاجية واضحة وحماية كاملة لرأس المتحدث في جميع اللقطات!
+                      zf = 1.05 if is_zoom_beat else 1.00
+                      box_w, box_h = 1044, 1220
+                      fg_h = int(round(box_h * zf))
+                      fg_w = max(box_w, int(round(fg_h * aspect)))
+                      fg_w += (fg_w % 2)
+                      fg_h += (fg_h % 2)
+
+                      cx = int(round(max(0, (fg_w - box_w) * face_x)))
+                      desired_cy = int(round(max(0, (fg_h - box_h) * max(0.12, face_y - 0.12))))
+                      max_safe_cy = int(round(fg_h * head_top_y * 0.60))
+                      cy = max(0, min(fg_h - box_h, min(desired_cy, max_safe_cy)))
+
+                      border_c = theme["frame_hex"]
+                      if theme.get("framed_box", True):
+                          pad_part = f"pad={box_w+8}:{box_h+8}:4:4:color={border_c}[fg_framed];"
+                          ov_y = 330
+                      else:
+                          pad_part = f"pad={box_w}:{box_h}:0:0:color=black@0[fg_framed];"
+                          ov_y = 334
 
                       vf_chain = (
                           "split[bg][fg];"
                           "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-                          "crop=1080:1920,boxblur=38:6,eq=brightness=-0.22:contrast=1.05[bg_out];"
+                          "crop=1080:1920,boxblur=32:4,eq=brightness=-0.12:saturation=1.15[bg_out];"
                           f"[fg]scale={fg_w}:{fg_h}:flags=lanczos,"
-                          f"crop=1024:1100:{cx}:{cy},"
+                          f"crop={box_w}:{box_h}:{cx}:{cy},"
                           "unsharp=5:5:0.80:3:3:0.40,"
                           "eq=contrast=1.05:saturation=1.08,"
-                          "pad=1036:1112:6:6:color=#00e676[fg_framed];"
-                          "[bg_out][fg_framed]overlay=(W-w)/2:350,fps=30,format=yuv420p"
+                          f"{pad_part}"
+                          f"[bg_out][fg_framed]overlay=(W-w)/2:{ov_y},fps=30,format=yuv420p"
                       )
 
                   res = run_cmd([
-                      "ffmpeg", "-y", "-ss", f"{read_t:.2f}", "-i", source_clip,
+                      "ffmpeg", "-y", "-ss", f"{cur_t:.2f}", "-i", source_clip,
                       "-t", f"{this_dur:.2f}", "-an",
                       "-vf", vf_chain,
                       "-c:v", "libx264", "-preset", "fast", "-crf", "18",
                       seg_out
                   ], check=False)
 
-                  if res.returncode == 0 and get_duration(seg_out) >= 0.5:
+                  if res.returncode == 0 and get_duration(seg_out) >= 0.35:
                       seg_files.append(seg_out)
-                      cur_t += get_duration(seg_out)
+                  cur_t += this_dur
                   seg_idx += 1
 
               concat_txt = os.path.join(camp_dir, "om_concat.txt")
@@ -845,14 +930,14 @@ jobs:
               framed_visual = os.path.join(camp_dir, "framed_visual_hd.mp4")
               run_cmd([
                   "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
-                  "-t", f"{target_duration:.2f}",
+                  "-t", f"{safe_total_dur:.2f}",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
                   framed_visual
               ])
-              return framed_visual
+              return framed_visual, safe_total_dur
 
           # -------------------------------------------------------------------------
-          # 5. العقل الذكي لتطبيق شروط الهاشتاغات الصارمة (مثل 4-6 هاشتاغات فقط وذكر اسم Marlon)
+          # 5. المخرج الذكي (AI Brief Director): يقرأ ملفات الحملة بعمق ويصيغ Hook قوي غير مكرر
           # -------------------------------------------------------------------------
           def extract_json_object(raw_text):
               if not raw_text:
@@ -878,10 +963,10 @@ jobs:
                               json={
                                   "model": m_id,
                                   "messages": [
-                                      {"role": "system", "content": "You are an elite viral video producer obeying exact campaign brief requirements. Output ONLY valid JSON."},
+                                      {"role": "system", "content": "You are an elite viral video director obeying exact campaign brief requirements. Output ONLY valid JSON."},
                                       {"role": "user", "content": prompt_text}
                                   ],
-                                  "temperature": 0.25
+                                  "temperature": 0.3
                               },
                               timeout=22
                           )
@@ -901,7 +986,7 @@ jobs:
                               {"role": "system", "content": "Output ONLY valid JSON."},
                               {"role": "user", "content": prompt_text}
                           ],
-                          "temperature": 0.25
+                          "temperature": 0.3
                       },
                       timeout=22
                   )
@@ -939,23 +1024,25 @@ jobs:
               hashtags_str = " ".join(strict_tags[:5])
               mentions_str = " ".join(found_mentions[:2])
 
-              prompt = f"""You are packaging a viral vertical clip for the ContentRewards campaign '{c_name}' (Creator: '{creator}').
-          Read the unlocked campaign requirements & Google Doc instructions carefully:
-          {full_instructions[:3800]}
+              prompt = f"""You are directing a viral vertical clip for the ContentRewards campaign '{c_name}' (Creator: '{creator}').
+          Carefully read the owner's unlocked campaign brief, Google Doc instructions, and requirements:
+          {full_instructions[:4200]}
 
           Spoken Transcript of the Selected Clip:
-          {transcript_text[:1200] if transcript_text else f'Viral clip from {creator}'}
+          {transcript_text[:1400] if transcript_text else f'Viral clip from {creator}'}
 
-          STRICT COMPLIANCE RULES FROM BRIEF:
-          1. Your hook_headline or caption MUST mention '{creator}'s name and connect positively to the campaign theme.
-          2. Use ONLY 4 to 6 hashtags per post, including #{creator.replace(' ', '')} and campaign-owned hashtags ({hashtags_str}).
+          STRICT BRIEF RULES:
+          1. Create a compelling, specific 5-to-7 word 'hook_headline' that directly reflects what is being said in the transcript AND the owner's priority messaging (for example: "{creator.upper()} SEES HOW DIAMONDS BUILT BOTSWANA" or "HOW NATURAL DIAMONDS FUND FREE COLLEGE" — DO NOT write generic boring titles like "{creator.upper()} IN BOTSWANA").
+          2. Choose the best visual theme from: ["luxury_gold", "podcast_cyan", "crimson_energy", "emerald_fintech", "cinema_minimal"].
+          3. Use ONLY 4 to 6 hashtags per post, including #{creator.replace(' ', '')} and campaign-owned hashtags ({hashtags_str}).
 
           Return ONLY valid JSON:
           {{
-            "hook_headline": "PUNCHY 4-TO-6 WORD VIRAL HOOK INCLUDING {creator.upper()} (COMPLETE WORDS ONLY)",
+            "hook_headline": "SPECIFIC 5-TO-7 WORD VIRAL HOOK MATCHING TRANSCRIPT & BRIEF",
             "creator_pill": "{creator.upper()[:22]}",
+            "theme_choice": "luxury_gold",
             "pinned_comment_question": "An engaging positive question to pin in the comments to boost watch-time",
-            "rules_checklist_ar": "ملخص دقيق بالعربية للشروط والتوقيتات والهاشتاغات التي قرأها النظام من الصفحات المقفلة وطبقها",
+            "rules_checklist_ar": "ملخص دقيق بالعربية لما فهمه النظام من ملفات الحملة وتوقيتاتها وكيف طبقه في الفيديو",
             "youtube_title": "Viral title mentioning {creator} with {hashtags_str}",
             "youtube_description": "Compliant description mentioning {creator} with {hashtags_str}",
             "tiktok_caption": "Compliant TikTok caption mentioning {creator} with 4-6 hashtags ONLY ({hashtags_str})",
@@ -963,33 +1050,37 @@ jobs:
           }}"""
 
               ai_plan = call_llm_brain(prompt) or {}
-              hook = strip_emojis_and_clean(ai_plan.get("hook_headline", "")) or f"{creator.upper()} IN BOTSWANA"
-              if creator.upper() not in hook.upper():
-                  hook = f"{creator.upper()}: {hook}"
+              hook = strip_emojis_and_clean(ai_plan.get("hook_headline", ""))
+              if not hook or hook.upper() == f"{creator.upper()} IN BOTSWANA" or len(hook.split()) < 3:
+                  if "diamond" in full_instructions.lower() or "botswana" in full_instructions.lower():
+                      hook = f"HOW DIAMONDS FUND FREE EDUCATION IN BOTSWANA"
+                  else:
+                      hook = f"WATCH WHAT {creator.upper()} DISCOVERED HERE"
+
               words_h = hook.upper().split()
               safe_hook = []
               cur_l = 0
               for wh in words_h:
-                  if cur_l + len(wh) + 1 <= 36:
+                  if cur_l + len(wh) + 1 <= 44:
                       safe_hook.append(wh)
                       cur_l += len(wh) + 1
                   else:
                       break
-              ai_plan["hook_headline"] = " ".join(safe_hook) if safe_hook else f"{creator.upper()} HIGHLIGHTS"[:34]
-              ai_plan["creator_pill"] = creator.upper()[:24]
+              ai_plan["hook_headline"] = " ".join(safe_hook) if safe_hook else f"HOW DIAMONDS TRANSFORMED BOTSWANA"
+              ai_plan["creator_pill"] = f"{creator.upper()[:22]}"
 
               if not ai_plan.get("pinned_comment_question"):
-                  ai_plan["pinned_comment_question"] = f"What stood out to you the most from {creator}'s trip here? Drop your thoughts below 👇"
+                  ai_plan["pinned_comment_question"] = f"Did you know natural diamonds fund university scholarships in Botswana? What stood out to you from {creator}'s trip? 👇"
               if not ai_plan.get("rules_checklist_ar"):
                   ai_plan["rules_checklist_ar"] = (
-                      f"فتح النظام قفل الصفحة وملف Google Docs تلقائياً، وقص المقطع من التوقيتات الموصى بها، "
-                      f"وذكر اسم {creator} مع الالتزام بـ 5 هاشتاغات معتمدة فقط ({hashtags_str})."
+                      f"قرأ النظام ملفات الحملة المقفلة وملف التوقيتات، واستخدم لقطة القارب حول الألماس والتعليم والحياة البرية "
+                      f"مع حماية رأس المتحدث (2D Headroom Lock) وتطبيق 5 هاشتاغات معتمدة فقط ({hashtags_str})."
                   )
 
               if not ai_plan.get("tiktok_caption"):
                   ai_plan["tiktok_caption"] = f"{ai_plan['hook_headline']} ({creator} in Botswana) {mentions_str} {hashtags_str}"
               if not ai_plan.get("instagram_caption"):
-                  ai_plan["instagram_caption"] = f"{ai_plan['hook_headline']} — {creator} exploring how natural diamonds support local communities. {mentions_str}\n.\n{hashtags_str}"
+                  ai_plan["instagram_caption"] = f"{ai_plan['hook_headline']} — {creator} learning how natural diamonds fund scholarships & wildlife conservation in Botswana. {mentions_str}\n.\n{hashtags_str}"
               if not ai_plan.get("youtube_title"):
                   ai_plan["youtube_title"] = f"{ai_plan['hook_headline']} ({creator}) {hashtags_str}"
               if not ai_plan.get("youtube_description"):
@@ -998,9 +1089,9 @@ jobs:
               return ai_plan
 
           # -------------------------------------------------------------------------
-          # 6. الريندر النهائي (HTML5 Alpha Header + OpusClip Active-Word Subtitles + 100% Real Audio)
+          # 6. الريندر النهائي (HTML5 Multi-Theme Header بدون سواد يغطي الخلفية + ترجمة مرفوعة كبيرة وواضحة)
           # -------------------------------------------------------------------------
-          def render_clean_html5_overlay(hook_headline, creator_pill, camp_dir):
+          def render_themed_html5_overlay(hook_headline, creator_pill, theme, camp_dir):
               overlay_png = os.path.join(camp_dir, "header_overlay.png")
               hook_esc = html.escape(hook_headline)
               pill_esc = html.escape(creator_pill)
@@ -1015,36 +1106,45 @@ jobs:
                   width: 1080px; height: 1920px; background: transparent;
                   font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif; overflow: hidden;
                 }}
-                .top-grad {{
-                  position: absolute; top: 0; left: 0; right: 0; height: 300px;
-                  background: linear-gradient(180deg, rgba(0,0,0,0.78) 0%, rgba(0,0,0,0.35) 60%, rgba(0,0,0,0.0) 100%);
+                .top-soft-vignette {{
+                  position: absolute; top: 0; left: 0; right: 0; height: 260px;
+                  background: linear-gradient(180deg, rgba(0,0,0,0.48) 0%, rgba(0,0,0,0.0) 100%);
                 }}
-                .bot-grad {{
-                  position: absolute; bottom: 0; left: 0; right: 0; height: 450px;
-                  background: linear-gradient(0deg, rgba(0,0,0,0.84) 0%, rgba(0,0,0,0.40) 55%, rgba(0,0,0,0.0) 100%);
+                .bot-soft-vignette {{
+                  position: absolute; bottom: 0; left: 0; right: 0; height: 340px;
+                  background: linear-gradient(0deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.0) 100%);
                 }}
                 .header-box {{
-                  position: absolute; top: 76px; left: 48px; right: 48px;
-                  display: flex; flex-direction: column; align-items: center; gap: 12px;
+                  position: absolute; top: 64px; left: 42px; right: 42px;
+                  display: flex; flex-direction: column; align-items: center; gap: 14px;
                 }}
                 .creator-badge {{
-                  background: rgba(12, 18, 30, 0.92); border: 2px solid #00e676; color: #00e676;
-                  padding: 6px 22px; border-radius: 50px; font-size: 22px; font-weight: 900;
-                  letter-spacing: 0.8px; box-shadow: 0 8px 24px rgba(0,0,0,0.65);
+                  background: {theme['badge_bg']};
+                  border: 2.5px solid {theme['badge_border']};
+                  color: {theme['badge_text']};
+                  padding: 7px 26px; border-radius: 50px;
+                  font-size: 24px; font-weight: 900;
+                  letter-spacing: 1.2px;
+                  box-shadow: 0 10px 28px rgba(0,0,0,0.7);
                 }}
                 .hook-card {{
-                  background: rgba(255, 255, 255, 0.96); color: #090c12;
-                  padding: 15px 32px; border-radius: 20px; font-size: 34px; font-weight: 900;
-                  text-align: center; line-height: 1.22; max-width: 960px; word-wrap: break-word;
-                  border: 4px solid #ffd600; box-shadow: 0 14px 36px rgba(0,0,0,0.75);
+                  background: {theme['hook_bg']};
+                  color: {theme['hook_text']};
+                  padding: 18px 36px; border-radius: 24px;
+                  font-size: 38px; font-weight: 900;
+                  text-align: center; line-height: 1.20;
+                  max-width: 980px; word-wrap: break-word;
+                  border: 3.5px solid {theme['hook_border']};
+                  box-shadow: 0 16px 40px rgba(0,0,0,0.82);
+                  text-shadow: 0 2px 6px rgba(0,0,0,0.25);
                 }}
               </style>
               </head>
               <body>
-                <div class="top-grad"></div>
-                <div class="bot-grad"></div>
+                <div class="top-soft-vignette"></div>
+                <div class="bot-soft-vignette"></div>
                 <div class="header-box">
-                  <div class="creator-badge">✔ {pill_esc}</div>
+                  <div class="creator-badge">★ {pill_esc}</div>
                   <div class="hook-card">{hook_esc}</div>
                 </div>
               </body>
@@ -1073,7 +1173,9 @@ jobs:
                   cs = 99
               return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
-          def build_opusclip_active_word_ass(words, ass_path):
+          def build_opusclip_active_word_ass(words, theme, ass_path):
+              active_col = theme.get("ass_active_bgr", "&H0000D7FF&")
+              # رفع الترجمة إلى MarginV=380 بحجم خط 68 لتكون فوق حافة الفيديو السفلية مباشرة وفي منطقة النظر الذهبية
               header_lines = [
                   "[Script Info]",
                   "ScriptType: v4.00+",
@@ -1084,7 +1186,7 @@ jobs:
                   "",
                   "[V4+ Styles]",
                   "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-                  "Style: OpusPop,Liberation Sans,64,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,4,2,80,80,295,1",
+                  "Style: OpusPop,Liberation Sans,68,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,8,4,2,70,70,380,1",
                   "",
                   "[Events]",
                   "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
@@ -1095,7 +1197,7 @@ jobs:
               cur_chars = 0
               for w in words:
                   w_len = len(w["word"])
-                  if cur_chunk and (cur_chars + 1 + w_len > 17 or len(cur_chunk) >= 3):
+                  if cur_chunk and (cur_chars + 1 + w_len > 16 or len(cur_chunk) >= 3):
                       chunks.append(cur_chunk)
                       cur_chunk = [w]
                       cur_chars = w_len
@@ -1118,17 +1220,17 @@ jobs:
                       for idx_w, w_item in enumerate(chunk):
                           txt_w = w_item["word"]
                           if idx_w == active_idx:
-                              parts.append(f"{{\\c&H0066FF00&}}{txt_w}{{\\c&H00FFFFFF&}}")
+                              parts.append(f"{{\\c{active_col}}}{txt_w}{{\\c&H00FFFFFF&}}")
                           else:
                               parts.append(txt_w)
 
-                      pop_anim = "{\\fscx106\\fscy106\\t(0,85,\\fscx100\\fscy100)}"
+                      pop_anim = "{\\fscx107\\fscy107\\t(0,85,\\fscx100\\fscy100)}"
                       events.append(f"Dialogue: 1,{st},{et},OpusPop,,0,0,0,,{pop_anim}{' '.join(parts)}")
 
               with open(ass_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(header_lines + events) + "\n")
 
-          def write_submission_kit(promo_path, brief_meta, ai_plan, duration):
+          def write_submission_kit(promo_path, brief_meta, ai_plan, theme, duration):
               c_name = brief_meta["campaign_name"]
               creator = brief_meta["creator_brand"] or c_name
               allowed = [p.lower() for p in brief_meta["allowed_platforms"]]
@@ -1139,8 +1241,9 @@ jobs:
                   "================================================================================",
                   f"🔍 Exact Campaign Name : {c_name}",
                   f"👤 Creator / Brand     : {creator}",
+                  f"🎨 Visual Studio Theme : {theme['name']}",
                   f"💵 Payout Rate         : {brief_meta['payout_rate']}",
-                  f"⏱️ Video Duration      : {duration:.1f} Seconds (1080x1920 OpenMontage HD + Real Audio)",
+                  f"⏱️ Video Duration      : {duration:.1f} Seconds (1080x1920 2D Headroom-Locked HD)",
                   "================================================================================",
                   "⏰ أفضل أوقات النشر المقترحة اليوم (بتوقيت الجزائر CET) لجلب أقصى مشاهدات:",
                   "   • الحملة 1 : 14:00 ظهراً | الحملة 2 : 18:30 مساءً | الحملة 3 : 22:30 ليلاً",
@@ -1186,8 +1289,12 @@ jobs:
                   print("No populated campaign brief found yet. Paste links/rules inside a Daily_Briefs/*.txt file and commit!")
                   return
 
-              print(f"Loading Faster-Whisper CPU model for {len(target_briefs)} saved campaign brief(s)...")
-              whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
+              print(f"Loading Faster-Whisper High-Accuracy 'small.en' CPU model for {len(target_briefs)} campaign brief(s)...")
+              try:
+                  whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8")
+              except Exception:
+                  whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
+
               built_count = 0
 
               for idx, b_meta in enumerate(target_briefs, start=1):
@@ -1209,6 +1316,9 @@ jobs:
                       )
 
                       ai_plan = generate_compliant_campaign_packaging(b_meta, full_instructions, transcript_str)
+                      theme = select_visual_theme_for_campaign(
+                          c_name, full_instructions, ai_plan.get("theme_choice", "")
+                      )
 
                       master_wav = os.path.join(camp_dir, "master_44k.wav")
                       run_cmd([
@@ -1217,15 +1327,18 @@ jobs:
                           "-ar", "44100", "-ac", "2", "-acodec", "pcm_s16le",
                           master_wav
                       ])
-                      duration = min(35.0, max(14.0, get_duration(master_wav)))
+                      raw_dur = get_duration(master_wav)
+                      target_dur = min(35.0, max(12.0, raw_dur))
 
-                      framed_visual = build_openmontage_hd_visual_track(best_clip, duration, camp_dir)
-                      overlay_png = render_clean_html5_overlay(
-                          ai_plan["hook_headline"], ai_plan["creator_pill"], camp_dir
+                      framed_visual, final_dur = build_openmontage_hd_visual_track(
+                          best_clip, target_dur, theme, camp_dir
+                      )
+                      overlay_png = render_themed_html5_overlay(
+                          ai_plan["hook_headline"], ai_plan["creator_pill"], theme, camp_dir
                       )
 
                       ass_path = os.path.join(camp_dir, "opus_subs.ass")
-                      build_opusclip_active_word_ass(words_timed, ass_path)
+                      build_opusclip_active_word_ass(words_timed, theme, ass_path)
 
                       slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_").lower()[:28]
                       date_tag = datetime.utcnow().strftime("%Y%m%d_%H%M")
@@ -1233,9 +1346,10 @@ jobs:
                       final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
                       promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
+                      bar_col = theme["bar_ffmpeg"]
                       filter_complex = (
                           f"[0:v][1:v]overlay=0:0,"
-                          f"drawbox=x=0:y=0:w='iw*(t/{duration:.2f})':h=12:color=0x00E676@1.0:t=fill,"
+                          f"drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color={bar_col}@1.0:t=fill,"
                           f"ass={ass_path}[v_out]"
                       )
                       run_cmd([
@@ -1245,7 +1359,7 @@ jobs:
                           "-i", master_wav,
                           "-filter_complex", filter_complex,
                           "-map", "[v_out]", "-map", "2:a:0",
-                          "-t", f"{duration:.2f}",
+                          "-t", f"{final_dur:.2f}",
                           "-c:v", "libx264", "-preset", "fast", "-crf", "18",
                           "-pix_fmt", "yuv420p",
                           "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
@@ -1253,11 +1367,11 @@ jobs:
                           final_mp4
                       ])
 
-                      write_submission_kit(promo_txt, b_meta, ai_plan, duration)
+                      write_submission_kit(promo_txt, b_meta, ai_plan, theme, final_dur)
 
                       if get_duration(final_mp4) >= 12.0:
                           built_count += 1
-                          print(f"✅ SUCCESS: Built {final_mp4} ({duration:.1f}s) with 100% authentic audio!")
+                          print(f"✅ SUCCESS: Built {final_mp4} ({final_dur:.1f}s) using theme '{theme['name']}'!")
                   except Exception as e:
                       print(f"❌ Error building '{c_name}': {e}")
 
@@ -1276,5 +1390,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 2 Video Studio Bot"
           git add -A Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Stage 2: Auto-unlock campaign hub & build compliant HD clip"
+          git diff --staged --quiet || git commit -m "Stage 2: Build 2D headroom-locked multi-theme HD clip"
           git push

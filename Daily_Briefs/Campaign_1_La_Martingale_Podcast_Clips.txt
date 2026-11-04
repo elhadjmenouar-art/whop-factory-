@@ -1,14 +1,15 @@
 ================================================================================
-🎯 CAMPAIGN #2 BRIEF FILE (ملف الحملة رقم 2)
+🎯 CAMPAIGN #1 BRIEF FILE (ملف الحملة رقم 1 - مطابق لنيتش @apexmindsdaily)
 ================================================================================
-CAMPAIGN_NAME: The Iced Coffee Hour Podcast x Greg Lav
-CREATOR_BRAND: The Iced Coffee Hour
-PAYOUT_RATE: $2.75 / 1K Views
-BUDGET_STATUS: $2,700 / $9,000 (70% Budget Remaining ✅)
+CAMPAIGN_NAME: La Martingale Podcast Clips
+CREATOR_BRAND: La Martingale
+NICHE_CATEGORY: Investment, FinTech & Wealth Podcast
+PAYOUT_RATE: $2.00 / 1K Views
+BUDGET_STATUS: $309 / $1,000 (69% Budget Remaining ✅)
 ALLOWED_PLATFORMS: INSTAGRAM, TIKTOK, YOUTUBE
 DIRECT_URL: https://contentrewards.com
 ================================================================================
 👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
-روابط YouTube، روابط Notion، ونص الشروط Consignes) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
+روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
 

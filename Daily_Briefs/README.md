@@ -1,18 +1,22 @@
-# 📋 قائمة الحملات الـ 3 المختارة اليوم في ContentRewards.com
+# 🤖 قائمة الحملات الـ 3 المختارة اليوم لنيتش القناة (@apexmindsdaily)
+**الفلتر النشط:** الذكاء الاصطناعي، التقنية، البرمجيات، المال، التداول، والبودكاست الفكري فقط (تم حظر الألعاب والفلوجات الترفيهية).
 
-طريقة العمل (حملة بحملة):
-1. ابحث عن اسم أي حملة من الحملات الـ 3 بالأسفل في موقع `contentrewards.com` واضغط `Rejoindre la campagne`.
-2. افتح ملف الحملة داخل هذا المجلد (`Daily_Briefs`)، والصق فيه روابط الفيديوهات (`Google Drive` / `YouTube` / `Instagram`) ونص الشروط (`Consignes`) في الأسفل، ثم اضغط **Commit changes**.
-3. **فور ضغطك على Commit لحملة واحدة فقط**، ستنطلق المرحلة الثانية تلقائياً لصناعة فيديو تلك الحملة وحدها دون انتظار بقية الحملات!
+### طريقة العمل (حملة بحملة):
+1. ابحث عن اسم الحملة في `contentrewards.com` واضغط `Rejoindre la campagne`.
+2. افتح ملف الحملة داخل هذا المجلد (`Daily_Briefs`)، والصق فيه روابط الفيديوهات (`Google Drive` / `YouTube`) ورابط الشروط ثم اضغط **Commit changes**.
+3. ستنطلق المرحلة الثانية تلقائياً فور حفظك للملف لصناعة فيديو تلك الحملة!
 
-### 1. `$5,000 Marlon Clipping Campaign` ($3.00 / 1K Views | المتبقي من الميزانية: 58%)
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_1_5_000_Marlon_Clipping_Campai.txt`
-- **المنصات المقبولة:** `INSTAGRAM, TIKTOK`
-
-### 2. `The Iced Coffee Hour Podcast x Greg Lav` ($2.75 / 1K Views | المتبقي من الميزانية: 70%)
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_The_Iced_Coffee_Hour_Podcast.txt`
+### 1. `La Martingale Podcast Clips` ($2.00 / 1K Views | المتبقي من الميزانية: 69%)
+- **التصنيف:** `Investment, FinTech & Wealth Podcast`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_1_La_Martingale_Podcast_Clips.txt`
 - **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
 
-### 3. `Up to $2.00/1K` ($2.00 / 1K Views | المتبقي من الميزانية: 100%)
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_Up_to_2_00_1K.txt`
-- **المنصات المقبولة:** `TIKTOK`
+### 2. `59 Trades Clips` ($1.50 / 1K Views | المتبقي من الميزانية: 69%)
+- **التصنيف:** `Algorithmic & Day Trading Systems`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_59_Trades_Clips.txt`
+- **المنصات المقبولة:** `INSTAGRAM, TIKTOK`
+
+### 3. `Parrot (shark tank episode) - $1.5/1k views` ($1.50 / 1K Views | المتبقي من الميزانية: 100%)
+- **التصنيف:** `AI / Tech / Business / Finance`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_Parrot_shark_tank_episode_1_.txt`
+- **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`

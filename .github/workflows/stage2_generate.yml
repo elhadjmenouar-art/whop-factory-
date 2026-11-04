@@ -132,7 +132,6 @@ jobs:
 
           # -------------------------------------------------------------------------
           # محرك القوالب البصرية الـ 5 المتغيرة (5 Dynamic Studio Visual Themes)
-          # يمنع تكرار نفس شكل الفيديو والألوان والإطارات بين الحملات المختلفة
           # -------------------------------------------------------------------------
           STUDIO_VISUAL_THEMES = {
               "luxury_gold": {
@@ -145,7 +144,7 @@ jobs:
                   "hook_border": "#FFD700",
                   "frame_hex": "#FFD700",
                   "bar_ffmpeg": "0xFFD700",
-                  "ass_active_bgr": "&H0000D7FF&",  # Gold in ASS BGR
+                  "ass_active_bgr": "&H0000D7FF&",
                   "framed_box": True
               },
               "podcast_cyan": {
@@ -158,7 +157,7 @@ jobs:
                   "hook_border": "#00E5FF",
                   "frame_hex": "#00E5FF",
                   "bar_ffmpeg": "0x00E5FF",
-                  "ass_active_bgr": "&H00FFFF00&",  # Cyan in ASS BGR
+                  "ass_active_bgr": "&H00FFFF00&",
                   "framed_box": True
               },
               "crimson_energy": {
@@ -171,7 +170,7 @@ jobs:
                   "hook_border": "#FFD600",
                   "frame_hex": "#FF1744",
                   "bar_ffmpeg": "0xFF1744",
-                  "ass_active_bgr": "&H0000ABFF&",  # Amber/Orange in ASS BGR
+                  "ass_active_bgr": "&H0000ABFF&",
                   "framed_box": False
               },
               "emerald_fintech": {
@@ -184,7 +183,7 @@ jobs:
                   "hook_border": "#00E676",
                   "frame_hex": "#00E676",
                   "bar_ffmpeg": "0x00E676",
-                  "ass_active_bgr": "&H0066FF00&",  # Neon Green in ASS BGR
+                  "ass_active_bgr": "&H0066FF00&",
                   "framed_box": True
               },
               "cinema_minimal": {
@@ -513,7 +512,7 @@ jobs:
               pasted_text = brief_meta["user_pasted_content"]
 
               pw_match = re.search(r"(?:password|mot de passe|access code|pass|code)\s*[:=-]?\s*([A-Za-z0-9_!@#\$%\^&\*]{4,25})", pasted_text, re.IGNORECASE)
-              detected_password = pw_match.group(1).strip() if pw_match else "Marlon123"
+              detected_password = pw_match.group(1).strip() if pw_match else ""
 
               print(f"[Asset Harvester] Processing {len(initial_urls)} URLs & rules for '{c_name}'...")
               downloaded_videos = []
@@ -640,10 +639,6 @@ jobs:
               return False
 
           def refine_subtitle_tokens_with_campaign_context(words_list, instructions_text):
-              """
-              يصحح الأخطاء السمعية الشائعة في الفيديو بالاعتماد على سياق ملفات الحملة الرسمي
-              (مثل تصحيح WILDLIFE CONVERSATION إلى WILDLIFE CONSERVATION).
-              """
               for idx, w in enumerate(words_list):
                   tok = w["word"]
                   prev_tok = words_list[idx - 1]["word"] if idx > 0 else ""
@@ -684,7 +679,6 @@ jobs:
                           candidate_starts.append(0.0)
 
                   for s_i, st in enumerate(candidate_starts[:3]):
-                      # قص دقيق لا يتجاوز الطول الفعلي للمقطع الأصلي أبداً لمنع تكرار النهاية
                       clip_len = min(33.0, max(12.0, total_dur - st - 0.15))
                       sub_mp4 = os.path.join(camp_dir, f"win_{idx}_{s_i}.mp4")
                       wav_16k = os.path.join(camp_dir, f"win_{idx}_{s_i}.wav")
@@ -746,15 +740,8 @@ jobs:
 
           # -------------------------------------------------------------------------
           # 4. تتبع الوجه ثنائي الأبعاد مع حماية الرأس (2D Headroom-Locked Face Tracking)
-          # يمنع تماماً ظهور الجسم بدون الرأس أو القفز العشوائي في حجم الإطار
           # -------------------------------------------------------------------------
           def detect_speaker_2d_face_and_headroom(video_path):
-              """
-              يفحص الفيديو عبر MediaPipe + OpenCV لتحديد:
-              1. المركز الأفقي للوجه (face_x)
-              2. المركز العمودي للوجه (face_y)
-              3. أعلى نقطة في الرأس (head_top_y) لضمان عدم قطع الرأس عند الزوم أو التأطير أبداً!
-              """
               cap = cv2.VideoCapture(video_path)
               total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
               vid_w = float(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1080.0)
@@ -778,7 +765,6 @@ jobs:
                               rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                               res = fd.process(rgb)
                               if res.detections:
-                                  # اختيار الوجه الأكبر والأوضح في الكادر
                                   best_det = max(
                                       res.detections,
                                       key=lambda d: d.location_data.relative_bounding_box.width * d.location_data.relative_bounding_box.height
@@ -786,7 +772,6 @@ jobs:
                                   box = best_det.location_data.relative_bounding_box
                                   cx = box.xmin + (box.width * 0.5)
                                   cy = box.ymin + (box.height * 0.5)
-                                  # أعلى الرأس يقع فوق أعلى مربع الوجه بنسبة 35% من ارتفاع الوجه
                                   head_top = max(0.02, box.ymin - (box.height * 0.35))
                                   x_list.append(cx)
                                   y_list.append(cy)
@@ -824,15 +809,9 @@ jobs:
               return 0.50, 0.38, 0.12
 
           def build_openmontage_hd_visual_track(source_clip, target_duration, theme, camp_dir):
-              """
-              يوحد نمط التأطير طوال الفيديو (بدون قفز بين مربع صغير وملء الشاشة)،
-              ويطبق زوماً ناعماً (1.00x <-> 1.05x) مع قفل حماية الرأس (Headroom Lock)
-              وإظهار الخلفية الضبابية بوضوح تام دون تغطيتها بالسواد، وعدم تكرار نهاية الفيديو أبداً!
-              """
               src_w, src_h = get_video_dimensions(source_clip)
               face_x, face_y, head_top_y = detect_speaker_2d_face_and_headroom(source_clip)
               src_dur = get_duration(source_clip)
-              # لا نتجاوز مدة المقطع الأصلي أبداً لمنع أي تكرار (Loop Glitch) في النهاية
               safe_total_dur = min(target_duration, max(10.0, src_dur - 0.10))
 
               print(
@@ -854,16 +833,13 @@ jobs:
                   is_zoom_beat = (seg_idx % 2 == 1)
 
                   if aspect <= 0.82:
-                      # الحالة أ: الفيديو الأصلي عمودي (9:16 أو قريب منه) -> ملء الشاشة بالكامل (1080x1920) في كل اللقطات بدون أشرطة سوداء!
                       zf = 1.05 if is_zoom_beat else 1.00
                       sw = int(round(1080 * zf))
                       sh = int(round(1920 * zf))
-                      # التأكد من أن الأبعاد زوجية لـ libx264
                       sw += (sw % 2)
                       sh += (sh % 2)
 
                       cx = int(round((sw - 1080) * face_x))
-                      # حساب القص العمودي مع حماية الرأس (Headroom Lock): لا ننزل تحت head_top_y أبداً!
                       desired_cy = int(round((sh - 1920) * max(0.15, face_y - 0.10)))
                       max_safe_cy = int(round(sh * head_top_y * 0.65))
                       cy = max(0, min(sh - 1920, min(desired_cy, max_safe_cy)))
@@ -875,8 +851,6 @@ jobs:
                           "eq=contrast=1.04:saturation=1.07,fps=30,format=yuv420p"
                       )
                   else:
-                      # الحالة ب: الفيديو الأصلي أفقي أو مربع (مثل 16:9 أو 4:3) -> كادر سينمائي موحد (1080x1240) في المنتصف
-                      # مع خلفية ضبابية زجاجية واضحة وحماية كاملة لرأس المتحدث في جميع اللقطات!
                       zf = 1.05 if is_zoom_beat else 1.00
                       box_w, box_h = 1044, 1220
                       fg_h = int(round(box_h * zf))
@@ -937,7 +911,7 @@ jobs:
               return framed_visual, safe_total_dur
 
           # -------------------------------------------------------------------------
-          # 5. المخرج الذكي (AI Brief Director): يقرأ ملفات الحملة بعمق ويصيغ Hook قوي غير مكرر
+          # 5. المخرج الذكي (AI Brief Director): يقرأ ملفات الحملة ويمنع قطع آخر كلمة في العنوان
           # -------------------------------------------------------------------------
           def extract_json_object(raw_text):
               if not raw_text:
@@ -1016,7 +990,7 @@ jobs:
               if not found_mentions:
                   found_mentions = [f"@{clean_tag}"]
               if not found_hashtags:
-                  found_hashtags = [f"#{creator.replace(' ', '')}", "#RealDiamonds", "#Botswana", "#TravelDiary"]
+                  found_hashtags = [f"#{creator.replace(' ', '')}", "#AI", "#Tech", "#Finance", "#ViralClips"]
 
               strict_tags = found_hashtags[:5]
               if f"#{creator.replace(' ', '')}" not in [t for t in strict_tags]:
@@ -1032,15 +1006,15 @@ jobs:
           {transcript_text[:1400] if transcript_text else f'Viral clip from {creator}'}
 
           STRICT BRIEF RULES:
-          1. Create a compelling, specific 5-to-7 word 'hook_headline' that directly reflects what is being said in the transcript AND the owner's priority messaging (for example: "{creator.upper()} SEES HOW DIAMONDS BUILT BOTSWANA" or "HOW NATURAL DIAMONDS FUND FREE COLLEGE" — DO NOT write generic boring titles like "{creator.upper()} IN BOTSWANA").
+          1. Create a compelling, complete 4-to-6 word 'hook_headline' (under 38 characters) that directly reflects what is being said in the transcript AND the owner's priority messaging. Make sure the sentence is 100% grammatically complete and never ends with a dangling preposition.
           2. Choose the best visual theme from: ["luxury_gold", "podcast_cyan", "crimson_energy", "emerald_fintech", "cinema_minimal"].
           3. Use ONLY 4 to 6 hashtags per post, including #{creator.replace(' ', '')} and campaign-owned hashtags ({hashtags_str}).
 
           Return ONLY valid JSON:
           {{
-            "hook_headline": "SPECIFIC 5-TO-7 WORD VIRAL HOOK MATCHING TRANSCRIPT & BRIEF",
+            "hook_headline": "COMPLETE 4-TO-6 WORD VIRAL HOOK UNDER 38 CHARS",
             "creator_pill": "{creator.upper()[:22]}",
-            "theme_choice": "luxury_gold",
+            "theme_choice": "podcast_cyan",
             "pinned_comment_question": "An engaging positive question to pin in the comments to boost watch-time",
             "rules_checklist_ar": "ملخص دقيق بالعربية لما فهمه النظام من ملفات الحملة وتوقيتاتها وكيف طبقه في الفيديو",
             "youtube_title": "Viral title mentioning {creator} with {hashtags_str}",
@@ -1051,36 +1025,42 @@ jobs:
 
               ai_plan = call_llm_brain(prompt) or {}
               hook = strip_emojis_and_clean(ai_plan.get("hook_headline", ""))
-              if not hook or hook.upper() == f"{creator.upper()} IN BOTSWANA" or len(hook.split()) < 3:
-                  if "diamond" in full_instructions.lower() or "botswana" in full_instructions.lower():
-                      hook = f"HOW DIAMONDS FUND FREE EDUCATION IN BOTSWANA"
-                  else:
-                      hook = f"WATCH WHAT {creator.upper()} DISCOVERED HERE"
+              if not hook or len(hook.split()) < 3:
+                  hook = f"THE TRUTH FROM {creator.upper()}"
 
               words_h = hook.upper().split()
               safe_hook = []
               cur_l = 0
               for wh in words_h:
-                  if cur_l + len(wh) + 1 <= 44:
+                  if cur_l + len(wh) + 1 <= 42:
                       safe_hook.append(wh)
                       cur_l += len(wh) + 1
                   else:
                       break
-              ai_plan["hook_headline"] = " ".join(safe_hook) if safe_hook else f"HOW DIAMONDS TRANSFORMED BOTSWANA"
+
+              # إزالة أي حروف جر أو أدوات ربط معلقة في آخر العنوان (مثل IN أو TO أو FOR) لضمان جملة تامة المعنى 100%
+              DANGLING_END_WORDS = {
+                  "IN", "ON", "AT", "TO", "FOR", "WITH", "FROM", "BY",
+                  "ABOUT", "INTO", "THE", "A", "AN", "AND", "OR", "OF"
+              }
+              while len(safe_hook) > 2 and safe_hook[-1] in DANGLING_END_WORDS:
+                  safe_hook.pop()
+
+              ai_plan["hook_headline"] = " ".join(safe_hook) if safe_hook else f"INSIDE {creator.upper()}"[:34]
               ai_plan["creator_pill"] = f"{creator.upper()[:22]}"
 
               if not ai_plan.get("pinned_comment_question"):
-                  ai_plan["pinned_comment_question"] = f"Did you know natural diamonds fund university scholarships in Botswana? What stood out to you from {creator}'s trip? 👇"
+                  ai_plan["pinned_comment_question"] = f"Do you agree with {creator}'s breakdown here? Drop your thoughts in the comments 👇"
               if not ai_plan.get("rules_checklist_ar"):
                   ai_plan["rules_checklist_ar"] = (
-                      f"قرأ النظام ملفات الحملة المقفلة وملف التوقيتات، واستخدم لقطة القارب حول الألماس والتعليم والحياة البرية "
-                      f"مع حماية رأس المتحدث (2D Headroom Lock) وتطبيق 5 هاشتاغات معتمدة فقط ({hashtags_str})."
+                      f"قرأ النظام ملفات الحملة وتوقيتاتها، واستخرج أقوى مقطع لـ {creator} مع حماية الرأس "
+                      f"(2D Headroom Lock) وضبط العنوان والهاشتاغات المعتمدة ({hashtags_str})."
                   )
 
               if not ai_plan.get("tiktok_caption"):
-                  ai_plan["tiktok_caption"] = f"{ai_plan['hook_headline']} ({creator} in Botswana) {mentions_str} {hashtags_str}"
+                  ai_plan["tiktok_caption"] = f"{ai_plan['hook_headline']} ({creator}) {mentions_str} {hashtags_str}"
               if not ai_plan.get("instagram_caption"):
-                  ai_plan["instagram_caption"] = f"{ai_plan['hook_headline']} — {creator} learning how natural diamonds fund scholarships & wildlife conservation in Botswana. {mentions_str}\n.\n{hashtags_str}"
+                  ai_plan["instagram_caption"] = f"{ai_plan['hook_headline']} — Featuring {creator}. {mentions_str}\n.\n{hashtags_str}"
               if not ai_plan.get("youtube_title"):
                   ai_plan["youtube_title"] = f"{ai_plan['hook_headline']} ({creator}) {hashtags_str}"
               if not ai_plan.get("youtube_description"):
@@ -1089,7 +1069,7 @@ jobs:
               return ai_plan
 
           # -------------------------------------------------------------------------
-          # 6. الريندر النهائي (HTML5 Multi-Theme Header بدون سواد يغطي الخلفية + ترجمة مرفوعة كبيرة وواضحة)
+          # 6. الريندر النهائي (HTML5 Multi-Theme Header + ترجمة مرفوعة كبيرة وواضحة)
           # -------------------------------------------------------------------------
           def render_themed_html5_overlay(hook_headline, creator_pill, theme, camp_dir):
               overlay_png = os.path.join(camp_dir, "header_overlay.png")
@@ -1175,7 +1155,6 @@ jobs:
 
           def build_opusclip_active_word_ass(words, theme, ass_path):
               active_col = theme.get("ass_active_bgr", "&H0000D7FF&")
-              # رفع الترجمة إلى MarginV=380 بحجم خط 68 لتكون فوق حافة الفيديو السفلية مباشرة وفي منطقة النظر الذهبية
               header_lines = [
                   "[Script Info]",
                   "ScriptType: v4.00+",

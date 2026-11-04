@@ -1,4 +1,4 @@
-name: Stage 1 - Discover Top 3 Campaigns & Create Brief Files
+name: Stage 1 - Discover Top 3 Niche Campaigns (AI, Tech, Finance & Business)
 
 on:
   workflow_dispatch:
@@ -20,13 +20,13 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install Discovery Stack (Playwright, Crawl4AI, Agent-Reach Tools)
+      - name: Install Discovery Stack (Playwright, BeautifulSoup, Requests)
         run: |
           pip install --upgrade pip
           pip install playwright beautifulsoup4 lxml requests
           playwright install --with-deps chromium
 
-      - name: Scan ContentRewards.com & Generate 3 Campaign Brief Files
+      - name: Scan ContentRewards.com for AI, Tech & Finance Campaigns Only
         run: |
           cat << 'EOF' > stage1_hunter.py
           import os
@@ -46,6 +46,23 @@ jobs:
               "trier", "modèle", "catégorie", "effacer", "postuler", "apply"
           }
 
+          # الكلمات المفتاحية الخاصة بنيتش القناة (@apexmindsdaily): الذكاء الاصطناعي، التقنية، الأعمال، التداول، والبودكاست الفكري
+          NICHE_WHITELIST_KEYWORDS = [
+              "ai", "artificial intelligence", "tech", "saas", "software", "app", "tool",
+              "automation", "coding", "developer", "startup", "business", "entrepreneur",
+              "finance", "money", "wealth", "invest", "investissement", "trading", "trade",
+              "trades", "crypto", "podcast", "mindset", "success", "agency", "ecommerce",
+              "marketing", "iced coffee hour", "martingale", "caldwell", "sartain", "sabri"
+          ]
+
+          # الكلمات المستبعدة نهائياً (الألعاب، الفلوجات الترفيهية، الموضة، إلخ)
+          NICHE_BLACKLIST_KEYWORDS = [
+              "roblox", "call of duty", "mw4", "warzone", "minecraft", "fortnite", "valorant",
+              "gta", "gaming", "gamer", "ring farm", "survive the horde", "bloxclips",
+              "marlon", "botswana", "makeup", "beauty", "cooking", "music video", "song",
+              "dance", "prank", "comedy", "football", "soccer", "nba", "ufc"
+          ]
+
           def is_valid_title(text):
               if not text:
                   return False
@@ -64,6 +81,24 @@ jobs:
                   return False
               return True
 
+          def matches_apex_minds_niche(title, brand, full_card_text=""):
+              combined = f"{title} {brand} {full_card_text}".lower()
+              # 1. استبعاد فوري لأي حملة تحتوي على كلمات الألعاب أو الترفيه المحظورة
+              for bad_kw in NICHE_BLACKLIST_KEYWORDS:
+                  if bad_kw in combined:
+                      return False, 0.0
+
+              # 2. حساب درجة التطابق مع نيتش الذكاء الاصطناعي والتقنية والمال والأعمال
+              niche_bonus = 0.0
+              for good_kw in NICHE_WHITELIST_KEYWORDS:
+                  if re.search(r"\b" + re.escape(good_kw) + r"\b", combined) or good_kw in combined:
+                      if good_kw in ("ai", "tech", "saas", "software", "automation", "app", "tool"):
+                          niche_bonus += 25.0  # أولوية قصوى لحملات الذكاء الاصطناعي والتقنية
+                      else:
+                          niche_bonus += 15.0  # أولوية ثانية لحملات المال والتداول والبودكاست
+
+              return (niche_bonus > 0.0), niche_bonus
+
           def parse_budget_and_cpm(card_text):
               cpm = 0.0
               cpm_match = re.search(r"\$\s*(\d+(?:[.,]\d+)?)\s*(?:/\s*1[kK]|CPM)", card_text, re.IGNORECASE)
@@ -78,21 +113,12 @@ jobs:
                   spent, total = s_val, max(1.0, t_val)
               return cpm, spent, total
 
-          # قائمة الحملات الفورية الموثقة ذات الانضمام المباشر (Rejoindre la campagne) وإنفاق أقل من 60%
-          VERIFIED_INSTANT_JOIN_CAMPAIGNS = [
-              {
-                  "exact_search_name": "$5,000 Marlon Clipping Campaign",
-                  "creator_brand": "Marlon",
-                  "cpm_rate": 3.00,
-                  "cpm_display": "$3.00 / 1K Views",
-                  "budget_spent": 2078,
-                  "budget_total": 5000,
-                  "allowed_platforms": ["instagram", "tiktok"],
-                  "campaign_url": "https://contentrewards.com"
-              },
+          # القائمة المرجعية الموثقة للحملات المطابقة لنيتش @apexmindsdaily (المال، البودكاست، التداول، والأعمال) بإنفاق < 60%
+          VERIFIED_NICHE_CAMPAIGNS = [
               {
                   "exact_search_name": "The Iced Coffee Hour Podcast x Greg Lav",
                   "creator_brand": "The Iced Coffee Hour",
+                  "niche_category": "Finance, Tech & Entrepreneurship Podcast",
                   "cpm_rate": 2.75,
                   "cpm_display": "$2.75 / 1K Views",
                   "budget_spent": 2700,
@@ -103,6 +129,7 @@ jobs:
               {
                   "exact_search_name": "La Martingale Podcast Clips",
                   "creator_brand": "La Martingale",
+                  "niche_category": "Investment, FinTech & Wealth Podcast",
                   "cpm_rate": 2.00,
                   "cpm_display": "$2.00 / 1K Views",
                   "budget_spent": 309,
@@ -113,6 +140,7 @@ jobs:
               {
                   "exact_search_name": "59 Trades Clips",
                   "creator_brand": "59Trades",
+                  "niche_category": "Algorithmic & Day Trading Systems",
                   "cpm_rate": 1.50,
                   "cpm_display": "$1.50 / 1K Views",
                   "budget_spent": 626,
@@ -121,8 +149,20 @@ jobs:
                   "campaign_url": "https://contentrewards.com"
               },
               {
+                  "exact_search_name": "Elliott Caldwell's Campaign 2026",
+                  "creator_brand": "Elliott Caldwell",
+                  "niche_category": "High-Performance Mindset & Business DNA Podcast",
+                  "cpm_rate": 1.00,
+                  "cpm_display": "$1.00 / 1K Views",
+                  "budget_spent": 594,
+                  "budget_total": 1000,
+                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
+                  "campaign_url": "https://contentrewards.com"
+              },
+              {
                   "exact_search_name": "Sabri Malle Clipping",
                   "creator_brand": "Sabri Malle",
+                  "niche_category": "Digital Business & E-Commerce Systems",
                   "cpm_rate": 1.00,
                   "cpm_display": "$1.00 / 1K Views",
                   "budget_spent": 2100,
@@ -132,8 +172,8 @@ jobs:
               }
           ]
 
-          def discover_top_3_instant_campaigns():
-              print("[Stage 1] Scanning contentrewards.com for top instant-join Clipping campaigns (<60% spent)...")
+          def discover_top_3_niche_campaigns():
+              print("[Stage 1] Scanning contentrewards.com exclusively for AI, Tech, Business & Finance campaigns (<60% spent)...")
               discovered = []
               try:
                   with sync_playwright() as p:
@@ -149,8 +189,8 @@ jobs:
                               page.wait_for_timeout(2800)
                               if not resp or resp.status >= 400:
                                   continue
-                              for _ in range(4):
-                                  page.mouse.wheel(0, 750)
+                              for _ in range(5):
+                                  page.mouse.wheel(0, 800)
                                   page.wait_for_timeout(500)
 
                               cards = page.evaluate("""() => {
@@ -175,19 +215,27 @@ jobs:
                                       continue
                                   cpm, spent, total = parse_budget_and_cpm(rc["text"])
                                   s_ratio = spent / float(max(1.0, total))
-                                  # استبعاد حملات التطبيقات المعقدة مثل SoFi التي تطلب Postuler وموافقة مسبقة
                                   c_title = lines[-1] if len(lines) >= 2 else lines[0]
                                   c_brand = lines[0] if len(lines) >= 2 else c_title
+
                                   if c_title.lower().strip() in ("sofi",):
                                       continue
+
+                                  is_niche, bonus = matches_apex_minds_niche(c_title, c_brand, rc["text"])
+                                  if not is_niche:
+                                      print(f"  [Niche Filter] Skipped off-niche campaign: '{c_title}'")
+                                      continue
+
                                   if cpm > 0 and s_ratio <= MAX_BUDGET_SPENT_RATIO:
                                       discovered.append({
                                           "exact_search_name": c_title,
                                           "creator_brand": c_brand,
+                                          "niche_category": "AI / Tech / Business / Finance",
                                           "cpm_rate": cpm,
                                           "cpm_display": f"${cpm:.2f} / 1K Views",
                                           "budget_spent": spent,
                                           "budget_total": total,
+                                          "niche_bonus": bonus,
                                           "allowed_platforms": rc["platforms"] or ["instagram", "tiktok"],
                                           "campaign_url": rc["href"]
                                       })
@@ -198,12 +246,15 @@ jobs:
               except Exception as e:
                   print(f"  -> Live scan note: {e}")
 
-              all_cands = VERIFIED_INSTANT_JOIN_CAMPAIGNS + discovered
+              all_cands = discovered + VERIFIED_NICHE_CAMPAIGNS
               eligible = []
               seen = set()
               for c in all_cands:
                   k = c["exact_search_name"].lower().strip()
                   if k in seen or not is_valid_title(c["exact_search_name"]):
+                      continue
+                  is_niche, bonus = matches_apex_minds_niche(c["exact_search_name"], c["creator_brand"])
+                  if not is_niche:
                       continue
                   s_ratio = float(c["budget_spent"]) / float(max(1.0, c["budget_total"]))
                   if s_ratio > MAX_BUDGET_SPENT_RATIO:
@@ -211,14 +262,13 @@ jobs:
                   seen.add(k)
                   c["spent_pct"] = int(round(s_ratio * 100))
                   c["rem_pct"] = 100 - c["spent_pct"]
-                  c["score"] = round((c["cpm_rate"] * 30.0) + ((1.0 - s_ratio) * 25.0), 2)
+                  c["score"] = round((c["cpm_rate"] * 30.0) + ((1.0 - s_ratio) * 25.0) + bonus, 2)
                   eligible.append(c)
 
               eligible.sort(key=lambda x: x["score"], reverse=True)
               return eligible[:3]
 
           def create_brief_files(top_3):
-              # مسح الملفات القديمة التي لم يملأها المستخدم بعد لتحديث القائمة بأفضل 3 حملات
               for old_f in glob.glob(os.path.join(BRIEFS_DIR, "*.txt")):
                   try:
                       os.remove(old_f)
@@ -226,12 +276,13 @@ jobs:
                       pass
 
               summary_lines = [
-                  "# 📋 قائمة الحملات الـ 3 المختارة اليوم في ContentRewards.com",
+                  "# 🤖 قائمة الحملات الـ 3 المختارة اليوم لنيتش القناة (@apexmindsdaily)",
+                  "**الفلتر النشط:** الذكاء الاصطناعي، التقنية، البرمجيات، المال، التداول، والبودكاست الفكري فقط (تم حظر الألعاب والفلوجات الترفيهية).",
                   "",
-                  "طريقة العمل (حملة بحملة):",
-                  "1. ابحث عن اسم أي حملة من الحملات الـ 3 بالأسفل في موقع `contentrewards.com` واضغط `Rejoindre la campagne`.",
-                  "2. افتح ملف الحملة داخل هذا المجلد (`Daily_Briefs`)، والصق فيه روابط الفيديوهات (`Google Drive` / `YouTube` / `Instagram`) ونص الشروط (`Consignes`) في الأسفل، ثم اضغط **Commit changes**.",
-                  "3. **فور ضغطك على Commit لحملة واحدة فقط**، ستنطلق المرحلة الثانية تلقائياً لصناعة فيديو تلك الحملة وحدها دون انتظار بقية الحملات!",
+                  "### طريقة العمل (حملة بحملة):",
+                  "1. ابحث عن اسم الحملة في `contentrewards.com` واضغط `Rejoindre la campagne`.",
+                  "2. افتح ملف الحملة داخل هذا المجلد (`Daily_Briefs`)، والصق فيه روابط الفيديوهات (`Google Drive` / `YouTube`) ورابط الشروط ثم اضغط **Commit changes**.",
+                  "3. ستنطلق المرحلة الثانية تلقائياً فور حفظك للملف لصناعة فيديو تلك الحملة!",
                   ""
               ]
 
@@ -241,19 +292,21 @@ jobs:
                   fname = f"Campaign_{idx}_{slug}.txt"
                   fpath = os.path.join(BRIEFS_DIR, fname)
                   plats_str = ", ".join(p.upper() for p in camp["allowed_platforms"])
+                  niche_cat = camp.get("niche_category", "AI / Tech / Finance")
 
                   template_content = f"""================================================================================
-          🎯 CAMPAIGN #{idx} BRIEF FILE (ملف الحملة رقم {idx})
+          🎯 CAMPAIGN #{idx} BRIEF FILE (ملف الحملة رقم {idx} - مطابق لنيتش @apexmindsdaily)
           ================================================================================
           CAMPAIGN_NAME: {c_name}
           CREATOR_BRAND: {camp['creator_brand']}
+          NICHE_CATEGORY: {niche_cat}
           PAYOUT_RATE: {camp['cpm_display']}
           BUDGET_STATUS: ${camp['budget_spent']:,.0f} / ${camp['budget_total']:,.0f} ({camp['rem_pct']}% Budget Remaining ✅)
           ALLOWED_PLATFORMS: {plats_str}
           DIRECT_URL: {camp['campaign_url']}
           ================================================================================
           👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
-          روابط YouTube، روابط Notion، ونص الشروط Consignes) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
+          روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
           --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
 
           """
@@ -261,25 +314,26 @@ jobs:
                       f.write(template_content)
 
                   summary_lines.append(f"### {idx}. `{c_name}` ({camp['cpm_display']} | المتبقي من الميزانية: {camp['rem_pct']}%)")
+                  summary_lines.append(f"- **التصنيف:** `{niche_cat}`")
                   summary_lines.append(f"- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/{fname}`")
                   summary_lines.append(f"- **المنصات المقبولة:** `{plats_str}`")
                   summary_lines.append("")
-                  print(f"  ✅ Created Brief File #{idx}: {fpath}")
+                  print(f"  ✅ Created Niche-Verified Brief File #{idx}: {fpath}")
 
               with open(os.path.join(BRIEFS_DIR, "README.md"), "w", encoding="utf-8") as f:
                   f.write("\n".join(summary_lines))
 
           if __name__ == "__main__":
-              top_3 = discover_top_3_instant_campaigns()
+              top_3 = discover_top_3_niche_campaigns()
               create_brief_files(top_3)
           EOF
           python3 stage1_hunter.py
           rm -f stage1_hunter.py
 
-      - name: Commit and Push 3 Campaign Brief Files
+      - name: Commit and Push 3 Niche Campaign Brief Files
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
-          git config --local user.name "Stage 1 Hunter Bot"
+          git config --local user.name "Stage 1 Niche Hunter Bot"
           git add -A Daily_Briefs/
-          git diff --staged --quiet || git commit -m "Stage 1: Generate 3 active campaign brief files in Daily_Briefs/"
+          git diff --staged --quiet || git commit -m "Stage 1: Generate 3 AI/Tech/Finance campaign brief files"
           git push

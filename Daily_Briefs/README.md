@@ -13,6 +13,6 @@
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_The_Iced_Coffee_Hour_Podcast.txt`
 - **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
 
-### 3. `Pokemon Clipping !` ($2.20 / 1K Views | المتبقي من الميزانية: 99%)
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_Pokemon_Clipping.txt`
-- **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`
+### 3. `Up to $2.00/1K` ($2.00 / 1K Views | المتبقي من الميزانية: 100%)
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_Up_to_2_00_1K.txt`
+- **المنصات المقبولة:** `TIKTOK`

@@ -12,11 +12,3 @@ DIRECT_URL: https://contentrewards.com
 روابط YouTube، روابط Notion، ونص الشروط Consignes) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
 
-
-https://www.youtube.com/@Mar3LG
-https://reachclipping.com/Marlon 
-Password: Marlon123
-
-https://drive.google.com/drive/folders/11C6zF0VE3otqH4F9Pc3o-ZINSYmk6RDk
-https://docs.google.com/document/d/1byUe_IuIjGYAAikJTaxNmXm6Ou9CPqi5b6yAyLTqq58/edit?usp=drivesdk
-

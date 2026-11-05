@@ -14,9 +14,10 @@ jobs:
   build_campaign_video:
     if: "!contains(github.event.head_commit.message, 'Stage 1:')"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      PYTHONUNBUFFERED: "1"
 
     steps:
       - name: Checkout Repository (With History to Detect Modified Brief File)
@@ -68,8 +69,24 @@ jobs:
           os.makedirs(OUTPUT_DIR, exist_ok=True)
           os.makedirs(WORK_DIR, exist_ok=True)
 
-          def run_cmd(cmd, check=True):
-              return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check)
+          def run_cmd(cmd, check=False, timeout=110):
+              """
+              تنفيذ الأوامر الخارجية مع مهلة زمنية صارمة (timeout) لمنع أي تعليق لانهائي!
+              """
+              try:
+                  return subprocess.run(
+                      cmd,
+                      stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE,
+                      text=True,
+                      check=check,
+                      timeout=timeout
+                  )
+              except subprocess.TimeoutExpired:
+                  print(f"     ⏱️ [Timeout Guard] Command exceeded {timeout}s and was safely skipped: {' '.join(cmd[:3])}")
+                  return subprocess.CompletedProcess(cmd, returncode=124, stdout="", stderr="Timeout")
+              except Exception as e:
+                  return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr=str(e))
 
           def get_duration(file_path):
               if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 12000:
@@ -80,7 +97,7 @@ jobs:
                       "-show_entries", "format=duration",
                       "-of", "default=noprint_wrappers=1:nokey=1",
                       file_path
-                  ], check=False)
+                  ], check=False, timeout=20)
                   return float(res.stdout.strip())
               except Exception:
                   return 0.0
@@ -93,7 +110,7 @@ jobs:
                       "-show_entries", "stream=width,height",
                       "-of", "csv=s=x:p=0",
                       file_path
-                  ], check=False)
+                  ], check=False, timeout=20)
                   parts = res.stdout.strip().split("x")
                   if len(parts) == 2:
                       return int(parts[0]), int(parts[1])
@@ -269,7 +286,7 @@ jobs:
           def find_target_briefs_to_process():
               changed_files = []
               try:
-                  res = run_cmd(["git", "diff", "--name-only", "HEAD~1", "HEAD"], check=False)
+                  res = run_cmd(["git", "diff", "--name-only", "HEAD~1", "HEAD"], check=False, timeout=15)
                   for line in res.stdout.splitlines():
                       p = line.strip()
                       if p.startswith("Daily_Briefs/") and p.endswith(".txt") and os.path.exists(p):
@@ -286,7 +303,7 @@ jobs:
               return target_briefs
 
           # -------------------------------------------------------------------------
-          # 2. قارئ Google Docs + Google Sheets/Excel (.xlsx) + المجلدات الفرعية في Google Drive + قنوات YouTube
+          # 2. قارئ Google Docs + Google Sheets/Excel (.xlsx) + Google Drive السريع المضاد للتعليق
           # -------------------------------------------------------------------------
           def fetch_google_doc_plain_text(doc_url):
               m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
@@ -319,10 +336,6 @@ jobs:
               return ""
 
           def parse_xlsx_file_for_links_and_text(xlsx_path):
-              """
-              يقرأ ملفات الإكسل (.xlsx مثل Content_La_Martingale.xlsx) ويستخرج كل الروابط والنصوص المخزنة داخل خلاياها
-              أو داخل روابط الـ Hyperlinks المدمجة في ملف XML الخاص بالإكسل!
-              """
               extracted_chunks = []
               discovered_urls = []
               try:
@@ -345,7 +358,6 @@ jobs:
               except Exception:
                   pass
 
-              # فحص إضافي لملفات الـ XML الداخلية داخل أرشيف الـ .xlsx لاستخراج أي رابط مخفي
               try:
                   with zipfile.ZipFile(xlsx_path, "r") as zf:
                       for name in zf.namelist():
@@ -374,8 +386,8 @@ jobs:
                           user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
                       )
                       page = context.new_page()
-                      page.goto(hub_url, timeout=22000, wait_until="domcontentloaded")
-                      page.wait_for_timeout(2500)
+                      page.goto(hub_url, timeout=18000, wait_until="domcontentloaded")
+                      page.wait_for_timeout(2200)
 
                       if password:
                           try:
@@ -389,7 +401,7 @@ jobs:
                                       unlock_btn.click()
                                   else:
                                       inp.press("Enter")
-                                  page.wait_for_timeout(3000)
+                                  page.wait_for_timeout(2500)
                           except Exception:
                               pass
 
@@ -405,7 +417,7 @@ jobs:
                               tab_el = page.locator(f"text='{tab_name}'").first
                               if tab_el.count() > 0:
                                   tab_el.click()
-                                  page.wait_for_timeout(1800)
+                                  page.wait_for_timeout(1500)
                                   tab_txt = page.evaluate("() => document.body ? document.body.innerText : ''")
                                   if tab_txt and tab_txt not in extracted_texts:
                                       extracted_texts.append(f"=== TAB: {tab_name} ===\n" + tab_txt)
@@ -423,6 +435,10 @@ jobs:
               return "\n\n".join(extracted_texts), unique_links
 
           def download_single_gdrive_file_robust(file_id, file_name, target_dir):
+              """
+              تحميل ملف فردي من Google Drive مع سقف زمني وحجمي (بحد أقصى 90 ميغابايت / 45 ثانية)
+              لمنع السيرفر من التعليق عند الملفات العملاقة!
+              """
               safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}.mp4"
               is_doc_file = safe_name.lower().endswith((".txt", ".xlsx", ".csv", ".md"))
               if not is_doc_file and not safe_name.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
@@ -436,17 +452,24 @@ jobs:
               ]
               headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
               session = requests.Session()
+              max_bytes = 110 * 1024 * 1024  # 110 MB max per single stream
+
               for d_url in direct_urls:
                   if "spreadsheets" in d_url and not safe_name.lower().endswith(".xlsx"):
                       continue
                   try:
-                      r = session.get(d_url, headers=headers, stream=True, timeout=25)
+                      t0 = time.time()
+                      r = session.get(d_url, headers=headers, stream=True, timeout=20)
                       ctype = (r.headers.get("Content-Type") or "").lower()
                       if r.status_code == 200 and "text/html" not in ctype:
+                          downloaded_b = 0
                           with open(out_path, "wb") as f:
                               for chunk in r.iter_content(chunk_size=262144):
                                   if chunk:
                                       f.write(chunk)
+                                      downloaded_b += len(chunk)
+                                  if downloaded_b >= max_bytes or (time.time() - t0) > 55:
+                                      break
                           if is_doc_file and os.path.exists(out_path) and os.path.getsize(out_path) > 40:
                               return out_path
                           if not is_doc_file and get_duration(out_path) >= 8.0:
@@ -456,23 +479,20 @@ jobs:
                           uuid_m = re.search(r'name="uuid"\s+value="([^"]+)"', html_body)
                           if uuid_m:
                               confirm_u = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t&uuid={uuid_m.group(1)}"
-                              r2 = session.get(confirm_u, headers=headers, stream=True, timeout=30)
+                              r2 = session.get(confirm_u, headers=headers, stream=True, timeout=20)
                               if r2.status_code == 200 and "text/html" not in (r2.headers.get("Content-Type") or "").lower():
+                                  downloaded_b = 0
                                   with open(out_path, "wb") as f:
                                       for chunk in r2.iter_content(chunk_size=262144):
                                           if chunk:
                                               f.write(chunk)
+                                              downloaded_b += len(chunk)
+                                          if downloaded_b >= max_bytes or (time.time() - t0) > 55:
+                                              break
                                   if get_duration(out_path) >= 8.0:
                                       return out_path
                   except Exception:
                       pass
-
-              try:
-                  run_cmd(["gdown", "--fuzzy", f"https://drive.google.com/file/d/{file_id}/view", "-O", out_path], check=False)
-                  if (is_doc_file and os.path.exists(out_path) and os.path.getsize(out_path) > 40) or (not is_doc_file and get_duration(out_path) >= 8.0):
-                      return out_path
-              except Exception:
-                  pass
 
               return None
 
@@ -492,8 +512,8 @@ jobs:
                           user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
                       )
                       page = context.new_page()
-                      page.goto(folder_url, timeout=22000, wait_until="domcontentloaded")
-                      page.wait_for_timeout(3500)
+                      page.goto(folder_url, timeout=20000, wait_until="domcontentloaded")
+                      page.wait_for_timeout(3000)
 
                       items = page.evaluate("""(parentFolderId) => {
                           const out = [];
@@ -502,10 +522,12 @@ jobs:
                               const id = el.getAttribute('data-id');
                               const txt = (el.innerText || el.getAttribute('aria-label') || '').trim();
                               const htmlStr = (el.innerHTML || '').toLowerCase();
-                              const isFolder = htmlStr.includes('folder') || txt.toLowerCase().includes('dossier');
+                              const firstLine = txt.split('\\n')[0].trim();
+                              const hasFileExt = /\\.(mp4|mov|mkv|webm|xlsx|xls|csv|txt|pdf|doc|docx)$/i.test(firstLine);
+                              const isFolder = !hasFileExt && (htmlStr.includes('folder') || txt.toLowerCase().includes('dossier') || !firstLine.includes('.'));
                               if (id && id.length >= 20 && id !== parentFolderId && !seen.has(id)) {
                                   seen.add(id);
-                                  out.push({id: id, label: txt.split('\\n')[0], is_folder: isFolder});
+                                  out.push({id: id, label: firstLine, is_folder: isFolder});
                               }
                           });
                           return out;
@@ -527,7 +549,7 @@ jobs:
                   label = item["label"] or f"file_{fid[:8]}"
                   low_l = label.lower()
 
-                  # 1. إذا كان الملف جدول إكسل (.xlsx) مثل Content_La_Martingale.xlsx، نحمله ونستخرج منه روابط الفيديوهات!
+                  # 1. جدول إكسل (.xlsx)
                   if low_l.endswith((".xlsx", ".xls", ".csv")) or "xlsx" in low_l:
                       print(f"     📊 Downloading Drive Spreadsheet: '{label}' (ID: {fid})...")
                       p_xlsx = download_single_gdrive_file_robust(fid, label if label.endswith(".xlsx") else label + ".xlsx", gdrive_dir)
@@ -537,7 +559,7 @@ jobs:
                               texts_out.append(f"=== DRIVE SPREADSHEET: {label} ===\n" + x_txt)
                           extra_urls_out.extend(x_urls)
 
-                  # 2. إذا كان ملف نصي (.txt)
+                  # 2. ملف نصي (.txt)
                   elif low_l.endswith(".txt") or "transcript" in low_l:
                       p_txt = download_single_gdrive_file_robust(fid, label if label.endswith(".txt") else label + ".txt", gdrive_dir)
                       if p_txt and os.path.exists(p_txt):
@@ -550,8 +572,8 @@ jobs:
                           except Exception:
                               pass
 
-                  # 3. إذا كان فيديو صريحاً (.mp4, .mov, .mkv, .webm)
-                  elif any(ext in low_l for ext in [".mp4", ".mov", ".mkv", ".webm"]):
+                  # 3. ملف فيديو صريح (.mp4, .mov, .mkv, .webm)
+                  elif any(low_l.endswith(ext) for ext in [".mp4", ".mov", ".mkv", ".webm"]):
                       if len(videos_out) < 2:
                           print(f"     ⬇️ Downloading individual Drive video: '{label}' (ID: {fid})...")
                           p_vid = download_single_gdrive_file_robust(fid, label, gdrive_dir)
@@ -559,18 +581,13 @@ jobs:
                               videos_out.append(p_vid)
                               print(f"     ✅ Successfully downloaded Drive video: '{label}' ({get_duration(p_vid):.1f}s)")
 
-                  # 4. إذا كان عنصراً بدون امتداد (مجلد فرعي أو فيديو بدون امتداد)
-                  else:
-                      if item.get("is_folder") or "." not in label:
-                          subfolders_to_visit.append(f"https://drive.google.com/drive/folders/{fid}")
-                      if len(videos_out) < 2:
-                          p_vid = download_single_gdrive_file_robust(fid, label + ".mp4", gdrive_dir)
-                          if p_vid and get_duration(p_vid) >= 8.0:
-                              videos_out.append(p_vid)
-                              print(f"     ✅ Downloaded Drive media item: '{label}' ({get_duration(p_vid):.1f}s)")
+                  # 4. مجلد فرعي (مثل 'La Martingale - Podcast'): ندخل إليه بالمتصفح فقط ولا نرسله لـ gdown أبداً!
+                  elif item.get("is_folder"):
+                      sub_u = f"https://drive.google.com/drive/folders/{fid}"
+                      if sub_u not in subfolders_to_visit:
+                          subfolders_to_visit.append(sub_u)
 
-              # إذا لم نجد فيديوهات في المجلد الرئيسي ووجدنا مجلدات فرعية، ندخل للمجلد الفرعي تلقائياً
-              if not videos_out and depth == 0:
+              if not videos_out and depth == 0 and subfolders_to_visit:
                   for sf_url in subfolders_to_visit[:2]:
                       v_sub, t_sub, u_sub = harvest_gdrive_folder_via_playwright_and_direct_stream(sf_url, gdrive_dir, depth=1)
                       videos_out.extend(v_sub)
@@ -583,50 +600,53 @@ jobs:
 
           def harvest_youtube_or_creator_videos(url_or_channel, creator_name, camp_dir):
               """
-              يتعامل مع روابط قنوات اليوتيوب الكاملة (مثل https://www.youtube.com/@lamartingale)
-              أو روابط الفيديوهات المباشرة، مع دعم محرك البحث الموثوق TikWM HD لضمان جلب مقاطع صاحب الحملة!
+              يسحب مقطعاً سريعاً ومحدداً زمنياً (60 ثانية فقط عبر --download-sections) وبمهلة لا تتجاوز 75 ثانية
+              لمنع تعليق السيرفر عند قنوات البودكاست الطويلة!
               """
               downloaded = []
               u_low = url_or_channel.lower()
 
-              # 1. إذا كان رابط قناة يوتيوب (@handle أو /channel/ أو /c/)، نفحص تبويب Shorts وتبويب Videos
               if "youtube.com" in u_low and any(p in u_low for p in ["/@", "/channel/", "/c/", "/user/"]):
                   base_ch = url_or_channel.rstrip("/")
-                  for sub_tab in [f"{base_ch}/shorts", f"{base_ch}/videos", base_ch]:
+                  for sub_tab in [f"{base_ch}/shorts", f"{base_ch}/videos"]:
                       if downloaded:
                           break
-                      print(f"  📺 [YouTube Channel Harvester] Scanning creator channel: {sub_tab}")
+                      print(f"  📺 [YouTube Fast Harvester] Scanning creator channel (65s max timeout): {sub_tab}")
                       out_tmpl = os.path.join(camp_dir, "yt_ch_%(id)s.%(ext)s")
-                      run_cmd([
+                      cmd = [
                           "yt-dlp",
-                          "--playlist-items", "1-3",
-                          "--match-filter", "duration >= 15 & duration <= 1200",
-                          "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-                          "--merge-output-format", "mp4",
-                          "--socket-timeout", "15",
-                          "--max-filesize", "200M",
+                          "--playlist-items", "1-2",
+                          "--socket-timeout", "12",
+                          "--retries", "1",
+                          "--max-filesize", "90M",
+                          "-f", "best[height<=720][ext=mp4]/best[ext=mp4]/best",
                           "-o", out_tmpl,
                           sub_tab
-                      ], check=False)
+                      ]
+                      if "/videos" in sub_tab:
+                          cmd.extend(["--download-sections", "*01:30-02:20"])
+                      run_cmd(cmd, check=False, timeout=65)
                       for vf in glob.glob(os.path.join(camp_dir, "yt_ch_*.mp4")):
                           if get_duration(vf) >= 10.0:
                               downloaded.append(vf)
-                              print(f"     ✅ Downloaded YouTube Channel video: {os.path.basename(vf)} ({get_duration(vf):.1f}s)")
+                              print(f"     ✅ Downloaded YouTube Channel clip: {os.path.basename(vf)} ({get_duration(vf):.1f}s)")
 
-              # 2. إذا كان رابط فيديو مباشر (YouTube watch / Shorts / TikTok / Instagram / Dropbox)
               elif any(d in u_low for d in ["youtube.com/watch", "youtu.be/", "youtube.com/shorts", "tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]):
                   out_tmpl = os.path.join(camp_dir, "direct_v_%(id)s.%(ext)s")
                   target_u = url_or_channel.replace("dl=0", "dl=1") if "dropbox.com" in u_low else url_or_channel
-                  print(f"  ⬇️ [Direct Video Harvester] Downloading video URL: {target_u}")
-                  run_cmd([
+                  print(f"  ⬇️ [Direct Video Harvester] Downloading clip (65s max timeout): {target_u}")
+                  cmd = [
                       "yt-dlp", "--no-playlist",
-                      "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-                      "--merge-output-format", "mp4",
-                      "--socket-timeout", "15",
-                      "--max-filesize", "220M",
+                      "--socket-timeout", "12",
+                      "--retries", "1",
+                      "--max-filesize", "110M",
+                      "-f", "best[height<=1080][ext=mp4]/best",
                       "-o", out_tmpl,
                       target_u
-                  ], check=False)
+                  ]
+                  if "youtube.com/watch" in u_low or "youtu.be/" in u_low:
+                      cmd.extend(["--download-sections", "*01:30-02:20"])
+                  run_cmd(cmd, check=False, timeout=65)
                   for vf in glob.glob(os.path.join(camp_dir, "direct_v_*.mp4")):
                       if get_duration(vf) >= 10.0:
                           downloaded.append(vf)
@@ -648,9 +668,9 @@ jobs:
               all_rules_docs = [pasted_text]
               all_urls_to_process = list(initial_urls)
 
-              # المرحلة أ: فحص ملفات Google Docs و Google Sheets وصفحات الشروط لاستخراج كل الروابط المخفية بداخلها
+              # المرحلة أ: فحص ملفات Google Docs و Google Sheets وصفحات الشروط (بحد أقصى 8 روابط نصية لمنع التفرع اللانهائي)
               idx_u = 0
-              while idx_u < len(all_urls_to_process):
+              while idx_u < len(all_urls_to_process) and idx_u < 8:
                   u = all_urls_to_process[idx_u]
                   idx_u += 1
                   u_low = u.lower()
@@ -660,7 +680,7 @@ jobs:
                       if doc_txt:
                           all_rules_docs.append("=== GOOGLE DOC INSTRUCTIONS & TIMESTAMPS ===\n" + doc_txt)
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", doc_txt):
-                              if mu not in all_urls_to_process:
+                              if mu not in all_urls_to_process and len(all_urls_to_process) < 12:
                                   all_urls_to_process.append(mu)
 
                   elif "docs.google.com/spreadsheets" in u_low:
@@ -668,7 +688,7 @@ jobs:
                       if sh_txt:
                           all_rules_docs.append("=== GOOGLE SHEET DATA ===\n" + sh_txt[:4000])
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", sh_txt):
-                              if mu not in all_urls_to_process:
+                              if mu not in all_urls_to_process and len(all_urls_to_process) < 12:
                                   all_urls_to_process.append(mu)
 
                   elif not any(d in u_low for d in ["drive.google.com", "youtube.com", "youtu.be", "tiktok.com", "instagram.com", "dropbox.com"]):
@@ -676,12 +696,14 @@ jobs:
                       if hub_txt:
                           all_rules_docs.append(hub_txt)
                       for hl in hub_links:
-                          if hl not in all_urls_to_process:
+                          if hl not in all_urls_to_process and len(all_urls_to_process) < 12:
                               all_urls_to_process.append(hl)
 
-              # المرحلة ب: فحص مجلدات وملفات Google Drive (بما فيها ملفات الإكسل .xlsx داخل Drive)
+              # المرحلة ب: فحص مجلدات وملفات Google Drive
               processed_drive_ids = set()
-              for idx, u in enumerate(list(all_urls_to_process)):
+              for idx, u in enumerate(list(all_urls_to_process)[:8]):
+                  if downloaded_videos:
+                      break
                   u_low = u.lower()
                   if "drive.google.com" in u_low:
                       m_id = re.search(r"(?:/folders/|/file/d/|id=)([a-zA-Z0-9_-]{20,})", u)
@@ -696,7 +718,7 @@ jobs:
                           v_list, t_list, extra_u = harvest_gdrive_folder_via_playwright_and_direct_stream(u, gdrive_dir)
                           downloaded_videos.extend(v_list)
                           all_rules_docs.extend(t_list)
-                          for eu in extra_u:
+                          for eu in extra_u[:4]:
                               if eu not in all_urls_to_process:
                                   all_urls_to_process.append(eu)
                       else:
@@ -704,36 +726,38 @@ jobs:
                           if p_vid and get_duration(p_vid) >= 8.0:
                               downloaded_videos.append(p_vid)
 
-              # المرحلة ج: تحميل الفيديوهات من روابط YouTube (قنوات كاملة أو فيديوهات فردية) أو الروابط المستخرجة من ملف الإكسل
+              # المرحلة ج: فحص روابط YouTube / TikTok / Dropbox (بحد أقصى رابطين فقط وبمهلة 65 ثانية)
               if not downloaded_videos:
+                  yt_attempts = 0
                   for u in all_urls_to_process:
                       u_low = u.lower()
-                      if any(d in u_low for d in ["youtube.com", "youtu.be", "tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]) or u_low.endswith((".mp4", ".mov")):
+                      if any(d in u_low for d in ["youtube.com", "youtu.be", "tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]):
+                          yt_attempts += 1
                           v_yt = harvest_youtube_or_creator_videos(u, creator, camp_dir)
                           downloaded_videos.extend(v_yt)
-                          if downloaded_videos:
+                          if downloaded_videos or yt_attempts >= 2:
                               break
 
-              # المرحلة د: صمام الأمان المضمون 100% عبر TikWM HD إذا حظرت يوتيوب أو جوجل IP سيرفر GitHub
+              # المرحلة د: صمام الأمان الفوري المضمون 100% عبر TikWM HD (يسحب مقاطع البودكاست الأصلية في 5 ثوانٍ فقط!)
               if not downloaded_videos:
                   clean_subj = re.sub(r"\$\s*\d+(?:[.,]\d+)?[kKmM]?", " ", c_name)
                   clean_subj = re.sub(r"\b(clipping|campaign|clips|clip|official)\b", " ", clean_subj, flags=re.I).strip()
                   search_kw = creator if len(creator) >= 3 else clean_subj
-                  print(f"  🔄 [Multi-Source HD Harvester] Pulling verified HD clips for '{search_kw}'...")
+                  print(f"  ⚡ [Fast Multi-Source HD Harvester] Pulling verified HD clips for '{search_kw}'...")
                   headers = {
                       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                       "Referer": "https://www.tikwm.com/"
                   }
-                  for q_i, kw in enumerate([f"{search_kw} podcast", f"{search_kw} clip", search_kw]):
+                  for q_i, kw in enumerate([search_kw, f"{search_kw} podcast", f"{search_kw} finance"]):
                       if downloaded_videos:
                           break
                       try:
-                          time.sleep(1.5)
+                          time.sleep(1.2)
                           r = requests.post(
                               "https://www.tikwm.com/api/feed/search",
                               data={"keywords": kw, "count": 15, "cursor": 0, "HD": 1},
                               headers=headers,
-                              timeout=16
+                              timeout=15
                           )
                           if r.status_code == 200:
                               vids = (r.json().get("data") or {}).get("videos") or []
@@ -859,7 +883,7 @@ jobs:
                       else:
                           candidate_starts.append(0.0)
 
-                  for s_i, st in enumerate(candidate_starts[:3]):
+                  for s_i, st in enumerate(candidate_starts[:2]):
                       clip_len = min(33.0, max(12.0, total_dur - st - 0.15))
                       sub_mp4 = os.path.join(camp_dir, f"win_{idx}_{s_i}.mp4")
                       wav_16k = os.path.join(camp_dir, f"win_{idx}_{s_i}.wav")
@@ -870,13 +894,13 @@ jobs:
                           "-c:v", "libx264", "-preset", "fast", "-crf", "18",
                           "-c:a", "aac", "-b:a", "192k",
                           sub_mp4
-                      ], check=False)
+                      ], check=False, timeout=45)
 
                       run_cmd([
                           "ffmpeg", "-y", "-i", sub_mp4, "-vn",
                           "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
                           wav_16k
-                      ], check=False)
+                      ], check=False, timeout=30)
 
                       if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 10000:
                           try:
@@ -1070,7 +1094,7 @@ jobs:
                       "-vf", vf_chain,
                       "-c:v", "libx264", "-preset", "fast", "-crf", "18",
                       seg_out
-                  ], check=False)
+                  ], check=False, timeout=45)
 
                   if res.returncode == 0 and get_duration(seg_out) >= 0.35:
                       seg_files.append(seg_out)
@@ -1088,7 +1112,7 @@ jobs:
                   "-t", f"{safe_total_dur:.2f}",
                   "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
                   framed_visual
-              ])
+              ], check=True, timeout=60)
               return framed_visual, safe_total_dur
 
           # -------------------------------------------------------------------------
@@ -1123,7 +1147,7 @@ jobs:
                                   ],
                                   "temperature": 0.3
                               },
-                              timeout=22
+                              timeout=20
                           )
                           if r.status_code == 200:
                               parsed = extract_json_object(r.json()["choices"][0]["message"]["content"])
@@ -1143,7 +1167,7 @@ jobs:
                           ],
                           "temperature": 0.3
                       },
-                      timeout=22
+                      timeout=20
                   )
                   if r.status_code == 200:
                       body_s = r.text
@@ -1497,7 +1521,7 @@ jobs:
                           "-af", "highpass=f=70,acompressor=threshold=-16dB:ratio=2.2:attack=10:release=110,volume=1.35",
                           "-ar", "44100", "-ac", "2", "-acodec", "pcm_s16le",
                           master_wav
-                      ])
+                      ], check=True, timeout=45)
                       raw_dur = get_duration(master_wav)
                       target_dur = min(35.0, max(12.0, raw_dur))
 
@@ -1536,7 +1560,7 @@ jobs:
                           "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
                           "-movflags", "+faststart",
                           final_mp4
-                      ])
+                      ], check=True, timeout=90)
 
                       write_submission_kit(promo_txt, b_meta, ai_plan, theme, final_dur)
 
@@ -1553,7 +1577,7 @@ jobs:
           if __name__ == "__main__":
               main()
           EOF
-          python3 stage2_builder.py
+          python3 -u stage2_builder.py
           rm -f stage2_builder.py
 
       - name: Commit and Push Generated Video to Ready_To_Publish

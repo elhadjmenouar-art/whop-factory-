@@ -13,8 +13,3 @@ DIRECT_URL: https://contentrewards.com
 روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
 
-https://docs.google.com/document/d/128JRrDabuYRycb4Q0OuezgdWYsfbO_84EaeYMhe_Qjk/edit?usp=drivesdk
-
-https://docs.google.com/document/d/1PP_6QzTmTu1tcb_fqDLK14jkhvb2sJzgLsN6_07SC-8/edit?usp=drivesdk
-
-https://www.youtube.com/@LaMartingaleMedia

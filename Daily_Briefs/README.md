@@ -11,12 +11,12 @@
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_1_La_Martingale_Podcast_Clips.txt`
 - **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
 
-### 2. `59 Trades Clips` ($1.50 / 1K Views | المتبقي من الميزانية: 69%)
-- **التصنيف:** `Algorithmic & Day Trading Systems`
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_59_Trades_Clips.txt`
-- **المنصات المقبولة:** `INSTAGRAM, TIKTOK`
-
-### 3. `Parrot (shark tank episode) - $1.5/1k views` ($1.50 / 1K Views | المتبقي من الميزانية: 100%)
+### 2. `Let Him Mansplain Podcast Clipping` ($1.25 / 1K Views | المتبقي من الميزانية: 98%)
 - **التصنيف:** `AI / Tech / Business / Finance`
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_Parrot_shark_tank_episode_1_.txt`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_Let_Him_Mansplain_Podcast_Cl.txt`
 - **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`
+
+### 3. `59 Trades Clips` ($1.50 / 1K Views | المتبقي من الميزانية: 69%)
+- **التصنيف:** `Algorithmic & Day Trading Systems`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_59_Trades_Clips.txt`
+- **المنصات المقبولة:** `INSTAGRAM, TIKTOK`

@@ -1,13 +1,13 @@
 ================================================================================
-🎯 CAMPAIGN #3 BRIEF FILE (ملف الحملة رقم 3 - مطابق لنيتش @apexmindsdaily)
+🎯 CAMPAIGN #2 BRIEF FILE (ملف الحملة رقم 2 - مطابق لنيتش @apexmindsdaily)
 ================================================================================
-CAMPAIGN_NAME: Parrot (shark tank episode) - $1.5/1k views
-CREATOR_BRAND: Parrot Finance
+CAMPAIGN_NAME: Let Him Mansplain Podcast Clipping
+CREATOR_BRAND: ClipLaunch
 NICHE_CATEGORY: AI / Tech / Business / Finance
-PAYOUT_RATE: $1.50 / 1K Views
-BUDGET_STATUS: $0 / $5,000 (100% Budget Remaining ✅)
+PAYOUT_RATE: $1.25 / 1K Views
+BUDGET_STATUS: $168 / $10,500 (98% Budget Remaining ✅)
 ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
-DIRECT_URL: https://contentrewards.com/c/campaigns/44d6e9e6-42b6-4ff3-b646-4e5a1395b601
+DIRECT_URL: https://contentrewards.com/c/campaigns/705f6e21-38af-408c-9e55-c77e4611bf09
 ================================================================================
 👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
 روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:

@@ -11,7 +11,7 @@
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_1_La_Martingale_Podcast_Clips.txt`
 - **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
 
-### 2. `Let Him Mansplain Podcast Clipping` ($1.25 / 1K Views | المتبقي من الميزانية: 98%)
+### 2. `Let Him Mansplain Podcast Clipping` ($1.25 / 1K Views | المتبقي من الميزانية: 95%)
 - **التصنيف:** `AI / Tech / Business / Finance`
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_Let_Him_Mansplain_Podcast_Cl.txt`
 - **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`

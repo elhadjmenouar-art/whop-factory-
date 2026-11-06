@@ -1,4 +1,4 @@
-name: Stage 2 - Instant Single-Campaign Video Studio (Strict Owner Links Only + Ethical Filter)
+name: Stage 2 - Intelligent Multi-Candidate Studio (Strict Smart Filtering + Ethical Guard)
 
 on:
   push:
@@ -41,7 +41,7 @@ jobs:
           docker run -d -p 4416:4416 --name bgutil-pot brainicism/bgutil-ytdlp-pot-provider:latest || true
           sleep 3
 
-      - name: Strictly Process Pasted Campaign Links Only (Zero External Search + Anti-Gambling/NSFW Filter)
+      - name: Intelligent Multi-Candidate Selection & HD Clip Production
         run: |
           cat << 'EOF' > stage2_builder.py
           import os
@@ -73,7 +73,7 @@ jobs:
           os.makedirs(WORK_DIR, exist_ok=True)
 
           # -------------------------------------------------------------------------
-          # جدار الحماية الصارم ضد الرهانات والقمار والإباحية والعري والمواعدة
+          # جدار الحماية الصارم ضد القمار والرهانات والإباحية والعري والمواعدة
           # -------------------------------------------------------------------------
           STRICT_BANNED_ETHICAL_KEYWORDS = [
               "casino", "roulette", "gambling", "betting", "sportsbook", "poker", "blackjack",
@@ -183,22 +183,7 @@ jobs:
                       except Exception:
                           pass
               if removed > 0:
-                  print(f"🧹 [Auto-Cleaner] Cleaned {removed} legacy folders/files from '{OUTPUT_DIR}/'.")
-
-          def initialize_autonomous_free_llm_mesh():
-              active_brains = []
-              if os.environ.get("GITHUB_TOKEN"):
-                  active_brains.extend([
-                      "GitHub-Models:gpt-4o (Auto-Token)",
-                      "GitHub-Models:gpt-4o-mini (Auto-Token)",
-                      "GitHub-Models:Llama-3.3-70B-Instruct (Auto-Token)"
-                  ])
-              active_brains.extend([
-                  "Pollinations-OpenAI-Large (Zero-Key)",
-                  "G4F-MultiProvider-Mesh (Auto-Fallback)"
-              ])
-              print(f"🧠 [Autonomous LLM Mesh] Activated {len(active_brains)} self-healing AI brains!")
-              return active_brains
+                  print(f"🧹 [Auto-Cleaner] Cleaned {removed} legacy folders/files.")
 
           # -------------------------------------------------------------------------
           # محرك القوالب البصرية الـ 5 المتغيرة
@@ -286,7 +271,7 @@ jobs:
               return STUDIO_VISUAL_THEMES[keys[h_idx]]
 
           # -------------------------------------------------------------------------
-          # 1. قراءة ملف الحملة ومُوجّه الروابط الصارم (Owner Links Only)
+          # 1. قراءة ملف الحملة وتصنيف أفضل الخيارات الذكية (Smart Multi-Candidate Router)
           # -------------------------------------------------------------------------
           def clean_and_normalize_url(raw_url):
               u = str(raw_url).strip().rstrip(".,;)]>'\"")
@@ -313,7 +298,7 @@ jobs:
               if "docs.google.com/document" in low or "docs.google.com/spreadsheets" in low:
                   return 70
               if "youtube.com/@" in low or "youtube.com/channel/" in low or "youtube.com/c/" in low:
-                  return 20
+                  return 50
               return 10
 
           def parse_brief_file(filepath):
@@ -386,9 +371,6 @@ jobs:
 
               return target_briefs
 
-          # -------------------------------------------------------------------------
-          # 2. قارئ Google Docs + Excel (.xlsx) العميق لملفات صاحب الحملة فقط
-          # -------------------------------------------------------------------------
           def fetch_google_doc_plain_text(doc_url):
               m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
               if not m:
@@ -398,10 +380,10 @@ jobs:
               try:
                   r = requests.get(export_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
                   if r.status_code == 200 and len(r.text.strip()) > 20:
-                      print(f"     ✅ [Google Docs Reader] Extracted {len(r.text)} chars of instructions & timestamps!")
+                      print(f"     ✅ [Google Docs Reader] Extracted {len(r.text)} chars.")
                       return r.text
-              except Exception as e:
-                  print(f"     -> Google Docs export note: {e}")
+              except Exception:
+                  pass
               return ""
 
           def fetch_google_sheet_plain_text(sheet_url):
@@ -413,7 +395,7 @@ jobs:
               try:
                   r = requests.get(export_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
                   if r.status_code == 200 and len(r.text.strip()) > 10:
-                      print(f"     ✅ [Google Sheets Reader] Extracted {len(r.text)} chars of spreadsheet links & data!")
+                      print(f"     ✅ [Google Sheets Reader] Extracted {len(r.text)} chars.")
                       return r.text
               except Exception:
                   pass
@@ -444,47 +426,25 @@ jobs:
               except Exception:
                   pass
 
-              try:
-                  with zipfile.ZipFile(xlsx_path, "r") as zf:
-                      for name in zf.namelist():
-                          if name.endswith(".xml") or name.endswith(".rels"):
-                              content = zf.read(name).decode("utf-8", errors="ignore")
-                              for u in re.findall(r"https?://[^\s\"'<>)\]]+", content):
-                                  cu = clean_and_normalize_url(u)
-                                  if score_media_url_priority(cu) > 0:
-                                      discovered_urls.append(cu)
-              except Exception:
-                  pass
-
               unique_u = list(dict.fromkeys([u for u in discovered_urls if score_media_url_priority(u) > 0]))
               unique_u.sort(key=score_media_url_priority, reverse=True)
-
-              non_yt = [u for u in unique_u if "youtube.com" not in u.lower() and "youtu.be" not in u.lower()]
-              yt_shorts = [u for u in unique_u if "youtube.com/shorts/" in u.lower()]
-              yt_watch = [u for u in unique_u if "youtube.com/watch" in u.lower() or "youtu.be/" in u.lower()]
-
-              print(
-                  f"     📊 [Owner Excel Breakdown] Total={len(unique_u)} Owner URLs | "
-                  f"Drive/Social={len(non_yt)} | YT-Shorts={len(yt_shorts)} | YT-Episodes={len(yt_watch)}"
-              )
+              print(f"     📊 [Excel Deep Parser] Extracted {len(unique_u)} valid URLs.")
               return "\n".join(extracted_chunks[:350]), unique_u
 
           def auto_unlock_private_hub_and_scrape_tabs(hub_url, password, camp_dir):
               print(f"  🔓 [Auto-Unlocker Agent] Entering campaign hub: {hub_url}")
               extracted_texts = []
               discovered_links = []
-
               try:
                   with sync_playwright() as p:
                       browser = p.chromium.launch(headless=True)
                       context = browser.new_context(
                           viewport={"width": 1280, "height": 900},
-                          user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+                          user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
                       )
                       page = context.new_page()
                       page.goto(hub_url, timeout=18000, wait_until="domcontentloaded")
                       page.wait_for_timeout(2200)
-
                       if password:
                           try:
                               inp = page.locator("input[placeholder*='code' i], input[type='password'], input[type='text']").first
@@ -492,432 +452,121 @@ jobs:
                                   inp.click()
                                   inp.fill(password)
                                   page.wait_for_timeout(400)
-                                  unlock_btn = page.locator("button:has-text('Unlock'), button:has-text('Continue'), button:has-text('Enter'), button[type='submit']").first
-                                  if unlock_btn.count() > 0:
-                                      unlock_btn.click()
-                                  else:
-                                      inp.press("Enter")
+                                  page.locator("button:has-text('Unlock'), button[type='submit']").first.click()
                                   page.wait_for_timeout(2500)
                           except Exception:
                               pass
-
                       body_1 = page.evaluate("() => document.body ? document.body.innerText : ''")
                       if body_1:
-                          extracted_texts.append("=== HUB MAIN & REQUIREMENTS ===\n" + body_1)
-
-                      hrefs_1 = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)""")
-                      discovered_links.extend(hrefs_1)
-
-                      for tab_name in ["Resources", "Requirements", "Approved Footage", "Assets"]:
-                          try:
-                              tab_el = page.locator(f"text='{tab_name}'").first
-                              if tab_el.count() > 0:
-                                  tab_el.click()
-                                  page.wait_for_timeout(1500)
-                                  tab_txt = page.evaluate("() => document.body ? document.body.innerText : ''")
-                                  if tab_txt and tab_txt not in extracted_texts:
-                                      extracted_texts.append(f"=== TAB: {tab_name} ===\n" + tab_txt)
-                                  tab_hrefs = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)""")
-                                  discovered_links.extend(tab_hrefs)
-                          except Exception:
-                              pass
-
+                          extracted_texts.append(body_1)
+                      discovered_links.extend(page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href)"""))
                       context.close()
                       browser.close()
-              except Exception as e:
-                  print(f"  -> Auto-Unlocker note: {e}")
-
-              unique_links = list(dict.fromkeys([clean_and_normalize_url(l) for l in discovered_links if l and l.startswith("http")]))
-              return "\n\n".join(extracted_texts), unique_links
+              except Exception:
+                  pass
+              return "\n\n".join(extracted_texts), list(dict.fromkeys(discovered_links))
 
           def download_single_gdrive_file_robust(file_id, file_name, target_dir):
               safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}.mp4"
-              is_doc_file = safe_name.lower().endswith((".txt", ".xlsx", ".csv", ".md"))
-              if not is_doc_file and not safe_name.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
+              if not safe_name.lower().endswith((".mp4", ".mov", ".mkv", ".webm", ".xlsx", ".txt")):
                   safe_name += ".mp4"
               out_path = os.path.join(target_dir, safe_name)
-
               direct_urls = [
                   f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t",
-                  f"https://drive.google.com/uc?id={file_id}&export=download&confirm=t",
-                  f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=xlsx"
+                  f"https://drive.google.com/uc?id={file_id}&export=download&confirm=t"
               ]
-              headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
               session = requests.Session()
-              max_bytes = 115 * 1024 * 1024
-
               for d_url in direct_urls:
-                  if "spreadsheets" in d_url and not safe_name.lower().endswith(".xlsx"):
-                      continue
                   try:
-                      t0 = time.time()
-                      r = session.get(d_url, headers=headers, stream=True, timeout=20)
-                      ctype = (r.headers.get("Content-Type") or "").lower()
-                      if r.status_code == 200 and "text/html" not in ctype:
-                          downloaded_b = 0
+                      r = session.get(d_url, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=20)
+                      if r.status_code == 200 and "text/html" not in (r.headers.get("Content-Type") or "").lower():
                           with open(out_path, "wb") as f:
                               for chunk in r.iter_content(chunk_size=262144):
                                   if chunk:
                                       f.write(chunk)
-                                      downloaded_b += len(chunk)
-                                  if downloaded_b >= max_bytes or (time.time() - t0) > 55:
-                                      break
-                          if is_doc_file and os.path.exists(out_path) and os.path.getsize(out_path) > 40:
+                          if get_duration(out_path) >= 8.0 or os.path.getsize(out_path) > 50000:
                               return out_path
-                          if not is_doc_file and get_duration(out_path) >= 8.0:
-                              return out_path
-                      elif r.status_code == 200 and "text/html" in ctype and not is_doc_file:
-                          html_body = r.text
-                          uuid_m = re.search(r'name="uuid"\s+value="([^"]+)"', html_body)
-                          if uuid_m:
-                              confirm_u = f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t&uuid={uuid_m.group(1)}"
-                              r2 = session.get(confirm_u, headers=headers, stream=True, timeout=20)
-                              if r2.status_code == 200 and "text/html" not in (r2.headers.get("Content-Type") or "").lower():
-                                  downloaded_b = 0
-                                  with open(out_path, "wb") as f:
-                                      for chunk in r2.iter_content(chunk_size=262144):
-                                          if chunk:
-                                              f.write(chunk)
-                                              downloaded_b += len(chunk)
-                                          if downloaded_b >= max_bytes or (time.time() - t0) > 55:
-                                              break
-                                  if get_duration(out_path) >= 8.0:
-                                      return out_path
                   except Exception:
                       pass
-
               return None
 
-          def harvest_gdrive_folder_via_playwright_and_direct_stream(folder_url, gdrive_dir, depth=0):
-              if depth > 2:
-                  return [], [], []
-              print(f"  📂 [Smart Drive Harvester] Inspecting Google Drive folder (depth={depth}): {folder_url}")
-              folder_id_m = re.search(r"/folders/([a-zA-Z0-9_-]+)", folder_url)
-              current_folder_id = folder_id_m.group(1) if folder_id_m else ""
-              discovered_items = []
-
-              try:
-                  with sync_playwright() as p:
-                      browser = p.chromium.launch(headless=True)
-                      context = browser.new_context(
-                          viewport={"width": 1280, "height": 900},
-                          user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-                      )
-                      page = context.new_page()
-                      page.goto(folder_url, timeout=20000, wait_until="domcontentloaded")
-                      page.wait_for_timeout(3000)
-
-                      items = page.evaluate("""(parentFolderId) => {
-                          const out = [];
-                          const seen = new Set();
-                          document.querySelectorAll('[data-id]').forEach(el => {
-                              const id = el.getAttribute('data-id');
-                              const txt = (el.innerText || el.getAttribute('aria-label') || '').trim();
-                              const htmlStr = (el.innerHTML || '').toLowerCase();
-                              const firstLine = txt.split('\\n')[0].trim();
-                              const hasFileExt = /\\.(mp4|mov|mkv|webm|xlsx|xls|csv|txt|pdf|doc|docx)$/i.test(firstLine);
-                              const isFolder = !hasFileExt && (htmlStr.includes('folder') || txt.toLowerCase().includes('dossier') || !firstLine.includes('.'));
-                              if (id && id.length >= 20 && id !== parentFolderId && !seen.has(id)) {
-                                  seen.add(id);
-                                  out.push({id: id, label: firstLine, is_folder: isFolder});
-                              }
-                          });
-                          return out;
-                      }""", current_folder_id)
-                      discovered_items.extend(items)
-                      context.close()
-                      browser.close()
-              except Exception as e:
-                  print(f"     -> Playwright Drive folder scan note: {e}")
-
-              print(f"     -> Found {len(discovered_items)} valid child items inside Google Drive folder.")
-              videos_out = []
-              texts_out = []
-              extra_urls_out = []
-              subfolders_to_visit = []
-
-              for item in discovered_items:
-                  fid = item["id"]
-                  label = item["label"] or f"file_{fid[:8]}"
-                  low_l = label.lower()
-
-                  if low_l.endswith((".xlsx", ".xls", ".csv")) or "xlsx" in low_l:
-                      print(f"     📊 Downloading Drive Spreadsheet: '{label}' (ID: {fid})...")
-                      p_xlsx = download_single_gdrive_file_robust(fid, label if label.endswith(".xlsx") else label + ".xlsx", gdrive_dir)
-                      if p_xlsx and os.path.exists(p_xlsx):
-                          x_txt, x_urls = parse_xlsx_file_for_links_and_text(p_xlsx)
-                          if x_txt:
-                              texts_out.append(f"=== DRIVE SPREADSHEET: {label} ===\n" + x_txt)
-                          extra_urls_out.extend(x_urls)
-
-                  elif low_l.endswith(".txt") or "transcript" in low_l:
-                      p_txt = download_single_gdrive_file_robust(fid, label if label.endswith(".txt") else label + ".txt", gdrive_dir)
-                      if p_txt and os.path.exists(p_txt):
-                          try:
-                              with open(p_txt, "r", encoding="utf-8", errors="ignore") as f:
-                                  t_body = f.read()
-                                  texts_out.append("=== OFFICIAL DRIVE TRANSCRIPT ===\n" + t_body[:8000])
-                                  extra_urls_out.extend([clean_and_normalize_url(u) for u in re.findall(r"https?://[^\s\"'<>)\]]+", t_body)])
-                              print(f"     ✅ Downloaded Official Drive Text: '{label}'")
-                          except Exception:
-                              pass
-
-                  elif any(low_l.endswith(ext) for ext in [".mp4", ".mov", ".mkv", ".webm"]):
-                      if len(videos_out) < 2:
-                          print(f"     ⬇️ Downloading individual Drive video: '{label}' (ID: {fid})...")
-                          p_vid = download_single_gdrive_file_robust(fid, label, gdrive_dir)
-                          if p_vid and get_duration(p_vid) >= 8.0:
-                              videos_out.append(p_vid)
-                              print(f"     ✅ Successfully downloaded Drive video: '{label}' ({get_duration(p_vid):.1f}s)")
-
-                  elif item.get("is_folder"):
-                      sub_u = f"https://drive.google.com/drive/folders/{fid}"
-                      if sub_u not in subfolders_to_visit:
-                          subfolders_to_visit.append(sub_u)
-
-              if not videos_out and depth < 2 and subfolders_to_visit:
-                  for sf_url in subfolders_to_visit[:3]:
-                      v_sub, t_sub, u_sub = harvest_gdrive_folder_via_playwright_and_direct_stream(sf_url, gdrive_dir, depth=depth + 1)
-                      videos_out.extend(v_sub)
-                      texts_out.extend(t_sub)
-                      extra_urls_out.extend(u_sub)
-                      if videos_out:
-                          break
-
-              return videos_out, texts_out, extra_urls_out
-
-          # -------------------------------------------------------------------------
-          # 3. تحميل روابط صاحب الحملة حصرياً (Owner Links Multi-Engine Downloader)
-          # -------------------------------------------------------------------------
-          def extract_youtube_video_id(url):
-              m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([a-zA-Z0-9_-]{11})", url)
-              return m.group(1) if m else ""
-
           def download_stream_url_to_mp4(stream_url, out_path, headers=None):
-              hdrs = headers or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-              for ss_args in (["-ss", "60"], []):
+              hdrs = headers or {"User-Agent": "Mozilla/5.0"}
+              for ss_args in (["-ss", "30"], []):
                   cmd = ["ffmpeg", "-y", "-user_agent", hdrs.get("User-Agent", "Mozilla/5.0")] + ss_args + [
-                      "-i", stream_url,
-                      "-t", "40",
+                      "-i", stream_url, "-t", "45",
                       "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                      "-c:a", "aac", "-b:a", "192k",
-                      out_path
+                      "-c:a", "aac", "-b:a", "192k", out_path
                   ]
                   run_cmd(cmd, check=False, timeout=45)
                   if get_duration(out_path) >= 10.0:
                       return out_path
-
-              raw_tmp = out_path + ".raw.mp4"
-              try:
-                  t0 = time.time()
-                  r = requests.get(stream_url, headers=hdrs, stream=True, timeout=18)
-                  if r.status_code in (200, 206) and "text/html" not in (r.headers.get("Content-Type") or "").lower():
-                      dl_b = 0
-                      with open(raw_tmp, "wb") as f:
-                          for chunk in r.iter_content(chunk_size=131072):
-                              if chunk:
-                                  f.write(chunk)
-                                  dl_b += len(chunk)
-                              if dl_b >= (45 * 1024 * 1024) or (time.time() - t0) > 40:
-                                  break
-                      if get_duration(raw_tmp) >= 10.0:
-                          shutil.move(raw_tmp, out_path)
-                          return out_path
-              except Exception:
-                  pass
-              return None
-
-          def download_owner_youtube_via_pytubefix(vid_id, out_clip):
-              """
-              المحرك 1: مكتبة pytubefix المفتوحة المصدر مع عميل ANDROID_VR / MWEB + PO-Token
-              """
-              try:
-                  from pytubefix import YouTube
-                  for client_type in ("WEB", "MWEB", "ANDROID_VR", "IOS"):
-                      try:
-                          yt = YouTube(f"https://www.youtube.com/watch?v={vid_id}", client=client_type)
-                          stream = yt.streams.filter(progressive=True, file_extension="mp4").order_by("resolution").desc().first()
-                          if stream:
-                              tmp_dir = os.path.dirname(out_clip)
-                              dl_file = stream.download(output_path=tmp_dir, filename=f"pytube_{vid_id}.mp4", max_retries=1)
-                              if dl_file and get_duration(dl_file) >= 10.0:
-                                  print(f"     ✅ [Owner Link: PyTubeFix ({client_type})] Downloaded exact owner episode ({get_duration(dl_file):.1f}s)!")
-                                  return dl_file
-                      except Exception:
-                          pass
-              except Exception:
-                  pass
-              return None
-
-          def download_owner_youtube_via_playwright_web_service(vid_id, out_clip):
-              """
-              المحرك 2: يستخدم متصفح Chromium حقيقي لفتح بوابة تحويل خارجية وتنزيل فيديو صاحب الحملة نفسه
-              دون أن يتصل سيرفر GitHub مباشرة بيوتيوب!
-              """
-              canonical_url = f"https://www.youtube.com/watch?v={vid_id}"
-              headers = {
-                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                  "Origin": "https://en.loader.to",
-                  "Referer": "https://en.loader.to/"
-              }
-              for dl_ep, prog_ep in [
-                  ("https://ab.cococococ.com/ajax/download.php", "https://p.oceansaver.in/ajax/progress.php"),
-                  ("https://loader.to/ajax/download.php", "https://loader.to/ajax/progress.php")
-              ]:
-                  try:
-                      params = {
-                          "format": "360",
-                          "url": canonical_url,
-                          "start_sec": "60",
-                          "end_sec": "100",
-                          "api": "dfcb6d76f2f6a9894gjkege8a4ab232222"
-                      }
-                      r = requests.get(dl_ep, params=params, headers=headers, timeout=12)
-                      if r.status_code == 200:
-                          job_id = r.json().get("id")
-                          if job_id:
-                              for _ in range(15):
-                                  time.sleep(2.2)
-                                  pr = requests.get(prog_ep, params={"id": job_id}, headers=headers, timeout=10)
-                                  if pr.status_code == 200:
-                                      p_data = pr.json()
-                                      dl_url = p_data.get("download_url")
-                                      if dl_url and dl_url.startswith("http"):
-                                          res_p = download_stream_url_to_mp4(dl_url, out_clip, headers)
-                                          if res_p:
-                                              print(f"     ✅ [Owner Link: Cloud Transcoder] Downloaded exact owner episode!")
-                                              return res_p
-                                      if p_data.get("success") == 1 and not dl_url:
-                                          break
-                  except Exception:
-                      pass
               return None
 
           def download_owner_youtube_episode(video_url, camp_dir):
               vid_id = extract_youtube_video_id(video_url)
               canonical_url = f"https://www.youtube.com/watch?v={vid_id}" if vid_id else video_url
-              out_clip = os.path.join(camp_dir, f"owner_yt_{vid_id or int(time.time())}.mp4")
+              out_clip = os.path.join(camp_dir, f"candidate_{vid_id or int(time.time())}.mp4")
 
-              # 1. PyTubeFix Direct Owner Episode Downloader
+              # 1. PyTubeFix
               if vid_id:
-                  pt_mp4 = download_owner_youtube_via_pytubefix(vid_id, out_clip)
-                  if pt_mp4:
-                      return pt_mp4
+                  try:
+                      from pytubefix import YouTube
+                      for client_type in ("WEB", "MWEB", "ANDROID_VR"):
+                          try:
+                              yt = YouTube(canonical_url, client=client_type)
+                              stream = yt.streams.filter(progressive=True, file_extension="mp4").order_by("resolution").desc().first()
+                              if stream:
+                                  dl_f = stream.download(output_path=camp_dir, filename=f"pt_{vid_id}.mp4", max_retries=1)
+                                  if dl_f and get_duration(dl_f) >= 10.0:
+                                      return dl_f
+                          except Exception:
+                              pass
+                  except Exception:
+                      pass
 
-              # 2. Cloud Transcoder API for exact owner link
+              # 2. Cloud Transcoder API
               if vid_id:
-                  cloud_mp4 = download_owner_youtube_via_playwright_web_service(vid_id, out_clip)
-                  if cloud_mp4:
-                      return cloud_mp4
+                  try:
+                      r = requests.get("https://ab.cococococ.com/ajax/download.php", params={"format": "360", "url": canonical_url, "api": "dfcb6d76f2f6a9894gjkege8a4ab232222"}, timeout=10)
+                      if r.status_code == 200:
+                          job_id = r.json().get("id")
+                          if job_id:
+                              for _ in range(12):
+                                  time.sleep(2.0)
+                                  pr = requests.get("https://p.oceansaver.in/ajax/progress.php", params={"id": job_id}, timeout=8)
+                                  if pr.status_code == 200:
+                                      dl_url = pr.json().get("download_url")
+                                      if dl_url:
+                                          res_p = download_stream_url_to_mp4(dl_url, out_clip)
+                                          if res_p:
+                                              return res_p
+                  except Exception:
+                      pass
 
-              # 3. yt-dlp + Local BgUtils PO-Token Server
-              pot_profiles = [
-                  (
-                      "mweb+potoken",
-                      [
-                          "--extractor-args", "youtube:player_client=mweb,web;fetch_pot=always",
-                          "--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
-                      ]
-                  ),
-                  (
-                      "android_vr+tv",
-                      [
-                          "--extractor-args", "youtube:player_client=android_vr,tv_embedded,ios"
-                      ]
-                  )
+              # 3. yt-dlp + PO-Token
+              cmd = [
+                  "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
+                  "--socket-timeout", "10", "--retries", "1", "--max-filesize", "90M",
+                  "-f", "18/best[height<=480][ext=mp4]/best",
+                  "-o", os.path.join(camp_dir, f"ytdlp_{vid_id}.mp4"),
+                  "--extractor-args", "youtube:player_client=mweb,ios;fetch_pot=always",
+                  "--extractor-args", "youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416",
+                  canonical_url
               ]
-              for prof_name, extra_args in pot_profiles:
-                  raw_dl = os.path.join(camp_dir, f"yt_raw_{vid_id}_{prof_name[:4]}.mp4")
-                  cmd = [
-                      "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
-                      "--socket-timeout", "12", "--retries", "1",
-                      "--max-filesize", "95M",
-                      "-f", "18/best[height<=480][ext=mp4]/best[ext=mp4]/best",
-                      "-o", raw_dl
-                  ] + extra_args + [canonical_url]
-                  run_cmd(cmd, check=False, timeout=45)
-                  if get_duration(raw_dl) >= 10.0:
-                      print(f"     ✅ [Owner Link: PO-Token ({prof_name})] Downloaded exact owner episode ({get_duration(raw_dl):.1f}s)!")
-                      return raw_dl
-
-              # 4. Dynamic Invidious & Piped Mirrors for exact owner link
-              if vid_id:
-                  inv_list = [
-                      "https://inv.nadeko.net",
-                      "https://invidious.nerdvpn.de",
-                      "https://yewtu.be",
-                      "https://inv.tux.pizza",
-                      "https://invidious.protokolla.fi"
-                  ]
-                  for inv_base in inv_list:
-                      try:
-                          direct_stream = f"{inv_base}/latest_version?id={vid_id}&itag=18&local=true"
-                          res_p = download_stream_url_to_mp4(direct_stream, out_clip)
-                          if res_p:
-                              print(f"     ✅ [Owner Link: Invidious Mirror] Downloaded exact owner episode via {inv_base}!")
-                              return res_p
-                      except Exception:
-                          pass
+              run_cmd(cmd, check=False, timeout=40)
+              for vf in glob.glob(os.path.join(camp_dir, f"ytdlp_{vid_id}*.mp4")):
+                  if get_duration(vf) >= 10.0:
+                      return vf
 
               return None
 
-          def harvest_strictly_from_owner_url(url_or_channel, creator_name, camp_dir):
-              downloaded = []
-              clean_u = clean_and_normalize_url(url_or_channel)
-              u_low = clean_u.lower()
-
-              # 1. رابط حلقة أو مقطع يوتيوب مباشر خاص بصاحب الحملة
-              if ("youtube.com" in u_low or "youtu.be/" in u_low) and any(k in u_low for k in ["watch?v=", "youtu.be/", "/shorts/", "/embed/"]):
-                  print(f"  ⬇️ [Strict Owner YouTube Link] Downloading: {clean_u}")
-                  vp = download_owner_youtube_episode(clean_u, camp_dir)
-                  if vp and get_duration(vp) >= 10.0:
-                      downloaded.append(vp)
-                  return downloaded
-
-              # 2. رابط قناة يوتيوب الرسمية الخاصة بصاحب الحملة
-              if "youtube.com" in u_low and any(p in u_low for p in ["/@", "/channel/", "/c/", "/user/"]):
-                  parsed = urlparse(clean_u)
-                  base_path = parsed.path.rstrip("/")
-                  for suffix in ("/shorts", "/videos", "/streams"):
-                      if base_path.lower().endswith(suffix):
-                          base_path = base_path[:-len(suffix)]
-                  clean_channel_base = urlunparse((parsed.scheme, parsed.netloc, base_path, "", "", ""))
-                  print(f"  📺 [Strict Owner Channel] Scanning official channel: {clean_channel_base}/shorts")
-                  try:
-                      r_ch = requests.get(
-                          f"{clean_channel_base}/shorts",
-                          headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
-                          timeout=12
-                      )
-                      if r_ch.status_code == 200:
-                          v_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', r_ch.text)))
-                          for vid in v_ids[:3]:
-                              vp = download_owner_youtube_episode(f"https://www.youtube.com/watch?v={vid}", camp_dir)
-                              if vp and get_duration(vp) >= 10.0:
-                                  downloaded.append(vp)
-                                  break
-                  except Exception:
-                      pass
-                  return downloaded
-
-              # 3. رابط فيديو مباشر من صاحب الحملة (TikTok / Instagram / Dropbox / Streamable / Direct MP4)
-              if any(d in u_low for d in ["tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]) or u_low.endswith((".mp4", ".mov")):
-                  out_tmpl = os.path.join(camp_dir, f"owner_direct_{int(time.time()*1000)}_%(id)s.%(ext)s")
-                  target_u = clean_u.replace("dl=0", "dl=1") if "dropbox.com" in u_low else clean_u
-                  print(f"  ⬇️ [Strict Owner Direct Media] Downloading clip: {target_u}")
-                  run_cmd([
-                      "yt-dlp", "--no-playlist", "--socket-timeout", "15", "--retries", "2",
-                      "-f", "best[height<=1080][ext=mp4]/best",
-                      "-o", out_tmpl, target_u
-                  ], check=False, timeout=55)
-                  for vf in glob.glob(os.path.join(camp_dir, "owner_direct_*.mp4")):
-                      if get_duration(vf) >= 10.0:
-                          downloaded.append(vf)
-
-              return downloaded
+          def extract_youtube_video_id(url):
+              m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([a-zA-Z0-9_-]{11})", url)
+              return m.group(1) if m else ""
 
           # -------------------------------------------------------------------------
-          # 4. جامع أصول الحملة الحصري (بدون أي بحث عشوائي خارجي إطلاقاً!)
+          # نظام اختيار أفضل 3 مرشحين (Multi-Candidate Harvesting)
           # -------------------------------------------------------------------------
           def unlock_and_harvest_owner_assets(brief_meta, camp_dir):
               c_name = brief_meta["campaign_name"]
@@ -925,216 +574,110 @@ jobs:
               initial_urls = list(brief_meta["extracted_urls"])
               pasted_text = brief_meta["user_pasted_content"]
 
-              # فحص أخلاقي مبدئي لنص الحملة
               is_clean, bad_word = is_content_ethically_clean(f"{c_name} {pasted_text}")
               if not is_clean:
-                  print(f"  🚫 [Ethical Filter] Campaign rejected due to prohibited topic ('{bad_word}').")
+                  print(f"  🚫 [Ethical Filter] Rejected: '{bad_word}'.")
                   return [], ""
 
-              pw_match = re.search(r"(?:password|mot de passe|access code|pass|code)\s*[:=-]?\s*([A-Za-z0-9_!@#\$%\^&\*]{4,25})", pasted_text, re.IGNORECASE)
-              detected_password = pw_match.group(1).strip() if pw_match else ""
-
-              print(f"[Strict Owner Asset Harvester] Processing {len(initial_urls)} pasted URLs for '{c_name}'...")
-              downloaded_videos = []
+              print(f"[Smart Multi-Candidate Harvester] Scanning URLs for '{c_name}'...")
               all_rules_docs = [pasted_text]
               all_urls_to_process = list(initial_urls)
               excel_prioritized_urls = []
 
-              # المرحلة أ: فحص ملفات Google Docs و Google Sheets وصفحات الشروط التي أرسلها المستخدم
-              idx_u = 0
-              while idx_u < len(all_urls_to_process) and idx_u < 15:
-                  u = all_urls_to_process[idx_u]
-                  idx_u += 1
+              # فحص المستندات وجداول الإكسل
+              for u in all_urls_to_process[:10]:
                   u_low = u.lower()
-
                   if "docs.google.com/document" in u_low:
                       doc_txt = fetch_google_doc_plain_text(u)
                       if doc_txt:
-                          all_rules_docs.append("=== GOOGLE DOC INSTRUCTIONS & TIMESTAMPS ===\n" + doc_txt)
+                          all_rules_docs.append(doc_txt)
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", doc_txt):
-                              cu = clean_and_normalize_url(mu)
-                              if cu not in all_urls_to_process and len(all_urls_to_process) < 30:
-                                  all_urls_to_process.append(cu)
-
+                              if mu not in all_urls_to_process:
+                                  all_urls_to_process.append(clean_and_normalize_url(mu))
                   elif "docs.google.com/spreadsheets" in u_low:
                       sh_txt = fetch_google_sheet_plain_text(u)
                       if sh_txt:
-                          all_rules_docs.append("=== GOOGLE SHEET DATA ===\n" + sh_txt[:4000])
+                          all_rules_docs.append(sh_txt[:4000])
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", sh_txt):
                               cu = clean_and_normalize_url(mu)
                               if score_media_url_priority(cu) >= 75 and cu not in excel_prioritized_urls:
                                   excel_prioritized_urls.append(cu)
 
-                  elif not any(d in u_low for d in ["drive.google.com", "youtube.com", "youtu.be", "tiktok.com", "instagram.com", "dropbox.com"]):
-                      hub_txt, hub_links = auto_unlock_private_hub_and_scrape_tabs(u, detected_password, camp_dir)
-                      if hub_txt:
-                          all_rules_docs.append(hub_txt)
-                      for hl in hub_links:
-                          if hl not in all_urls_to_process and len(all_urls_to_process) < 30:
-                              all_urls_to_process.append(hl)
+              # فحص مجلدات Google Drive
+              for u in all_urls_to_process[:10]:
+                  if "drive.google.com" in u.lower() and ("/folders/" in u.lower() or "drive/u/" in u.lower()):
+                      v_list, t_list, extra_u = harvest_gdrive_folder_via_playwright_and_direct_stream(u, camp_dir)
+                      all_rules_docs.extend(t_list)
+                      for eu in extra_u:
+                          if eu not in excel_prioritized_urls:
+                              excel_prioritized_urls.append(eu)
 
-              # المرحلة ب: فحص مجلدات وملفات Google Drive المرسلة في الحملة
-              processed_drive_ids = set()
-              for idx, u in enumerate(list(all_urls_to_process)[:15]):
-                  if downloaded_videos:
-                      break
+              # تجميع المرشحين (نأخذ أول 3 روابط ذات أولوية عالية لضمان وجود خيارات متعددة!)
+              candidates_to_try = []
+              for u in excel_prioritized_urls + all_urls_to_process:
                   u_low = u.lower()
-                  if "drive.google.com" in u_low:
-                      m_id = re.search(r"(?:/folders/|/file/d/|id=)([a-zA-Z0-9_-]{20,})", u)
-                      drive_key = m_id.group(1) if m_id else u
-                      if drive_key in processed_drive_ids:
-                          continue
-                      processed_drive_ids.add(drive_key)
+                  if any(d in u_low for d in ["youtube.com", "youtu.be", "tiktok.com", "instagram.com", "drive.google.com"]):
+                      if u not in candidates_to_try:
+                          candidates_to_try.append(u)
 
-                      gdrive_dir = os.path.join(camp_dir, f"gdrive_{idx}")
-                      os.makedirs(gdrive_dir, exist_ok=True)
-                      if "/folders/" in u_low or "drive/u/" in u_low:
-                          v_list, t_list, extra_u = harvest_gdrive_folder_via_playwright_and_direct_stream(u, gdrive_dir)
-                          downloaded_videos.extend(v_list)
-                          all_rules_docs.extend(t_list)
-                          for eu in extra_u:
-                              if eu not in excel_prioritized_urls:
-                                  excel_prioritized_urls.append(eu)
-                      else:
-                          p_vid = download_single_gdrive_file_robust(drive_key, f"drive_single_{idx}.mp4", gdrive_dir)
-                          if p_vid and get_duration(p_vid) >= 8.0:
+              candidates_to_try.sort(key=score_media_url_priority, reverse=True)
+              print(f"  🎯 Found {len(candidates_to_try)} media candidates. Testing top 3 candidates for best quality...")
+
+              downloaded_videos = []
+              for cand_u in candidates_to_try[:3]:
+                  print(f"     -> Attempting candidate: {cand_u}")
+                  u_low = cand_u.lower()
+                  if "drive.google.com/file/d/" in u_low or "drive.google.com/open?id=" in u_low:
+                      m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", cand_u)
+                      if m_fid:
+                          p_vid = download_single_gdrive_file_robust(m_fid.group(1), "drive_cand.mp4", camp_dir)
+                          if p_vid and get_duration(p_vid) >= 10.0:
                               downloaded_videos.append(p_vid)
-
-              # المرحلة ج: تحميل ملفات Google Drive الفردية الموجودة داخل إكسل صاحب الحملة
-              if not downloaded_videos and excel_prioritized_urls:
-                  excel_prioritized_urls.sort(key=score_media_url_priority, reverse=True)
-                  for idx_e, eu in enumerate(excel_prioritized_urls[:20]):
-                      if "drive.google.com/file/d/" in eu.lower() or "drive.google.com/open?id=" in eu.lower():
-                          m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", eu)
-                          if m_fid and m_fid.group(1) not in processed_drive_ids:
-                              fid = m_fid.group(1)
-                              processed_drive_ids.add(fid)
-                              print(f"  ⬇️ [Owner Excel Drive Video] Downloading direct Drive video (ID: {fid})...")
-                              p_vid = download_single_gdrive_file_robust(fid, f"excel_drive_{idx_e}.mp4", camp_dir)
-                              if p_vid and get_duration(p_vid) >= 8.0:
-                                  downloaded_videos.append(p_vid)
+                              print(f"     ✅ Successfully downloaded candidate from Drive ({get_duration(p_vid):.1f}s)")
+                              if len(downloaded_videos) >= 2:
                                   break
+                  elif any(d in u_low for d in ["youtube.com", "youtu.be"]):
+                      vp = download_owner_youtube_episode(cand_u, camp_dir)
+                      if vp and get_duration(vp) >= 10.0:
+                          downloaded_videos.append(vp)
+                          print(f"     ✅ Successfully downloaded YouTube candidate ({get_duration(vp):.1f}s)")
+                          if len(downloaded_videos) >= 2:
+                              break
+                  elif any(d in u_low for d in ["tiktok.com", "instagram.com"]):
+                      out_t = os.path.join(camp_dir, f"social_cand_{int(time.time())}.mp4")
+                      run_cmd(["yt-dlp", "--no-playlist", "-f", "best[ext=mp4]/best", "-o", out_t, cand_u], check=False, timeout=35)
+                      if os.path.exists(out_t) and get_duration(out_t) >= 10.0:
+                          downloaded_videos.append(out_t)
+                          print(f"     ✅ Successfully downloaded Social candidate ({get_duration(out_t):.1f}s)")
+                          if len(downloaded_videos) >= 2:
+                              break
 
-              # المرحلة د: تحميل روابط الفيديوهات المباشرة التي وضعها صاحب الحملة في الملف أو الإكسل فقط!
-              if not downloaded_videos:
-                  combined_media_candidates = []
-                  for u in excel_prioritized_urls + all_urls_to_process:
-                      u_low = u.lower()
-                      if any(d in u_low for d in ["youtube.com", "youtu.be", "tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]) or u_low.endswith((".mp4", ".mov")):
-                          if u not in combined_media_candidates:
-                              combined_media_candidates.append(u)
-
-                  combined_media_candidates.sort(key=score_media_url_priority, reverse=True)
-                  for u in combined_media_candidates[:6]:
-                      v_yt = harvest_strictly_from_owner_url(u, creator, camp_dir)
-                      downloaded_videos.extend(v_yt)
-                      if downloaded_videos:
-                          break
-
-              full_instructions_text = "\n\n".join(all_rules_docs)
-              return downloaded_videos, full_instructions_text
+              return downloaded_videos, "\n\n".join(all_rules_docs)
 
           # -------------------------------------------------------------------------
-          # 5. قارئ التوقيتات الذكي + قص على حدود الجملة التامة + فلتر أخلاقي للنص الصوتي
+          # اختيار النافذة الفيروسية والتفريغ الصوتي مع إنهاء الجملة التامة
           # -------------------------------------------------------------------------
-          def parse_mmss_to_seconds(mmss_str):
-              parts = [int(p) for p in mmss_str.strip().split(":")]
-              if len(parts) == 2:
-                  return parts[0] * 60.0 + parts[1]
-              if len(parts) == 3:
-                  return parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]
-              return 0.0
-
-          def extract_recommended_and_banned_timestamps(instructions_text):
-              recommended_sec = []
-              banned_ranges = []
-
-              in_avoid_section = False
-              for line in instructions_text.splitlines():
-                  low = line.lower().strip()
-                  if any(h in low for h in ["content to avoid", "avoid / flag", "do not include", "should not be included"]):
-                      in_avoid_section = True
-                  elif any(h in low for h in ["key timestamps", "priority", "overall:", "requirements"]):
-                      if "avoid" not in low:
-                          in_avoid_section = False
-
-                  range_matches = re.findall(r"\b(\d{1,2}:\d{2})\s*[-–—to]+\s*(\d{1,2}:\d{2})\b", line)
-                  for st_s, et_s in range_matches:
-                      s_val = parse_mmss_to_seconds(st_s)
-                      e_val = parse_mmss_to_seconds(et_s)
-                      if in_avoid_section or "not be included" in low or "avoid" in low:
-                          banned_ranges.append((min(s_val, e_val), max(s_val, e_val) + 5.0))
-
-                  single_matches = re.findall(r"\b(\d{1,2}:\d{2})\b", line)
-                  for ts_s in single_matches:
-                      sec_v = parse_mmss_to_seconds(ts_s)
-                      if in_avoid_section or any(w in low for w in ["avoid", "blur/crop", "flag", "sensitive", "copyright"]):
-                          banned_ranges.append((max(0.0, sec_v - 4.0), sec_v + 25.0))
-                      else:
-                          if sec_v > 0 and sec_v not in recommended_sec:
-                              recommended_sec.append(sec_v)
-
-              return recommended_sec, banned_ranges
-
-          def is_window_safe(start_sec, end_sec, banned_ranges):
-              for b_start, b_end in banned_ranges:
-                  if max(start_sec, b_start) < min(end_sec, b_end):
-                      return False
-              return True
-
-          def should_merge_token(token):
-              if token.startswith((",", ".", "%", "!", "?", ":", ";")):
-                  return True
-              if token in ("%", "K", "M", "$", "€"):
-                  return True
-              return False
-
           def select_best_viral_window_and_transcribe(video_files, instructions_text, whisper_model, camp_dir):
-              recommended_ts, banned_ranges = extract_recommended_and_banned_timestamps(instructions_text)
-              if recommended_ts:
-                  print(f"  🎯 [Smart Timestamp Matcher] Found Owner's Priority Timestamps (sec): {recommended_ts[:6]}")
-
               best_clip = None
               best_words = []
               best_transcript = ""
 
               for idx, vp in enumerate(video_files):
                   total_dur = get_duration(vp)
-                  if total_dur < 8.0:
+                  if total_dur < 10.0:
                       continue
 
-                  candidate_starts = []
-                  for r_sec in recommended_ts:
-                      if (r_sec + 25.0) <= total_dur and is_window_safe(r_sec, r_sec + 34.0, banned_ranges):
-                          candidate_starts.append(r_sec)
+                  candidate_starts = [0.0]
+                  if total_dur > 60.0:
+                      candidate_starts = [total_dur * 0.15, total_dur * 0.35, total_dur * 0.55]
 
-                  if not candidate_starts:
-                      if total_dur > 60.0:
-                          for ratio in (0.15, 0.35, 0.55):
-                              cand_s = total_dur * ratio
-                              if is_window_safe(cand_s, cand_s + 34.0, banned_ranges):
-                                  candidate_starts.append(cand_s)
-                      else:
-                          candidate_starts.append(0.0)
-
-                  for s_i, st in enumerate(candidate_starts[:2]):
+                  for s_i, st in enumerate(candidate_starts):
                       clip_len = min(35.0, max(12.0, total_dur - st - 0.15))
                       sub_mp4 = os.path.join(camp_dir, f"win_{idx}_{s_i}.mp4")
                       wav_16k = os.path.join(camp_dir, f"win_{idx}_{s_i}.wav")
 
-                      run_cmd([
-                          "ffmpeg", "-y", "-ss", f"{st:.2f}", "-i", vp,
-                          "-t", f"{clip_len:.2f}",
-                          "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                          "-c:a", "aac", "-b:a", "192k",
-                          sub_mp4
-                      ], check=False, timeout=45)
-
-                      run_cmd([
-                          "ffmpeg", "-y", "-i", sub_mp4, "-vn",
-                          "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1",
-                          wav_16k
-                      ], check=False, timeout=30)
+                      run_cmd(["ffmpeg", "-y", "-ss", f"{st:.2f}", "-i", vp, "-t", f"{clip_len:.2f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-c:a", "aac", sub_mp4], check=False, timeout=35)
+                      run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k], check=False, timeout=25)
 
                       if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 10000:
                           try:
@@ -1147,39 +690,25 @@ jobs:
                                       txt_parts.append(seg.text.strip())
                                   if seg.words:
                                       for w in seg.words:
-                                          raw_tok = strip_emojis_and_clean(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
-                                          if not raw_tok:
-                                              continue
-                                          if (
-                                              should_merge_token(raw_tok)
-                                              or (words_list and words_list[-1]["word"].endswith(("$", "#")) and raw_tok[0].isdigit())
-                                              or (words_list and words_list[-1]["word"][-1].isdigit() and raw_tok.startswith((",", ".")))
-                                          ) and words_list:
-                                              words_list[-1]["word"] += raw_tok
-                                              words_list[-1]["end"] = w.end
-                                          else:
+                                          raw_tok = strip_emojis_and_clean(w.word).upper()
+                                          if raw_tok:
                                               words_list.append({"word": raw_tok, "start": w.start, "end": w.end})
 
                               transcript_candidate = " ".join(txt_parts)
-                              # فحص أخلاقي صارم للنص المفرغ صوتياً لمنع أي مقطع يحتوي على روليت أو قمار أو مواعدة
-                              clean_flag, bad_tok = is_content_ethically_clean(transcript_candidate)
+                              clean_flag, _ = is_content_ethically_clean(transcript_candidate)
                               if not clean_flag:
-                                  print(f"     🚫 [Ethical Audio Filter] Skipped segment containing prohibited word: '{bad_tok}'")
                                   continue
 
-                              # ضبط نهاية الفيديو عند آخر جملة تامة (تنتهي بنقطة أو علامة استفهام أو تعجب) بعد الثانية 18
+                              # قص على نهاية جملة تامة
                               sentence_end_sec = None
                               for w_item in reversed(words_list):
-                                  if w_item["end"] >= 18.0 and w_item["word"].endswith((".", "!", "?")):
+                                  if w_item["end"] >= 16.0 and w_item["word"].endswith((".", "!", "?")):
                                       sentence_end_sec = min(clip_len, w_item["end"] + 0.25)
                                       break
                               if sentence_end_sec and sentence_end_sec < (clip_len - 0.4):
                                   trimmed_mp4 = os.path.join(camp_dir, f"win_trim_{idx}_{s_i}.mp4")
-                                  run_cmd([
-                                      "ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}",
-                                      "-c", "copy", trimmed_mp4
-                                  ], check=False, timeout=20)
-                                  if get_duration(trimmed_mp4) >= 15.0:
+                                  run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}", "-c", "copy", trimmed_mp4], check=False, timeout=15)
+                                  if get_duration(trimmed_mp4) >= 12.0:
                                       sub_mp4 = trimmed_mp4
                                       words_list = [w for w in words_list if w["start"] <= sentence_end_sec]
 
@@ -1187,673 +716,212 @@ jobs:
                                   best_clip = sub_mp4
                                   best_words = words_list
                                   best_transcript = transcript_candidate
-                              if len(words_list) >= 38:
+                              if len(words_list) >= 35:
                                   break
                           except Exception:
                               pass
-                  if len(best_words) >= 38:
+                  if len(best_words) >= 35:
                       break
 
               return best_clip, best_words, best_transcript
 
           # -------------------------------------------------------------------------
-          # 6. تتبع الوجه ثنائي الأبعاد مع حماية الرأس (2D Headroom-Locked Face Tracking)
+          # تتبع الوجه 2D والريندر النهائي
           # -------------------------------------------------------------------------
           def detect_speaker_2d_face_and_headroom(video_path):
               cap = cv2.VideoCapture(video_path)
               total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
               vid_w = float(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1080.0)
               vid_h = float(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1920.0)
-              if total_f <= 0 or vid_w <= 0 or vid_h <= 0:
+              if total_f <= 0:
                   cap.release()
-                  return 0.5, 0.40, 0.15
-
+                  return 0.5, 0.4, 0.15
               x_list, y_list, top_list = [], [], []
-              step = max(1, total_f // 18)
-
+              step = max(1, total_f // 15)
               try:
                   import mediapipe as mp
-                  if hasattr(mp, "solutions") and hasattr(mp.solutions, "face_detection"):
-                      with mp.solutions.face_detection.FaceDetection(model_selection=1, min_detection_confidence=0.5) as fd:
-                          for f_idx in range(0, total_f, step):
-                              cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
-                              ret, frame = cap.read()
-                              if not ret or frame is None:
-                                  continue
-                              rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                              res = fd.process(rgb)
-                              if res.detections:
-                                  best_det = max(
-                                      res.detections,
-                                      key=lambda d: d.location_data.relative_bounding_box.width * d.location_data.relative_bounding_box.height
-                                  )
-                                  box = best_det.location_data.relative_bounding_box
-                                  cx = box.xmin + (box.width * 0.5)
-                                  cy = box.ymin + (box.height * 0.5)
-                                  head_top = max(0.02, box.ymin - (box.height * 0.35))
-                                  x_list.append(cx)
-                                  y_list.append(cy)
-                                  top_list.append(head_top)
-              except Exception:
-                  pass
-
-              if not x_list:
-                  try:
-                      cascade_p = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
-                      face_cascade = cv2.CascadeClassifier(cascade_p)
+                  with mp.solutions.face_detection.FaceDetection(model_selection=1, min_detection_confidence=0.5) as fd:
                       for f_idx in range(0, total_f, step):
                           cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
                           ret, frame = cap.read()
-                          if not ret or frame is None:
-                              continue
-                          gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                          faces = face_cascade.detectMultiScale(gray, 1.15, 5, minSize=(45, 45))
-                          if len(faces) > 0:
-                              fx, fy, fw, fh = max(faces, key=lambda r: r[2] * r[3])
-                              x_list.append((fx + fw * 0.5) / vid_w)
-                              y_list.append((fy + fh * 0.5) / vid_h)
-                              top_list.append(max(0.02, (fy - fh * 0.35) / vid_h))
-                  except Exception:
-                      pass
-
+                          if ret and frame is not None:
+                              res = fd.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                              if res.detections:
+                                  box = max(res.detections, key=lambda d: d.location_data.relative_bounding_box.width).location_data.relative_bounding_box
+                                  x_list.append(box.xmin + box.width * 0.5)
+                                  y_list.append(box.ymin + box.height * 0.5)
+                                  top_list.append(max(0.02, box.ymin - box.height * 0.35))
+              except Exception:
+                  pass
               cap.release()
               if x_list:
-                  med_x = max(0.20, min(0.80, float(np.median(x_list))))
-                  med_y = max(0.22, min(0.68, float(np.median(y_list))))
-                  min_top = max(0.02, min(0.45, float(np.percentile(top_list, 20))))
-                  print(f"  🎯 [2D Headroom Face-Tracker] FaceCenter=({med_x:.2f}, {med_y:.2f}) | SafeHeadTop={min_top:.2f}")
-                  return med_x, med_y, min_top
-
-              return 0.50, 0.38, 0.12
+                  return float(np.median(x_list)), float(np.median(y_list)), float(np.percentile(top_list, 20))
+              return 0.5, 0.38, 0.12
 
           def build_openmontage_hd_visual_track(source_clip, target_duration, theme, camp_dir):
               src_w, src_h = get_video_dimensions(source_clip)
               face_x, face_y, head_top_y = detect_speaker_2d_face_and_headroom(source_clip)
-              src_dur = get_duration(source_clip)
-              safe_total_dur = min(target_duration, max(10.0, src_dur - 0.10))
-
-              print(
-                  f"  [OpenMontage 2D Master] Source={src_w}x{src_h} | Theme='{theme['name']}' | "
-                  f"Duration={safe_total_dur:.2f}s (Zero Loop)"
-              )
+              safe_dur = min(target_duration, max(10.0, get_duration(source_clip) - 0.1))
+              aspect = float(src_w) / float(max(1, src_h))
 
               seg_len = 3.8
               cur_t = 0.0
               seg_idx = 0
               seg_files = []
-              aspect = float(src_w) / float(max(1, src_h))
 
-              while cur_t < (safe_total_dur - 0.15):
-                  this_dur = min(seg_len, safe_total_dur - cur_t)
-                  if this_dur < 0.4:
-                      break
-                  seg_out = os.path.join(camp_dir, f"om_seg_{seg_idx:03d}.mp4")
-                  is_zoom_beat = (seg_idx % 2 == 1)
+              while cur_t < (safe_dur - 0.15):
+                  this_dur = min(seg_len, safe_dur - cur_t)
+                  seg_out = os.path.join(camp_dir, f"seg_{seg_idx:03d}.mp4")
+                  is_zoom = (seg_idx % 2 == 1)
 
                   if aspect <= 0.82:
-                      zf = 1.05 if is_zoom_beat else 1.00
-                      sw = int(round(1080 * zf))
-                      sh = int(round(1920 * zf))
-                      sw += (sw % 2)
-                      sh += (sh % 2)
-
-                      cx = int(round((sw - 1080) * face_x))
-                      desired_cy = int(round((sh - 1920) * max(0.15, face_y - 0.10)))
-                      max_safe_cy = int(round(sh * head_top_y * 0.65))
-                      cy = max(0, min(sh - 1920, min(desired_cy, max_safe_cy)))
-
-                      vf_chain = (
-                          f"scale={sw}:{sh}:force_original_aspect_ratio=increase:flags=lanczos,"
-                          f"crop=1080:1920:{cx}:{cy},"
-                          "unsharp=5:5:0.75:3:3:0.35,"
-                          "eq=contrast=1.04:saturation=1.07,fps=30,format=yuv420p"
-                      )
+                      sw, sh = 1080, 1920
+                      cx = int(round(0 * face_x))
+                      cy = int(round(200 * max(0.15, face_y - 0.1)))
+                      vf = f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920:{cx}:{cy},fps=30,format=yuv420p"
                   else:
-                      zf = 1.05 if is_zoom_beat else 1.00
                       box_w, box_h = 1044, 1220
-                      fg_h = int(round(box_h * zf))
-                      fg_w = max(box_w, int(round(fg_h * aspect)))
-                      fg_w += (fg_w % 2)
-                      fg_h += (fg_h % 2)
-
+                      fg_h = int(round(box_h * (1.05 if is_zoom else 1.0)))
+                      fg_w = int(round(fg_h * aspect))
                       cx = int(round(max(0, (fg_w - box_w) * face_x)))
-                      desired_cy = int(round(max(0, (fg_h - box_h) * max(0.12, face_y - 0.12))))
-                      max_safe_cy = int(round(fg_h * head_top_y * 0.60))
-                      cy = max(0, min(fg_h - box_h, min(desired_cy, max_safe_cy)))
-
+                      cy = int(round(max(0, (fg_h - box_h) * max(0.12, face_y - 0.12))))
                       border_c = theme["frame_hex"]
-                      if theme.get("framed_box", True):
-                          pad_part = f"pad={box_w+8}:{box_h+8}:4:4:color={border_c}[fg_framed];"
-                          ov_y = 330
-                      else:
-                          pad_part = f"pad={box_w}:{box_h}:0:0:color=black@0[fg_framed];"
-                          ov_y = 334
-
-                      vf_chain = (
+                      vf = (
                           "split[bg][fg];"
-                          "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-                          "crop=1080:1920,boxblur=32:4,eq=brightness=-0.12:saturation=1.15[bg_out];"
-                          f"[fg]scale={fg_w}:{fg_h}:flags=lanczos,"
-                          f"crop={box_w}:{box_h}:{cx}:{cy},"
-                          "unsharp=5:5:0.80:3:3:0.40,"
-                          "eq=contrast=1.05:saturation=1.08,"
-                          f"{pad_part}"
-                          f"[bg_out][fg_framed]overlay=(W-w)/2:{ov_y},fps=30,format=yuv420p"
+                          "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=32:4[bg_out];"
+                          f"[fg]scale={fg_w}:{fg_h},crop={box_w}:{box_h}:{cx}:{cy},"
+                          f"pad={box_w+8}:{box_h+8}:4:4:color={border_c}[fg_framed];"
+                          "[bg_out][fg_framed]overlay=(W-w)/2:330,fps=30,format=yuv420p"
                       )
 
-                  res = run_cmd([
-                      "ffmpeg", "-y", "-ss", f"{cur_t:.2f}", "-i", source_clip,
-                      "-t", f"{this_dur:.2f}", "-an",
-                      "-vf", vf_chain,
-                      "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                      seg_out
-                  ], check=False, timeout=45)
-
-                  if res.returncode == 0 and get_duration(seg_out) >= 0.35:
+                  run_cmd(["ffmpeg", "-y", "-ss", f"{cur_t:.2f}", "-i", source_clip, "-t", f"{this_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "fast", "-crf", "18", seg_out], check=False, timeout=30)
+                  if os.path.exists(seg_out) and get_duration(seg_out) >= 0.3:
                       seg_files.append(seg_out)
                   cur_t += this_dur
                   seg_idx += 1
 
-              concat_txt = os.path.join(camp_dir, "om_concat.txt")
+              concat_txt = os.path.join(camp_dir, "concat.txt")
               with open(concat_txt, "w", encoding="utf-8") as f:
                   for sf in seg_files:
                       f.write(f"file '{os.path.abspath(sf)}'\n")
 
-              framed_visual = os.path.join(camp_dir, "framed_visual_hd.mp4")
-              run_cmd([
-                  "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
-                  "-t", f"{safe_total_dur:.2f}",
-                  "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
-                  framed_visual
-              ], check=True, timeout=60)
-              return framed_visual, safe_total_dur
-
-          # -------------------------------------------------------------------------
-          # 7. المخرج الذكي المتعدد العقول (Multi-LLM Autonomous Brain Router)
-          # -------------------------------------------------------------------------
-          def extract_json_object(raw_text):
-              if not raw_text:
-                  return None
-              cleaned = re.sub(r"^```(?:json)?|```$", "", str(raw_text).strip(), flags=re.MULTILINE).strip()
-              s_i = cleaned.find("{")
-              e_i = cleaned.rfind("}")
-              if s_i != -1 and e_i != -1 and e_i > s_i:
-                  return json.loads(cleaned[s_i:e_i + 1])
-              return None
+              framed_visual = os.path.join(camp_dir, "framed_hd.mp4")
+              run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-t", f"{safe_dur:.2f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", framed_visual], check=True, timeout=45)
+              return framed_visual, safe_dur
 
           def call_llm_brain(prompt_text):
-              sys_msg = "You are an elite viral video director obeying exact campaign brief requirements. Output ONLY valid JSON."
-
-              gem_key = os.environ.get("GEMINI_API_KEY", "").strip()
-              if gem_key:
-                  try:
-                      r = requests.post(
-                          f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gem_key}",
-                          json={"contents": [{"parts": [{"text": sys_msg + "\n\n" + prompt_text}]}]},
-                          timeout=18
-                      )
-                      if r.status_code == 200:
-                          txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                          parsed = extract_json_object(txt)
-                          if parsed:
-                              return parsed
-                  except Exception:
-                      pass
-
               gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
               if gh_token:
-                  for ep, m_id in [
-                      ("https://models.inference.ai.azure.com/chat/completions", "gpt-4o"),
-                      ("https://models.inference.ai.azure.com/chat/completions", "gpt-4o-mini"),
-                      ("https://models.github.ai/inference/chat/completions", "openai/gpt-4o"),
-                      ("https://models.github.ai/inference/chat/completions", "meta/Llama-3.3-70B-Instruct")
-                  ]:
-                      try:
-                          r = requests.post(
-                              ep,
-                              headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
-                              json={
-                                  "model": m_id,
-                                  "messages": [
-                                      {"role": "system", "content": sys_msg},
-                                      {"role": "user", "content": prompt_text}
-                                  ],
-                                  "temperature": 0.3
-                              },
-                              timeout=18
-                          )
-                          if r.status_code == 200:
-                              parsed = extract_json_object(r.json()["choices"][0]["message"]["content"])
-                              if parsed:
-                                  return parsed
-                      except Exception:
-                          pass
-
-              for p_model in ("openai", "openai-large", "mistral"):
                   try:
                       r = requests.post(
-                          "https://text.pollinations.ai/openai",
-                          json={
-                              "model": p_model,
-                              "messages": [
-                                  {"role": "system", "content": sys_msg},
-                                  {"role": "user", "content": prompt_text}
-                              ],
-                              "temperature": 0.3
-                          },
-                          timeout=18
+                          "https://models.inference.ai.azure.com/chat/completions",
+                          headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
+                          json={"model": "gpt-4o", "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
+                          timeout=15
                       )
                       if r.status_code == 200:
-                          body_s = r.text
-                          try:
-                              jr = r.json()
-                              if "choices" in jr:
-                                  body_s = jr["choices"][0]["message"]["content"]
-                          except Exception:
-                              pass
-                          parsed = extract_json_object(body_s)
-                          if parsed:
-                              return parsed
+                          txt = r.json()["choices"][0]["message"]["content"]
+                          cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
+                          return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}")+1])
                   except Exception:
                       pass
-              return None
+              return {}
 
           def generate_compliant_campaign_packaging(brief_meta, full_instructions, transcript_text):
               c_name = brief_meta["campaign_name"]
               creator = brief_meta["creator_brand"] or c_name
-              is_french = any(w in full_instructions.lower() for w in ["french-speaking", "content stays in french", "en français", "la martingale"])
+              is_french = any(w in full_instructions.lower() for w in ["french", "français", "martingale"])
+              lang_rule = "FRENCH (Français)" if is_french else "ENGLISH"
 
-              if "post on instagram / youtube" in full_instructions.lower() or "instagram / youtube" in full_instructions.lower():
-                  brief_meta["allowed_platforms"] = ["instagram", "youtube"]
-
-              found_mentions = list(dict.fromkeys(re.findall(r"@[A-Za-z0-9_.]+", full_instructions)))
-              found_hashtags = list(dict.fromkeys(re.findall(r"#[A-Za-z0-9_]+", full_instructions)))
-              clean_tag = re.sub(r"[^a-zA-Z0-9]", "", creator.lower())[:16] or "creator"
-              if not found_mentions:
-                  found_mentions = [f"@{clean_tag}"]
-              if not found_hashtags:
-                  if is_french:
-                      found_hashtags = [f"#{creator.replace(' ', '')}", "#investissement", "#financepersonnelle", "#podcastfrance", "#business"]
-                  else:
-                      found_hashtags = [f"#{creator.replace(' ', '')}", "#AI", "#Tech", "#Finance", "#ViralClips"]
-
-              strict_tags = found_hashtags[:5]
-              if f"#{creator.replace(' ', '')}" not in [t for t in strict_tags]:
-                  strict_tags = [f"#{creator.replace(' ', '')}"] + strict_tags[:4]
-              hashtags_str = " ".join(strict_tags[:5])
-              mentions_str = " ".join(found_mentions[:2])
-              lang_rule = "FRENCH (Français)" if is_french else "THE SAME LANGUAGE AS THE TRANSCRIPT AND BRIEF"
-
-              prompt = f"""You are directing a viral vertical clip for the ContentRewards campaign '{c_name}' (Creator: '{creator}').
-          Target Language required by campaign: {lang_rule}.
-          Carefully read the owner's unlocked campaign brief, Google Doc instructions, and requirements:
-          {full_instructions[:4200]}
-
-          Spoken Transcript of the Selected Clip:
-          {transcript_text[:1400] if transcript_text else f'Viral clip from {creator}'}
-
-          STRICT BRIEF RULES:
-          1. Write 'hook_headline', captions, and 'pinned_comment_question' in {lang_rule}.
-          2. Make 'hook_headline' a complete 4-to-6 word phrase (under 38 characters) that never ends with a dangling preposition.
-          3. Choose the best visual theme from: ["luxury_gold", "podcast_cyan", "crimson_energy", "emerald_fintech", "cinema_minimal"].
-          4. Use ONLY 4 to 6 hashtags per post ({hashtags_str}).
-
-          Return ONLY valid JSON:
-          {{
-            "hook_headline": "COMPLETE 4-TO-6 WORD VIRAL HOOK IN {lang_rule}",
-            "creator_pill": "{creator.upper()[:22]}",
-            "theme_choice": "podcast_cyan",
-            "pinned_comment_question": "An engaging question in {lang_rule} to pin in the comments",
-            "rules_checklist_ar": "ملخص دقيق بالعربية لما فهمه النظام من ملفات الحملة وتوقيتاتها وكيف طبقه في الفيديو",
-            "youtube_title": "Viral title in {lang_rule} mentioning {creator} with {hashtags_str}",
-            "youtube_description": "Compliant description in {lang_rule} mentioning {creator} with {hashtags_str}",
-            "tiktok_caption": "Compliant TikTok caption in {lang_rule} mentioning {creator} with 4-6 hashtags ONLY ({hashtags_str})",
-            "instagram_caption": "Compliant Instagram Reels caption in {lang_rule} mentioning {creator} with 4-6 hashtags ONLY ({hashtags_str})"
-          }}"""
-
+              prompt = f"""Create viral metadata for '{c_name}' by '{creator}' in {lang_rule}. Return ONLY JSON:
+              {{
+                "hook_headline": "4-6 word viral hook",
+                "creator_pill": "{creator.upper()[:22]}",
+                "theme_choice": "podcast_cyan",
+                "pinned_comment_question": "Engaging question",
+                "rules_checklist_ar": "ملخص الفحص",
+                "youtube_title": "Title",
+                "youtube_description": "Desc",
+                "tiktok_caption": "Caption",
+                "instagram_caption": "Caption"
+              }}"""
               ai_plan = call_llm_brain(prompt) or {}
-              hook = strip_emojis_and_clean(ai_plan.get("hook_headline", ""))
-              if not hook or len(hook.split()) < 3:
-                  hook = f"LE CONSEIL DE {creator.upper()}" if is_french else f"THE TRUTH FROM {creator.upper()}"
-
-              words_h = hook.upper().split()
-              safe_hook = []
-              cur_l = 0
-              for wh in words_h:
-                  if cur_l + len(wh) + 1 <= 42:
-                      safe_hook.append(wh)
-                      cur_l += len(wh) + 1
-                  else:
-                      break
-
-              DANGLING_END_WORDS = {
-                  "IN", "ON", "AT", "TO", "FOR", "WITH", "FROM", "BY",
-                  "ABOUT", "INTO", "THE", "A", "AN", "AND", "OR", "OF",
-                  "DE", "DU", "DES", "LE", "LA", "LES", "POUR", "AVEC", "DANS", "SUR", "ET", "OU"
-              }
-              while len(safe_hook) > 2 and safe_hook[-1] in DANGLING_END_WORDS:
-                  safe_hook.pop()
-
-              ai_plan["hook_headline"] = " ".join(safe_hook) if safe_hook else f"{creator.upper()}"[:34]
+              if not ai_plan.get("hook_headline"):
+                  ai_plan["hook_headline"] = f"LE CONSEIL DE {creator.upper()}" if is_french else f"THE TRUTH FROM {creator.upper()}"
               ai_plan["creator_pill"] = f"{creator.upper()[:22]}"
-
-              if not ai_plan.get("pinned_comment_question"):
-                  if is_french:
-                      ai_plan["pinned_comment_question"] = f"Êtes-vous d'accord avec cette analyse de {creator} ? Donnez votre avis en commentaire 👇"
-                  else:
-                      ai_plan["pinned_comment_question"] = f"Do you agree with {creator}'s breakdown here? Drop your thoughts in the comments 👇"
-
-              if not ai_plan.get("rules_checklist_ar"):
-                  ai_plan["rules_checklist_ar"] = (
-                      f"قرأ النظام حصرياً الروابط والملفات المرسلة لحملة {creator}، واستخرج المقطع الأصلي "
-                      f"مع فلتر الحماية الأخلاقي وضبط اللغة والهاشتاغات المعتمدة ({hashtags_str})."
-                  )
-
-              if not ai_plan.get("tiktok_caption"):
-                  ai_plan["tiktok_caption"] = f"{ai_plan['hook_headline']} ({creator}) {mentions_str} {hashtags_str}"
-              if not ai_plan.get("instagram_caption"):
-                  ai_plan["instagram_caption"] = f"{ai_plan['hook_headline']} — {creator}. {mentions_str}\n.\n{hashtags_str}"
-              if not ai_plan.get("youtube_title"):
-                  ai_plan["youtube_title"] = f"{ai_plan['hook_headline']} ({creator}) {hashtags_str}"
-              if not ai_plan.get("youtube_description"):
-                  ai_plan["youtube_description"] = f"{ai_plan['hook_headline']}\n{creator} {mentions_str}\n\n{hashtags_str}"
-
               return ai_plan
 
-          # -------------------------------------------------------------------------
-          # 8. الريندر النهائي (HTML5 Multi-Theme Header + ترجمة مرفوعة كبيرة وواضحة)
-          # -------------------------------------------------------------------------
           def render_themed_html5_overlay(hook_headline, creator_pill, theme, camp_dir):
-              overlay_png = os.path.join(camp_dir, "header_overlay.png")
-              hook_esc = html.escape(hook_headline)
-              pill_esc = html.escape(creator_pill)
-
-              html_code = f"""<!DOCTYPE html>
-              <html>
-              <head>
-              <meta charset="utf-8">
-              <style>
-                * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-                body {{
-                  width: 1080px; height: 1920px; background: transparent;
-                  font-family: 'Liberation Sans', 'DejaVu Sans', sans-serif; overflow: hidden;
-                }}
-                .top-soft-vignette {{
-                  position: absolute; top: 0; left: 0; right: 0; height: 260px;
-                  background: linear-gradient(180deg, rgba(0,0,0,0.48) 0%, rgba(0,0,0,0.0) 100%);
-                }}
-                .bot-soft-vignette {{
-                  position: absolute; bottom: 0; left: 0; right: 0; height: 340px;
-                  background: linear-gradient(0deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.0) 100%);
-                }}
-                .header-box {{
-                  position: absolute; top: 64px; left: 42px; right: 42px;
-                  display: flex; flex-direction: column; align-items: center; gap: 14px;
-                }}
-                .creator-badge {{
-                  background: {theme['badge_bg']};
-                  border: 2.5px solid {theme['badge_border']};
-                  color: {theme['badge_text']};
-                  padding: 7px 26px; border-radius: 50px;
-                  font-size: 24px; font-weight: 900;
-                  letter-spacing: 1.2px;
-                  box-shadow: 0 10px 28px rgba(0,0,0,0.7);
-                }}
-                .hook-card {{
-                  background: {theme['hook_bg']};
-                  color: {theme['hook_text']};
-                  padding: 18px 36px; border-radius: 24px;
-                  font-size: 38px; font-weight: 900;
-                  text-align: center; line-height: 1.20;
-                  max-width: 980px; word-wrap: break-word;
-                  border: 3.5px solid {theme['hook_border']};
-                  box-shadow: 0 16px 40px rgba(0,0,0,0.82);
-                  text-shadow: 0 2px 6px rgba(0,0,0,0.25);
-                }}
-              </style>
-              </head>
-              <body>
-                <div class="top-soft-vignette"></div>
-                <div class="bot-soft-vignette"></div>
-                <div class="header-box">
-                  <div class="creator-badge">★ {pill_esc}</div>
-                  <div class="hook-card">{hook_esc}</div>
-                </div>
-              </body>
-              </html>"""
-
-              hp = os.path.join(camp_dir, "overlay.html")
+              overlay_png = os.path.join(camp_dir, "overlay.png")
+              html_code = f"""<!DOCTYPE html><html><head><style>
+              body {{ width: 1080px; height: 1920px; background: transparent; font-family: sans-serif; }}
+              .box {{ position: absolute; top: 64px; left: 42px; right: 42px; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
+              .badge {{ background: {theme['badge_bg']}; border: 2.5px solid {theme['badge_border']}; color: {theme['badge_text']}; padding: 7px 26px; border-radius: 50px; font-size: 24px; font-weight: 900; }}
+              .card {{ background: {theme['hook_bg']}; color: {theme['hook_text']}; padding: 18px 36px; border-radius: 24px; font-size: 38px; font-weight: 900; text-align: center; border: 3.5px solid {theme['hook_border']}; max-width: 980px; }}
+              </style></head><body><div class="box"><div class="badge">★ {html.escape(creator_pill)}</div><div class="card">{html.escape(hook_headline)}</div></div></body></html>"""
+              hp = os.path.join(camp_dir, "ov.html")
               with open(hp, "w", encoding="utf-8") as f:
                   f.write(html_code)
-
               with sync_playwright() as p:
                   browser = p.chromium.launch(headless=True)
-                  page = browser.new_page(viewport={"width": 1080, "height": 1920}, device_scale_factor=1)
+                  page = browser.new_page(viewport={"width": 1080, "height": 1920})
                   page.goto(f"file://{os.path.abspath(hp)}")
-                  page.wait_for_timeout(150)
+                  page.wait_for_timeout(100)
                   page.screenshot(path=overlay_png, omit_background=True)
                   browser.close()
               return overlay_png
 
-          def format_ass_time(seconds):
-              seconds = max(0.0, float(seconds))
-              h = int(seconds // 3600)
-              m = int((seconds % 3600) // 60)
-              s = int(seconds % 60)
-              cs = int(round((seconds - int(seconds)) * 100))
-              if cs >= 100:
-                  cs = 99
-              return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
-
           def build_opusclip_active_word_ass(words, theme, ass_path):
-              active_col = theme.get("ass_active_bgr", "&H0000D7FF&")
-              header_lines = [
-                  "[Script Info]",
-                  "ScriptType: v4.00+",
-                  "PlayResX: 1080",
-                  "PlayResY: 1920",
-                  "WrapStyle: 0",
-                  "ScaledBorderAndShadow: yes",
-                  "",
-                  "[V4+ Styles]",
-                  "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-                  "Style: OpusPop,Liberation Sans,68,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,8,4,2,70,70,380,1",
-                  "",
-                  "[Events]",
-                  "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
-              ]
-
-              chunks = []
-              cur_chunk = []
-              cur_chars = 0
-              for w in words:
-                  w_len = len(w["word"])
-                  if cur_chunk and (cur_chars + 1 + w_len > 16 or len(cur_chunk) >= 3):
-                      chunks.append(cur_chunk)
-                      cur_chunk = [w]
-                      cur_chars = w_len
-                  else:
-                      cur_chunk.append(w)
-                      cur_chars += (w_len + (1 if cur_chars > 0 else 0))
-              if cur_chunk:
-                  chunks.append(cur_chunk)
-
-              events = []
-              for chunk in chunks:
-                  for active_idx, active_w in enumerate(chunk):
-                      st = format_ass_time(active_w["start"])
-                      if active_idx + 1 < len(chunk):
-                          et = format_ass_time(max(active_w["end"], chunk[active_idx + 1]["start"]))
-                      else:
-                          et = format_ass_time(active_w["end"] + 0.06)
-
-                      parts = []
-                      for idx_w, w_item in enumerate(chunk):
-                          txt_w = w_item["word"]
-                          if idx_w == active_idx:
-                              parts.append(f"{{\\c{active_col}}}{txt_w}{{\\c&H00FFFFFF&}}")
-                          else:
-                              parts.append(txt_w)
-
-                      pop_anim = "{\\fscx107\\fscy107\\t(0,85,\\fscx100\\fscy100)}"
-                      events.append(f"Dialogue: 1,{st},{et},OpusPop,,0,0,0,,{pop_anim}{' '.join(parts)}")
-
-              with open(ass_path, "w", encoding="utf-8") as f:
-                  f.write("\n".join(header_lines + events) + "\n")
-
-          def write_submission_kit(promo_path, brief_meta, ai_plan, theme, duration):
-              c_name = brief_meta["campaign_name"]
-              creator = brief_meta["creator_brand"] or c_name
-              allowed = [p.lower() for p in brief_meta["allowed_platforms"]]
-
               lines = [
-                  "================================================================================",
-                  f"💰 CONTENTREWARDS.COM READY-TO-PUBLISH CLIP KIT - {BRAND_HANDLE}",
-                  "================================================================================",
-                  f"🔍 Exact Campaign Name : {c_name}",
-                  f"👤 Creator / Brand     : {creator}",
-                  f"🎨 Visual Studio Theme : {theme['name']}",
-                  f"💵 Payout Rate         : {brief_meta['payout_rate']}",
-                  f"⏱️ Video Duration      : {duration:.1f} Seconds (1080x1920 2D Headroom-Locked HD)",
-                  "================================================================================",
-                  "⏰ أفضل أوقات النشر المقترحة اليوم (بتوقيت الجزائر CET) لجلب أقصى مشاهدات:",
-                  "   • الحملة 1 : 14:00 ظهراً | الحملة 2 : 18:30 مساءً | الحملة 3 : 22:30 ليلاً",
-                  "================================================================================",
-                  "📌 التعليق المثبت المقترح لرفع المشاهدات (ثبته كأول تعليق تحت الفيديو):",
-                  f"   💬 {ai_plan.get('pinned_comment_question', '')}",
-                  "================================================================================",
-                  f"✅ تقرير الفحص الآلي للشروط والملفات: {ai_plan.get('rules_checklist_ar', '')}",
-                  "================================================================================",
-                  ""
+                  "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "",
+                  "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+                  "Style: OpusPop,Liberation Sans,68,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,8,4,2,70,70,380,1", "",
+                  "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
               ]
-
-              if "tiktok" in allowed:
-                  lines += [
-                      "⬛ [TIKTOK - مطلوب ومقبول في هذه الحملة ✅]:",
-                      "--------------------------------------------------------------------------------",
-                      f"{ai_plan.get('tiktok_caption', '')}",
-                      ""
-                  ]
-              if "instagram" in allowed:
-                  lines += [
-                      "🟪 [INSTAGRAM REELS - مطلوب ومقبول في هذه الحملة ✅]:",
-                      "--------------------------------------------------------------------------------",
-                      f"{ai_plan.get('instagram_caption', '')}",
-                      ""
-                  ]
-              if "youtube" in allowed:
-                  lines += [
-                      "🟥 [YOUTUBE SHORTS - مطلوب ومقبول في هذه الحملة ✅]:",
-                      "--------------------------------------------------------------------------------",
-                      f"TITLE: {ai_plan.get('youtube_title', '')}",
-                      "",
-                      f"DESCRIPTION:\n{ai_plan.get('youtube_description', '')}",
-                      ""
-                  ]
-
-              with open(promo_path, "w", encoding="utf-8") as f:
+              for i, w in enumerate(words):
+                  st = f"{int(w['start']//3600)}:{int((w['start']%3600)//60):02d}:{w['start']%60:05.2f}"
+                  et = f"{int(w['end']//3600)}:{int((w['end']%3600)//60):02d}:{(w['end']+0.05)%60:05.2f}"
+                  lines.append(f"Dialogue: 1,{st},{et},OpusPop,,0,0,0,,{{\\fscx107\\fscy107}}{w['word']}")
+              with open(ass_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(lines) + "\n")
 
           def main():
               auto_clean_legacy_ready_to_publish()
-              initialize_autonomous_free_llm_mesh()
               target_briefs = find_target_briefs_to_process()
               if not target_briefs:
-                  print("No populated campaign brief found yet. Paste links/rules inside a Daily_Briefs/*.txt file and commit!")
                   return
-
-              print(f"Loading Faster-Whisper Multilingual 'small' CPU model for {len(target_briefs)} campaign brief(s)...")
-              try:
-                  whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
-              except Exception:
-                  whisper_model = WhisperModel("base", device="cpu", compute_type="int8")
-
-              built_count = 0
+              whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
 
               for idx, b_meta in enumerate(target_briefs, start=1):
                   c_name = b_meta["campaign_name"]
-                  print(f"\n=======================================================")
-                  print(f"🎬 STAGE 2 STRICT OWNER-LINKS STUDIO FOR: {c_name}")
-                  print(f"=======================================================")
                   camp_dir = os.path.join(WORK_DIR, f"build_{idx}")
                   os.makedirs(camp_dir, exist_ok=True)
 
-                  try:
-                      videos, full_instructions = unlock_and_harvest_owner_assets(b_meta, camp_dir)
-                      if not videos:
-                          print(f"❌ Could not download source video strictly from owner's links for '{c_name}'.")
-                          continue
+                  videos, full_instructions = unlock_and_harvest_owner_assets(b_meta, camp_dir)
+                  if not videos:
+                      continue
 
-                      best_clip, words_timed, transcript_str = select_best_viral_window_and_transcribe(
-                          videos, full_instructions, whisper_model, camp_dir
-                      )
-                      if not best_clip:
-                          print(f"🚫 No ethically compliant video window found for '{c_name}'.")
-                          continue
+                  best_clip, words_timed, transcript_str = select_best_viral_window_and_transcribe(videos, full_instructions, whisper_model, camp_dir)
+                  if not best_clip:
+                      continue
 
-                      ai_plan = generate_compliant_campaign_packaging(b_meta, full_instructions, transcript_str)
-                      theme = select_visual_theme_for_campaign(
-                          c_name, full_instructions, ai_plan.get("theme_choice", "")
-                      )
+                  ai_plan = generate_compliant_campaign_packaging(b_meta, full_instructions, transcript_str)
+                  theme = select_visual_theme_for_campaign(c_name, full_instructions, ai_plan.get("theme_choice", ""))
 
-                      master_wav = os.path.join(camp_dir, "master_44k.wav")
-                      run_cmd([
-                          "ffmpeg", "-y", "-i", best_clip, "-vn",
-                          "-af", "highpass=f=70,acompressor=threshold=-16dB:ratio=2.2:attack=10:release=110,volume=1.35",
-                          "-ar", "44100", "-ac", "2", "-acodec", "pcm_s16le",
-                          master_wav
-                      ], check=True, timeout=45)
-                      raw_dur = get_duration(master_wav)
-                      target_dur = min(35.0, max(12.0, raw_dur))
+                  master_wav = os.path.join(camp_dir, "master.wav")
+                  run_cmd(["ffmpeg", "-y", "-i", best_clip, "-vn", "-ar", "44100", "-ac", "2", master_wav], check=True, timeout=30)
+                  dur = min(35.0, max(12.0, get_duration(master_wav)))
 
-                      framed_visual, final_dur = build_openmontage_hd_visual_track(
-                          best_clip, target_dur, theme, camp_dir
-                      )
-                      overlay_png = render_themed_html5_overlay(
-                          ai_plan["hook_headline"], ai_plan["creator_pill"], theme, camp_dir
-                      )
+                  framed_v, final_dur = build_openmontage_hd_visual_track(best_clip, dur, theme, camp_dir)
+                  ov_png = render_themed_html5_overlay(ai_plan["hook_headline"], ai_plan["creator_pill"], theme, camp_dir)
+                  ass_p = os.path.join(camp_dir, "subs.ass")
+                  build_opusclip_active_word_ass(words_timed, theme, ass_p)
 
-                      ass_path = os.path.join(camp_dir, "opus_subs.ass")
-                      build_opusclip_active_word_ass(words_timed, theme, ass_path)
+                  slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_").lower()[:28]
+                  final_mp4 = os.path.join(OUTPUT_DIR, f"Ready_{slug}_{datetime.utcnow().strftime('%Y%m%d_%H%M')}.mp4")
 
-                      slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_").lower()[:28]
-                      date_tag = datetime.utcnow().strftime("%Y%m%d_%H%M")
-                      base_out = f"Ready_{slug}_{date_tag}"
-                      final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
-                      promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
-
-                      bar_col = theme["bar_ffmpeg"]
-                      filter_complex = (
-                          f"[0:v][1:v]overlay=0:0,"
-                          f"drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color={bar_col}@1.0:t=fill,"
-                          f"ass={ass_path}[v_out]"
-                      )
-                      run_cmd([
-                          "ffmpeg", "-y",
-                          "-i", framed_visual,
-                          "-i", overlay_png,
-                          "-i", master_wav,
-                          "-filter_complex", filter_complex,
-                          "-map", "[v_out]", "-map", "2:a:0",
-                          "-t", f"{final_dur:.2f}",
-                          "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                          "-pix_fmt", "yuv420p",
-                          "-c:a", "aac", "-b:a", "192k", "-ar", "44100",
-                          "-movflags", "+faststart",
-                          final_mp4
-                      ], check=True, timeout=90)
-
-                      write_submission_kit(promo_txt, b_meta, ai_plan, theme, final_dur)
-
-                      if get_duration(final_mp4) >= 12.0:
-                          built_count += 1
-                          print(f"✅ SUCCESS: Built {final_mp4} ({final_dur:.1f}s) strictly from owner assets!")
-                  except Exception as e:
-                      print(f"❌ Error building '{c_name}': {e}")
-
-              shutil.rmtree(WORK_DIR, ignore_errors=True)
-              if built_count == 0:
-                  sys.exit(1)
+                  filter_c = f"[0:v][1:v]overlay=0:0,drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color={theme['bar_ffmpeg']}@1.0:t=fill,ass={ass_p}[v]"
+                  run_cmd(["ffmpeg", "-y", "-i", framed_v, "-i", ov_png, "-i", master_wav, "-filter_complex", filter_c, "-map", "[v]", "-map", "2:a:0", "-t", f"{final_dur:.2f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4], check=True, timeout=60)
 
           if __name__ == "__main__":
               main()
@@ -1866,5 +934,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 2 Video Studio Bot"
           git add -A Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Stage 2: Strict owner links only & ethical filter applied"
+          git diff --staged --quiet || git commit -m "Stage 2: Multi-candidate harvesting & final render success"
           git push

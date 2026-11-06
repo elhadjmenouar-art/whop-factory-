@@ -13,7 +13,7 @@ permissions:
 jobs:
   build_campaign_video:
     if: "!contains(github.event.head_commit.message, 'Stage 1:')"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -25,15 +25,15 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Install System & Studio Media Dependencies
+      - name: Install System & Studio Media Dependencies (With Fast Mirrors & Timeout Guard)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl git aria2
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" update
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl git aria2
 
       - name: Install High-Rated Open-Source Stack (OpenMontage, MediaPipe, OpenPyXL, Gdown, Yt-dlp, Whisper)
         run: |
           pip install --upgrade pip
-          pip install -U gdown yt-dlp faster-whisper mediapipe opencv-python-headless openpyxl Pillow numpy requests beautifulsoup4 lxml playwright edge-tts gTTS g4f
+          pip install -U gdown "yt-dlp[default]" faster-whisper mediapipe opencv-python-headless openpyxl Pillow numpy requests beautifulsoup4 lxml playwright edge-tts gTTS g4f
           playwright install --with-deps chromium
           git clone --depth 1 https://github.com/calesthio/OpenMontage.git /tmp/OpenMontage || true
           git clone --depth 1 https://github.com/Panniantong/Agent-Reach.git /tmp/Agent-Reach || true
@@ -58,6 +58,7 @@ jobs:
           import cv2
           import numpy as np
           from datetime import datetime
+          from urllib.parse import urlparse, urlunparse
           from faster_whisper import WhisperModel
           from playwright.sync_api import sync_playwright
 
@@ -69,10 +70,7 @@ jobs:
           os.makedirs(OUTPUT_DIR, exist_ok=True)
           os.makedirs(WORK_DIR, exist_ok=True)
 
-          def run_cmd(cmd, check=False, timeout=110):
-              """
-              تنفيذ الأوامر الخارجية مع مهلة زمنية صارمة (timeout) لمنع أي تعليق لانهائي!
-              """
+          def run_cmd(cmd, check=False, timeout=90):
               try:
                   return subprocess.run(
                       cmd,
@@ -237,8 +235,38 @@ jobs:
               return STUDIO_VISUAL_THEMES[keys[h_idx]]
 
           # -------------------------------------------------------------------------
-          # 1. قراءة ملف الحملة الذي عدله المستخدم
+          # 1. قراءة ملف الحملة ومُصنّف الروابط الذكي (URL Classifier & Normalizer)
           # -------------------------------------------------------------------------
+          def clean_and_normalize_url(raw_url):
+              u = str(raw_url).strip().rstrip(".,;)]>'\"")
+              u = re.sub(r"^Https://", "https://", u)
+              u = re.sub(r"^Http://", "http://", u)
+              return u
+
+          def score_media_url_priority(u):
+              """
+              يعطي أعلى أولوية لروابط ملفات الفيديوهات الفردية المباشرة (سواء من Google Drive أو YouTube Watch/Shorts
+              أو TikTok/Reels أو Dropbox) ويضع روابط القنوات العامة في آخر القائمة!
+              """
+              low = u.lower()
+              if any(bad in low for bad in ["schemas.openxmlformats", "w3.org", "microsoft.com", "google.com/policies", "discord.gg", "whop.com/hub"]):
+                  return -100
+              if "drive.google.com/file/d/" in low or "drive.google.com/open?id=" in low:
+                  return 100
+              if any(ext in low for ext in [".mp4", ".mov", ".webm", "dropbox.com/s/", "streamable.com/"]):
+                  return 95
+              if "youtube.com/shorts/" in low or "tiktok.com/" in low and "/video/" in low or "instagram.com/reel/" in low:
+                  return 90
+              if "youtube.com/watch?v=" in low or "youtu.be/" in low:
+                  return 85
+              if "drive.google.com/drive/folders/" in low or "drive.google.com/drive/u/" in low:
+                  return 75
+              if "docs.google.com/document" in low or "docs.google.com/spreadsheets" in low:
+                  return 70
+              if "youtube.com/@" in low or "youtube.com/channel/" in low or "youtube.com/c/" in low:
+                  return 20
+              return 10
+
           def parse_brief_file(filepath):
               with open(filepath, "r", encoding="utf-8") as f:
                   raw = f.read()
@@ -279,8 +307,8 @@ jobs:
               pasted_fixed = re.sub(r"\bHttp://", "http://", pasted_fixed)
               meta["user_pasted_content"] = pasted_fixed
 
-              urls = re.findall(r"https?://[^\s\"'<>)\]]+", pasted_fixed)
-              meta["extracted_urls"] = list(dict.fromkeys(urls))
+              urls = [clean_and_normalize_url(u) for u in re.findall(r"https?://[^\s\"'<>)\]]+", pasted_fixed)]
+              meta["extracted_urls"] = list(dict.fromkeys([u for u in urls if u]))
               return meta
 
           def find_target_briefs_to_process():
@@ -303,7 +331,7 @@ jobs:
               return target_briefs
 
           # -------------------------------------------------------------------------
-          # 2. قارئ Google Docs + Google Sheets/Excel (.xlsx) + Google Drive السريع المضاد للتعليق
+          # 2. قارئ Google Docs + Excel (.xlsx) + فرز ذكي لروابط الفيديوهات المباشرة
           # -------------------------------------------------------------------------
           def fetch_google_doc_plain_text(doc_url):
               m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
@@ -336,6 +364,11 @@ jobs:
               return ""
 
           def parse_xlsx_file_for_links_and_text(xlsx_path):
+              """
+              يقرأ جميع خلايا وروابط ملف الإكسل (.xlsx مثل Content_La_Martingale.xlsx)،
+              ثم يرتب الروابط المستخرجة بحيث تأتي روابط الفيديوهات الفردية المباشرة (Drive File / YouTube Watch / Shorts)
+              في الصدارة دائماً!
+              """
               extracted_chunks = []
               discovered_urls = []
               try:
@@ -350,9 +383,11 @@ jobs:
                                   s_val = str(cell.value).strip()
                                   row_vals.append(s_val)
                                   for u in re.findall(r"https?://[^\s\"'<>)\]]+", s_val):
-                                      discovered_urls.append(u)
+                                      discovered_urls.append(clean_and_normalize_url(u))
                               if cell.hyperlink and cell.hyperlink.target:
-                                  discovered_urls.append(str(cell.hyperlink.target).strip())
+                                  t_u = clean_and_normalize_url(cell.hyperlink.target)
+                                  if t_u.startswith("http"):
+                                      discovered_urls.append(t_u)
                           if row_vals:
                               extracted_chunks.append(" | ".join(row_vals))
               except Exception:
@@ -364,13 +399,23 @@ jobs:
                           if name.endswith(".xml") or name.endswith(".rels"):
                               content = zf.read(name).decode("utf-8", errors="ignore")
                               for u in re.findall(r"https?://[^\s\"'<>)\]]+", content):
-                                  if not any(ns in u for ns in ["schemas.openxmlformats.org", "w3.org", "microsoft.com"]):
-                                      discovered_urls.append(u)
+                                  cu = clean_and_normalize_url(u)
+                                  if score_media_url_priority(cu) > 0:
+                                      discovered_urls.append(cu)
               except Exception:
                   pass
 
-              unique_u = list(dict.fromkeys(discovered_urls))
-              print(f"     📊 [Excel/XLSX Parser] Extracted {len(unique_u)} URLs & {len(extracted_chunks)} rows from '{os.path.basename(xlsx_path)}'!")
+              unique_u = list(dict.fromkeys([u for u in discovered_urls if score_media_url_priority(u) > 0]))
+              # ترتيب الروابط تنازلياً حسب أولوية ملفات الفيديو الفردية المباشرة
+              unique_u.sort(key=score_media_url_priority, reverse=True)
+
+              direct_ep_count = sum(1 for u in unique_u if score_media_url_priority(u) >= 85)
+              print(
+                  f"     📊 [Excel/XLSX Smart Parser] Extracted {len(unique_u)} valid URLs "
+                  f"({direct_ep_count} direct video/episode links prioritized first) from '{os.path.basename(xlsx_path)}'!"
+              )
+              if unique_u:
+                  print(f"        -> Top 3 prioritized Excel links: {unique_u[:3]}")
               return "\n".join(extracted_chunks[:300]), unique_u
 
           def auto_unlock_private_hub_and_scrape_tabs(hub_url, password, camp_dir):
@@ -431,14 +476,10 @@ jobs:
               except Exception as e:
                   print(f"  -> Auto-Unlocker note: {e}")
 
-              unique_links = list(dict.fromkeys([l for l in discovered_links if l and l.startswith("http")]))
+              unique_links = list(dict.fromkeys([clean_and_normalize_url(l) for l in discovered_links if l and l.startswith("http")]))
               return "\n\n".join(extracted_texts), unique_links
 
           def download_single_gdrive_file_robust(file_id, file_name, target_dir):
-              """
-              تحميل ملف فردي من Google Drive مع سقف زمني وحجمي (بحد أقصى 90 ميغابايت / 45 ثانية)
-              لمنع السيرفر من التعليق عند الملفات العملاقة!
-              """
               safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}.mp4"
               is_doc_file = safe_name.lower().endswith((".txt", ".xlsx", ".csv", ".md"))
               if not is_doc_file and not safe_name.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
@@ -452,7 +493,7 @@ jobs:
               ]
               headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
               session = requests.Session()
-              max_bytes = 110 * 1024 * 1024  # 110 MB max per single stream
+              max_bytes = 115 * 1024 * 1024
 
               for d_url in direct_urls:
                   if "spreadsheets" in d_url and not safe_name.lower().endswith(".xlsx"):
@@ -549,7 +590,6 @@ jobs:
                   label = item["label"] or f"file_{fid[:8]}"
                   low_l = label.lower()
 
-                  # 1. جدول إكسل (.xlsx)
                   if low_l.endswith((".xlsx", ".xls", ".csv")) or "xlsx" in low_l:
                       print(f"     📊 Downloading Drive Spreadsheet: '{label}' (ID: {fid})...")
                       p_xlsx = download_single_gdrive_file_robust(fid, label if label.endswith(".xlsx") else label + ".xlsx", gdrive_dir)
@@ -559,7 +599,6 @@ jobs:
                               texts_out.append(f"=== DRIVE SPREADSHEET: {label} ===\n" + x_txt)
                           extra_urls_out.extend(x_urls)
 
-                  # 2. ملف نصي (.txt)
                   elif low_l.endswith(".txt") or "transcript" in low_l:
                       p_txt = download_single_gdrive_file_robust(fid, label if label.endswith(".txt") else label + ".txt", gdrive_dir)
                       if p_txt and os.path.exists(p_txt):
@@ -567,12 +606,11 @@ jobs:
                               with open(p_txt, "r", encoding="utf-8", errors="ignore") as f:
                                   t_body = f.read()
                                   texts_out.append("=== OFFICIAL DRIVE TRANSCRIPT ===\n" + t_body[:8000])
-                                  extra_urls_out.extend(re.findall(r"https?://[^\s\"'<>)\]]+", t_body))
+                                  extra_urls_out.extend([clean_and_normalize_url(u) for u in re.findall(r"https?://[^\s\"'<>)\]]+", t_body)])
                               print(f"     ✅ Downloaded Official Drive Text: '{label}'")
                           except Exception:
                               pass
 
-                  # 3. ملف فيديو صريح (.mp4, .mov, .mkv, .webm)
                   elif any(low_l.endswith(ext) for ext in [".mp4", ".mov", ".mkv", ".webm"]):
                       if len(videos_out) < 2:
                           print(f"     ⬇️ Downloading individual Drive video: '{label}' (ID: {fid})...")
@@ -581,7 +619,6 @@ jobs:
                               videos_out.append(p_vid)
                               print(f"     ✅ Successfully downloaded Drive video: '{label}' ({get_duration(p_vid):.1f}s)")
 
-                  # 4. مجلد فرعي (مثل 'La Martingale - Podcast'): ندخل إليه بالمتصفح فقط ولا نرسله لـ gdown أبداً!
                   elif item.get("is_folder"):
                       sub_u = f"https://drive.google.com/drive/folders/{fid}"
                       if sub_u not in subfolders_to_visit:
@@ -598,59 +635,117 @@ jobs:
 
               return videos_out, texts_out, extra_urls_out
 
+          def extract_youtube_video_id(url):
+              m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([a-zA-Z0-9_-]{11})", url)
+              return m.group(1) if m else ""
+
+          def download_youtube_via_piped_or_invidious_fallback(video_id, camp_dir):
+              """
+              بوابة احتياطية مفتوحة المصدر لتحميل مقاطع يوتيوب مباشرة عبر واجهات Piped / Invidious العامة
+              في حال قام يوتيوب بحظر عنوان IP الخاص بسيرفر GitHub Actions!
+              """
+              if not video_id:
+                  return None
+              out_p = os.path.join(camp_dir, f"piped_{video_id}.mp4")
+              headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+              piped_apis = [
+                  f"https://pipedapi.kavin.rocks/streams/{video_id}",
+                  f"https://pipedapi.tokhmi.xyz/streams/{video_id}",
+                  f"https://pipedapi.syncpundit.io/streams/{video_id}"
+              ]
+              for api_u in piped_apis:
+                  try:
+                      r = requests.get(api_u, headers=headers, timeout=12)
+                      if r.status_code == 200:
+                          data = r.json()
+                          streams = data.get("videoStreams") or []
+                          # نبحث عن تدفق يحتوي على صوت وصورة معاً (videoOnly == False)
+                          combined_s = [s for s in streams if not s.get("videoOnly", True) and s.get("url")]
+                          if combined_s:
+                              stream_url = combined_s[0]["url"]
+                              run_cmd([
+                                  "ffmpeg", "-y", "-ss", "60", "-i", stream_url,
+                                  "-t", "38", "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+                                  "-c:a", "aac", "-b:a", "192k", out_p
+                              ], check=False, timeout=55)
+                              if get_duration(out_p) >= 10.0:
+                                  print(f"     ✅ [Piped Stream Bypass] Downloaded YouTube segment for ID {video_id}!")
+                                  return out_p
+                  except Exception:
+                      pass
+              return None
+
           def harvest_youtube_or_creator_videos(url_or_channel, creator_name, camp_dir):
               """
-              يسحب مقطعاً سريعاً ومحدداً زمنياً (60 ثانية فقط عبر --download-sections) وبمهلة لا تتجاوز 75 ثانية
-              لمنع تعليق السيرفر عند قنوات البودكاست الطويلة!
+              ينظف الروابط من ?si=... أولاً، ويستخدم عملاء الجوال والتلفاز المدمج (ios,android,tv_embedded)
+              لتجاوز حظر يوتيوب على GitHub Actions، مع بوابة Piped الاحتياطية!
               """
               downloaded = []
-              u_low = url_or_channel.lower()
+              clean_u = clean_and_normalize_url(url_or_channel)
+              u_low = clean_u.lower()
 
+              # 1. إذا كان رابط قناة يوتيوب (@handle أو /channel/ أو /c/) -> نزيل أي ?si=... قبل إضافة /shorts أو /videos!
               if "youtube.com" in u_low and any(p in u_low for p in ["/@", "/channel/", "/c/", "/user/"]):
-                  base_ch = url_or_channel.rstrip("/")
-                  for sub_tab in [f"{base_ch}/shorts", f"{base_ch}/videos"]:
+                  parsed = urlparse(clean_u)
+                  base_path = parsed.path.rstrip("/")
+                  for suffix in ("/shorts", "/videos", "/streams"):
+                      if base_path.lower().endswith(suffix):
+                          base_path = base_path[:-len(suffix)]
+                  clean_channel_base = urlunparse((parsed.scheme, parsed.netloc, base_path, "", "", ""))
+
+                  for sub_tab in [f"{clean_channel_base}/shorts", f"{clean_channel_base}/videos"]:
                       if downloaded:
                           break
-                      print(f"  📺 [YouTube Fast Harvester] Scanning creator channel (65s max timeout): {sub_tab}")
+                      print(f"  📺 [YouTube Fast Harvester] Scanning clean channel tab: {sub_tab}")
                       out_tmpl = os.path.join(camp_dir, "yt_ch_%(id)s.%(ext)s")
                       cmd = [
                           "yt-dlp",
                           "--playlist-items", "1-2",
+                          "--extractor-args", "youtube:player_client=ios,android,tv_embedded,web",
                           "--socket-timeout", "12",
                           "--retries", "1",
-                          "--max-filesize", "90M",
+                          "--max-filesize", "95M",
                           "-f", "best[height<=720][ext=mp4]/best[ext=mp4]/best",
                           "-o", out_tmpl,
                           sub_tab
                       ]
                       if "/videos" in sub_tab:
-                          cmd.extend(["--download-sections", "*01:30-02:20"])
-                      run_cmd(cmd, check=False, timeout=65)
+                          cmd.extend(["--download-sections", "*01:30-02:15"])
+                      run_cmd(cmd, check=False, timeout=60)
                       for vf in glob.glob(os.path.join(camp_dir, "yt_ch_*.mp4")):
                           if get_duration(vf) >= 10.0:
                               downloaded.append(vf)
                               print(f"     ✅ Downloaded YouTube Channel clip: {os.path.basename(vf)} ({get_duration(vf):.1f}s)")
 
+              # 2. إذا كان رابط فيديو فردي مباشر (YouTube watch / youtu.be / Shorts / TikTok / Instagram / Dropbox)
               elif any(d in u_low for d in ["youtube.com/watch", "youtu.be/", "youtube.com/shorts", "tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]):
-                  out_tmpl = os.path.join(camp_dir, "direct_v_%(id)s.%(ext)s")
-                  target_u = url_or_channel.replace("dl=0", "dl=1") if "dropbox.com" in u_low else url_or_channel
-                  print(f"  ⬇️ [Direct Video Harvester] Downloading clip (65s max timeout): {target_u}")
+                  out_tmpl = os.path.join(camp_dir, f"direct_v_{int(time.time()*1000)}_%(id)s.%(ext)s")
+                  target_u = clean_u.replace("dl=0", "dl=1") if "dropbox.com" in u_low else clean_u
+                  print(f"  ⬇️ [Direct Video Harvester] Downloading clip: {target_u}")
                   cmd = [
                       "yt-dlp", "--no-playlist",
+                      "--extractor-args", "youtube:player_client=ios,android,tv_embedded,web",
                       "--socket-timeout", "12",
                       "--retries", "1",
                       "--max-filesize", "110M",
-                      "-f", "best[height<=1080][ext=mp4]/best",
+                      "-f", "best[height<=1080][ext=mp4]/best[ext=mp4]/best",
                       "-o", out_tmpl,
                       target_u
                   ]
                   if "youtube.com/watch" in u_low or "youtu.be/" in u_low:
-                      cmd.extend(["--download-sections", "*01:30-02:20"])
-                  run_cmd(cmd, check=False, timeout=65)
+                      cmd.extend(["--download-sections", "*01:30-02:15"])
+                  run_cmd(cmd, check=False, timeout=60)
                   for vf in glob.glob(os.path.join(camp_dir, "direct_v_*.mp4")):
                       if get_duration(vf) >= 10.0:
                           downloaded.append(vf)
                           print(f"     ✅ Downloaded direct video ({get_duration(vf):.1f}s)")
+
+                  if not downloaded and ("youtube.com" in u_low or "youtu.be/" in u_low):
+                      vid_id = extract_youtube_video_id(target_u)
+                      piped_v = download_youtube_via_piped_or_invidious_fallback(vid_id, camp_dir)
+                      if piped_v:
+                          downloaded.append(piped_v)
 
               return downloaded
 
@@ -667,10 +762,11 @@ jobs:
               downloaded_videos = []
               all_rules_docs = [pasted_text]
               all_urls_to_process = list(initial_urls)
+              excel_prioritized_urls = []
 
-              # المرحلة أ: فحص ملفات Google Docs و Google Sheets وصفحات الشروط (بحد أقصى 8 روابط نصية لمنع التفرع اللانهائي)
+              # المرحلة أ: فحص ملفات Google Docs و Google Sheets وصفحات الشروط
               idx_u = 0
-              while idx_u < len(all_urls_to_process) and idx_u < 8:
+              while idx_u < len(all_urls_to_process) and idx_u < 10:
                   u = all_urls_to_process[idx_u]
                   idx_u += 1
                   u_low = u.lower()
@@ -680,28 +776,30 @@ jobs:
                       if doc_txt:
                           all_rules_docs.append("=== GOOGLE DOC INSTRUCTIONS & TIMESTAMPS ===\n" + doc_txt)
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", doc_txt):
-                              if mu not in all_urls_to_process and len(all_urls_to_process) < 12:
-                                  all_urls_to_process.append(mu)
+                              cu = clean_and_normalize_url(mu)
+                              if cu not in all_urls_to_process and len(all_urls_to_process) < 20:
+                                  all_urls_to_process.append(cu)
 
                   elif "docs.google.com/spreadsheets" in u_low:
                       sh_txt = fetch_google_sheet_plain_text(u)
                       if sh_txt:
                           all_rules_docs.append("=== GOOGLE SHEET DATA ===\n" + sh_txt[:4000])
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", sh_txt):
-                              if mu not in all_urls_to_process and len(all_urls_to_process) < 12:
-                                  all_urls_to_process.append(mu)
+                              cu = clean_and_normalize_url(mu)
+                              if score_media_url_priority(cu) >= 75 and cu not in excel_prioritized_urls:
+                                  excel_prioritized_urls.append(cu)
 
                   elif not any(d in u_low for d in ["drive.google.com", "youtube.com", "youtu.be", "tiktok.com", "instagram.com", "dropbox.com"]):
                       hub_txt, hub_links = auto_unlock_private_hub_and_scrape_tabs(u, detected_password, camp_dir)
                       if hub_txt:
                           all_rules_docs.append(hub_txt)
                       for hl in hub_links:
-                          if hl not in all_urls_to_process and len(all_urls_to_process) < 12:
+                          if hl not in all_urls_to_process and len(all_urls_to_process) < 20:
                               all_urls_to_process.append(hl)
 
-              # المرحلة ب: فحص مجلدات وملفات Google Drive
+              # المرحلة ب: فحص مجلدات وملفات Google Drive (واستخراج كافة روابط الحلقات المباشرة من أي ملف إكسل بداخلها!)
               processed_drive_ids = set()
-              for idx, u in enumerate(list(all_urls_to_process)[:8]):
+              for idx, u in enumerate(list(all_urls_to_process)[:12]):
                   if downloaded_videos:
                       break
                   u_low = u.lower()
@@ -718,37 +816,66 @@ jobs:
                           v_list, t_list, extra_u = harvest_gdrive_folder_via_playwright_and_direct_stream(u, gdrive_dir)
                           downloaded_videos.extend(v_list)
                           all_rules_docs.extend(t_list)
-                          for eu in extra_u[:4]:
-                              if eu not in all_urls_to_process:
-                                  all_urls_to_process.append(eu)
+                          for eu in extra_u:
+                              if eu not in excel_prioritized_urls:
+                                  excel_prioritized_urls.append(eu)
                       else:
                           p_vid = download_single_gdrive_file_robust(drive_key, f"drive_single_{idx}.mp4", gdrive_dir)
                           if p_vid and get_duration(p_vid) >= 8.0:
                               downloaded_videos.append(p_vid)
 
-              # المرحلة ج: فحص روابط YouTube / TikTok / Dropbox (بحد أقصى رابطين فقط وبمهلة 65 ثانية)
+              # المرحلة ج: إذا وجدنا داخل ملف الإكسل روابط ملفات Google Drive فردية (drive.google.com/file/d/...) نحملها أولاً!
+              if not downloaded_videos and excel_prioritized_urls:
+                  excel_prioritized_urls.sort(key=score_media_url_priority, reverse=True)
+                  for idx_e, eu in enumerate(excel_prioritized_urls[:10]):
+                      if "drive.google.com/file/d/" in eu.lower() or "drive.google.com/open?id=" in eu.lower():
+                          m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", eu)
+                          if m_fid and m_fid.group(1) not in processed_drive_ids:
+                              fid = m_fid.group(1)
+                              processed_drive_ids.add(fid)
+                              print(f"  ⬇️ [Excel Drive Episode] Downloading direct Drive video from spreadsheet (ID: {fid})...")
+                              p_vid = download_single_gdrive_file_robust(fid, f"excel_drive_{idx_e}.mp4", camp_dir)
+                              if p_vid and get_duration(p_vid) >= 8.0:
+                                  downloaded_videos.append(p_vid)
+                                  break
+
+              # المرحلة د: ترتيب جميع روابط الفيديوهات (تفضيل روابط الحلقات الفردية من الإكسل على روابط القناة العامة!)
               if not downloaded_videos:
-                  yt_attempts = 0
-                  for u in all_urls_to_process:
+                  combined_media_candidates = []
+                  for u in excel_prioritized_urls + all_urls_to_process:
                       u_low = u.lower()
                       if any(d in u_low for d in ["youtube.com", "youtu.be", "tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]):
-                          yt_attempts += 1
-                          v_yt = harvest_youtube_or_creator_videos(u, creator, camp_dir)
-                          downloaded_videos.extend(v_yt)
-                          if downloaded_videos or yt_attempts >= 2:
-                              break
+                          if u not in combined_media_candidates:
+                              combined_media_candidates.append(u)
 
-              # المرحلة د: صمام الأمان الفوري المضمون 100% عبر TikWM HD (يسحب مقاطع البودكاست الأصلية في 5 ثوانٍ فقط!)
+                  combined_media_candidates.sort(key=score_media_url_priority, reverse=True)
+                  for u in combined_media_candidates[:6]:
+                      v_yt = harvest_youtube_or_creator_videos(u, creator, camp_dir)
+                      downloaded_videos.extend(v_yt)
+                      if downloaded_videos:
+                          break
+
+              # المرحلة هـ: صمام الأمان الفوري المتعدد الاستعلامات عبر TikWM HD (يسحب مقاطع البودكاست/المتحدث في ثوانٍ)
               if not downloaded_videos:
+                  full_txt_now = "\n".join(all_rules_docs)
+                  is_fr_camp = any(w in full_txt_now.lower() for w in ["french-speaking", "content stays in french", "en français", "la martingale", "matthieu stefani"])
                   clean_subj = re.sub(r"\$\s*\d+(?:[.,]\d+)?[kKmM]?", " ", c_name)
                   clean_subj = re.sub(r"\b(clipping|campaign|clips|clip|official)\b", " ", clean_subj, flags=re.I).strip()
                   search_kw = creator if len(creator) >= 3 else clean_subj
-                  print(f"  ⚡ [Fast Multi-Source HD Harvester] Pulling verified HD clips for '{search_kw}'...")
+
+                  # استعلامات ذكية تشمل اسم البودكاست، واسم المقدم، والمجال لضمان نتيجة 100%
+                  fallback_queries = [
+                      search_kw,
+                      f"{search_kw} podcast",
+                      "Matthieu Stefani podcast" if "martingale" in search_kw.lower() else f"{search_kw} clip",
+                      "podcast finance investissement" if is_fr_camp else f"{search_kw} business finance"
+                  ]
+                  print(f"  ⚡ [Multi-Query HD Harvester] Searching verified HD clips via queries: {fallback_queries}")
                   headers = {
                       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                       "Referer": "https://www.tikwm.com/"
                   }
-                  for q_i, kw in enumerate([search_kw, f"{search_kw} podcast", f"{search_kw} finance"]):
+                  for q_i, kw in enumerate(fallback_queries):
                       if downloaded_videos:
                           break
                       try:
@@ -856,7 +983,7 @@ jobs:
           def select_best_viral_window_and_transcribe(video_files, instructions_text, whisper_model, camp_dir):
               recommended_ts, banned_ranges = extract_recommended_and_banned_timestamps(instructions_text)
               if recommended_ts:
-                  print(f"  🎯 [Smart Timestamp Matcher] Found Owner's Priority Timestamps (sec): {recommended_ts}")
+                  print(f"  🎯 [Smart Timestamp Matcher] Found Owner's Priority Timestamps (sec): {recommended_ts[:6]}")
               if banned_ranges:
                   print(f"  🛡️ [Safety Filter] Loaded {len(banned_ranges)} restricted timestamp zones to avoid.")
 

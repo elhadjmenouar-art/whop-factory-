@@ -25,20 +25,20 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Install System & Studio Media Dependencies (With Fast Mirrors & Timeout Guard)
+      - name: Install System & Studio Media Dependencies (Fast IPv4 Mirrors)
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" update
-          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl git aria2
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl git aria2 nodejs
 
       - name: Install High-Rated Open-Source Stack (OpenMontage, MediaPipe, OpenPyXL, Gdown, Yt-dlp, Whisper)
         run: |
           pip install --upgrade pip
-          pip install -U gdown "yt-dlp[default]" faster-whisper mediapipe opencv-python-headless openpyxl Pillow numpy requests beautifulsoup4 lxml playwright edge-tts gTTS g4f
+          pip install -U gdown "yt-dlp[default]" faster-whisper mediapipe opencv-python-headless openpyxl Pillow numpy requests beautifulsoup4 lxml playwright edge-tts gTTS
           playwright install --with-deps chromium
           git clone --depth 1 https://github.com/calesthio/OpenMontage.git /tmp/OpenMontage || true
           git clone --depth 1 https://github.com/Panniantong/Agent-Reach.git /tmp/Agent-Reach || true
 
-      - name: Auto-Unlock Campaign Hub, Read Docs/Excel & Build 2D Face-Tracked HD Clip
+      - name: Auto-Unlock Campaign Hub, Bypass YT Bot-Wall & Build 2D Face-Tracked HD Clip
         run: |
           cat << 'EOF' > stage2_builder.py
           import os
@@ -52,7 +52,6 @@ jobs:
           import shutil
           import zipfile
           import hashlib
-          import asyncio
           import subprocess
           import requests
           import cv2
@@ -147,6 +146,30 @@ jobs:
               return re.sub(r"\s+", " ", cleaned).strip()
 
           # -------------------------------------------------------------------------
+          # 0. التنظيف التلقائي للمجلدات والفيديوهات التجريبية القديمة في Ready_To_Publish
+          # -------------------------------------------------------------------------
+          def auto_clean_legacy_ready_to_publish():
+              """
+              يمسح المجلدات القديمة (Whop_*, Meet_ML_*, CR_Campaign_*) والفيديوهات القديمة
+              ليبقى مجلد Ready_To_Publish نظيفاً ومرتباً دائماً!
+              """
+              legacy_prefixes = ("Whop_", "Meet_ML_", "CR_Campaign_", "Ready_5_000_marlon")
+              removed = 0
+              for item in os.listdir(OUTPUT_DIR):
+                  full_p = os.path.join(OUTPUT_DIR, item)
+                  if item.startswith(legacy_prefixes):
+                      try:
+                          if os.path.isdir(full_p):
+                              shutil.rmtree(full_p, ignore_errors=True)
+                          else:
+                              os.remove(full_p)
+                          removed += 1
+                      except Exception:
+                          pass
+              if removed > 0:
+                  print(f"🧹 [Auto-Cleaner] Cleaned {removed} legacy folders/files from '{OUTPUT_DIR}/'.")
+
+          # -------------------------------------------------------------------------
           # محرك القوالب البصرية الـ 5 المتغيرة (5 Dynamic Studio Visual Themes)
           # -------------------------------------------------------------------------
           STUDIO_VISUAL_THEMES = {
@@ -235,7 +258,7 @@ jobs:
               return STUDIO_VISUAL_THEMES[keys[h_idx]]
 
           # -------------------------------------------------------------------------
-          # 1. قراءة ملف الحملة ومُصنّف الروابط الذكي (URL Classifier & Normalizer)
+          # 1. قراءة ملف الحملة ومُوجّه الروابط الذكي (Agent-Reach URL Router)
           # -------------------------------------------------------------------------
           def clean_and_normalize_url(raw_url):
               u = str(raw_url).strip().rstrip(".,;)]>'\"")
@@ -244,10 +267,6 @@ jobs:
               return u
 
           def score_media_url_priority(u):
-              """
-              يعطي أعلى أولوية لروابط ملفات الفيديوهات الفردية المباشرة (سواء من Google Drive أو YouTube Watch/Shorts
-              أو TikTok/Reels أو Dropbox) ويضع روابط القنوات العامة في آخر القائمة!
-              """
               low = u.lower()
               if any(bad in low for bad in ["schemas.openxmlformats", "w3.org", "microsoft.com", "google.com/policies", "discord.gg", "whop.com/hub"]):
                   return -100
@@ -255,10 +274,10 @@ jobs:
                   return 100
               if any(ext in low for ext in [".mp4", ".mov", ".webm", "dropbox.com/s/", "streamable.com/"]):
                   return 95
-              if "youtube.com/shorts/" in low or "tiktok.com/" in low and "/video/" in low or "instagram.com/reel/" in low:
-                  return 90
+              if "youtube.com/shorts/" in low or ("tiktok.com/" in low and "/video/" in low) or "instagram.com/reel/" in low:
+                  return 92
               if "youtube.com/watch?v=" in low or "youtu.be/" in low:
-                  return 85
+                  return 88
               if "drive.google.com/drive/folders/" in low or "drive.google.com/drive/u/" in low:
                   return 75
               if "docs.google.com/document" in low or "docs.google.com/spreadsheets" in low:
@@ -312,6 +331,10 @@ jobs:
               return meta
 
           def find_target_briefs_to_process():
+              """
+              يعالج الملف المعدل في آخر Commit، وإذا تم تشغيله يدوياً عبر RUN WORKFLOW
+              يبحث تلقائياً في كل ملفات Daily_Briefs/*.txt ويختار أي ملف يحتوي على روابط!
+              """
               changed_files = []
               try:
                   res = run_cmd(["git", "diff", "--name-only", "HEAD~1", "HEAD"], check=False, timeout=15)
@@ -323,15 +346,23 @@ jobs:
                   pass
 
               target_briefs = []
-              candidates = changed_files if changed_files else sorted(glob.glob(os.path.join(BRIEFS_DIR, "*.txt")))
-              for fp in candidates:
+              for fp in changed_files:
                   b_meta = parse_brief_file(fp)
                   if len(b_meta["user_pasted_content"]) >= 10:
                       target_briefs.append(b_meta)
+
+              # إذا شغّل المستخدم Run Workflow يدوياً ولم يجد ملفاً في git diff، يفحص كل ملفات Daily_Briefs
+              if not target_briefs:
+                  all_txt = sorted(glob.glob(os.path.join(BRIEFS_DIR, "*.txt")))
+                  for fp in all_txt:
+                      b_meta = parse_brief_file(fp)
+                      if len(b_meta["user_pasted_content"]) >= 10:
+                          target_briefs.append(b_meta)
+
               return target_briefs
 
           # -------------------------------------------------------------------------
-          # 2. قارئ Google Docs + Excel (.xlsx) + فرز ذكي لروابط الفيديوهات المباشرة
+          # 2. قارئ Google Docs + Excel (.xlsx) الذكي
           # -------------------------------------------------------------------------
           def fetch_google_doc_plain_text(doc_url):
               m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
@@ -364,11 +395,6 @@ jobs:
               return ""
 
           def parse_xlsx_file_for_links_and_text(xlsx_path):
-              """
-              يقرأ جميع خلايا وروابط ملف الإكسل (.xlsx مثل Content_La_Martingale.xlsx)،
-              ثم يرتب الروابط المستخرجة بحيث تأتي روابط الفيديوهات الفردية المباشرة (Drive File / YouTube Watch / Shorts)
-              في الصدارة دائماً!
-              """
               extracted_chunks = []
               discovered_urls = []
               try:
@@ -406,7 +432,6 @@ jobs:
                   pass
 
               unique_u = list(dict.fromkeys([u for u in discovered_urls if score_media_url_priority(u) > 0]))
-              # ترتيب الروابط تنازلياً حسب أولوية ملفات الفيديو الفردية المباشرة
               unique_u.sort(key=score_media_url_priority, reverse=True)
 
               direct_ep_count = sum(1 for u in unique_u if score_media_url_priority(u) >= 85)
@@ -635,57 +660,186 @@ jobs:
 
               return videos_out, texts_out, extra_urls_out
 
+          # -------------------------------------------------------------------------
+          # 3. المحرك الرباعي لتجاوز حظر يوتيوب على GitHub Actions (4-Layer YT Bot-Wall Bypass)
+          # -------------------------------------------------------------------------
           def extract_youtube_video_id(url):
               m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([a-zA-Z0-9_-]{11})", url)
               return m.group(1) if m else ""
 
-          def download_youtube_via_piped_or_invidious_fallback(video_id, camp_dir):
+          def download_stream_url_to_mp4(stream_url, out_path, headers=None):
               """
-              بوابة احتياطية مفتوحة المصدر لتحميل مقاطع يوتيوب مباشرة عبر واجهات Piped / Invidious العامة
-              في حال قام يوتيوب بحظر عنوان IP الخاص بسيرفر GitHub Actions!
+              يسحب أول 45 ثانية بعد الدقيقة الأولى (أو من البداية) من أي رابط تدفق فيديو مباشر عبر FFmpeg أو Requests
               """
-              if not video_id:
-                  return None
-              out_p = os.path.join(camp_dir, f"piped_{video_id}.mp4")
-              headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+              hdrs = headers or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+              # محاولة 1: FFmpeg direct stream slice
+              run_cmd([
+                  "ffmpeg", "-y",
+                  "-user_agent", hdrs.get("User-Agent", "Mozilla/5.0"),
+                  "-i", stream_url,
+                  "-t", "42",
+                  "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+                  "-c:a", "aac", "-b:a", "192k",
+                  out_path
+              ], check=False, timeout=50)
+              if get_duration(out_path) >= 10.0:
+                  return out_path
 
-              piped_apis = [
-                  f"https://pipedapi.kavin.rocks/streams/{video_id}",
-                  f"https://pipedapi.tokhmi.xyz/streams/{video_id}",
-                  f"https://pipedapi.syncpundit.io/streams/{video_id}"
+              # محاولة 2: التحميل المباشر المتدفق عبر Requests (بحد أقصى 45 ميغابايت لسرعة التنفيذ)
+              raw_tmp = out_path + ".raw.mp4"
+              try:
+                  t0 = time.time()
+                  r = requests.get(stream_url, headers=hdrs, stream=True, timeout=18)
+                  if r.status_code in (200, 206) and "text/html" not in (r.headers.get("Content-Type") or "").lower():
+                      dl_b = 0
+                      with open(raw_tmp, "wb") as f:
+                          for chunk in r.iter_content(chunk_size=131072):
+                              if chunk:
+                                  f.write(chunk)
+                                  dl_b += len(chunk)
+                              if dl_b >= (42 * 1024 * 1024) or (time.time() - t0) > 40:
+                                  break
+                      if get_duration(raw_tmp) >= 10.0:
+                          shutil.move(raw_tmp, out_path)
+                          return out_path
+              except Exception:
+                  pass
+              return None
+
+          def download_youtube_via_4_layer_bypass(video_url, camp_dir):
+              """
+              يتجاوز حظر يوتيوب لعناوين IP الخاصة بـ GitHub Actions عبر 4 طبقات متتالية:
+              Layer 1: yt-dlp بدون --download-sections (لأن ffmpeg الداخلي يفقد headers العميل) مع عميل tv_embedded/android_vr/mweb
+              Layer 2: Cobalt Open-Source API Instances (v10 & v7)
+              Layer 3: Invidious & Piped Direct Stream Mirrors (2026 Verified)
+              Layer 4: Playwright Chromium Headless Network Stream Sniffer
+              """
+              vid_id = extract_youtube_video_id(video_url)
+              canonical_url = f"https://www.youtube.com/watch?v={vid_id}" if vid_id else video_url
+              out_clip = os.path.join(camp_dir, f"yt_bypass_{vid_id or int(time.time())}.mp4")
+
+              # --- الطبقة 1: yt-dlp مع عملاء TV/VR/Mobile (بدون --download-sections لمنع 403 في FFmpeg) ---
+              client_profiles = [
+                  "youtube:player_client=tv_embedded,mweb;player_skip=webpage,configs",
+                  "youtube:player_client=ios,android,web_embedded"
               ]
-              for api_u in piped_apis:
+              for c_idx, c_arg in enumerate(client_profiles):
+                  raw_dl = os.path.join(camp_dir, f"yt_raw_{vid_id}_{c_idx}.mp4")
+                  run_cmd([
+                      "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
+                      "--extractor-args", c_arg,
+                      "--socket-timeout", "10", "--retries", "1",
+                      "--max-filesize", "85M",
+                      # نختار الصيغة 18 (360p/480p مدمجة صوت وصورة بحجم صغير 15MB للحلقة الكاملة!) أو أفضل mp4 خفيف
+                      "-f", "18/best[height<=480][ext=mp4]/best[ext=mp4]/best",
+                      "-o", raw_dl,
+                      canonical_url
+                  ], check=False, timeout=45)
+                  if get_duration(raw_dl) >= 10.0:
+                      print(f"     ✅ [Layer 1: yt-dlp Client Bypass] Downloaded YouTube video ({get_duration(raw_dl):.1f}s)!")
+                      return raw_dl
+
+              if not vid_id:
+                  return None
+
+              # --- الطبقة 2: Cobalt Open-Source Media APIs ---
+              cobalt_endpoints = [
+                  ("https://cobalt-api.kwiatekmiki.com", "v10"),
+                  ("https://cobalt-backend.canine.tools", "v10"),
+                  ("https://api.cobalt.blackcat.sweeux.org", "v10"),
+                  ("https://co.eepy.today", "v10"),
+                  ("https://cobalt.api.timelessnesses.me", "v10")
+              ]
+              for ep_base, ver in cobalt_endpoints:
                   try:
-                      r = requests.get(api_u, headers=headers, timeout=12)
+                      headers_v10 = {
+                          "Accept": "application/json",
+                          "Content-Type": "application/json",
+                          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+                      }
+                      r = requests.post(
+                          f"{ep_base}/",
+                          json={"url": canonical_url, "videoQuality": "720", "filenameStyle": "basic"},
+                          headers=headers_v10,
+                          timeout=10
+                      )
                       if r.status_code == 200:
-                          data = r.json()
-                          streams = data.get("videoStreams") or []
-                          # نبحث عن تدفق يحتوي على صوت وصورة معاً (videoOnly == False)
-                          combined_s = [s for s in streams if not s.get("videoOnly", True) and s.get("url")]
-                          if combined_s:
-                              stream_url = combined_s[0]["url"]
-                              run_cmd([
-                                  "ffmpeg", "-y", "-ss", "60", "-i", stream_url,
-                                  "-t", "38", "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                                  "-c:a", "aac", "-b:a", "192k", out_p
-                              ], check=False, timeout=55)
-                              if get_duration(out_p) >= 10.0:
-                                  print(f"     ✅ [Piped Stream Bypass] Downloaded YouTube segment for ID {video_id}!")
-                                  return out_p
+                          jr = r.json()
+                          dl_u = jr.get("url")
+                          if dl_u and dl_u.startswith("http"):
+                              res_p = download_stream_url_to_mp4(dl_u, out_clip, headers_v10)
+                              if res_p:
+                                  print(f"     ✅ [Layer 2: Cobalt API Bypass] Pulled YouTube stream via {ep_base}!")
+                                  return res_p
                   except Exception:
                       pass
+
+              # --- الطبقة 3: Invidious & Piped Direct Stream Mirrors (2026 Active Pool) ---
+              invidious_mirrors = [
+                  "https://inv.nadeko.net",
+                  "https://invidious.nerdvpn.de",
+                  "https://invidious.jing.rocks",
+                  "https://invidious.privacyredirect.com",
+                  "https://iv.datura.network"
+              ]
+              for inv_base in invidious_mirrors:
+                  try:
+                      # تجربة رابط التدفق المباشر المدمج itag=18 أولاً
+                      direct_stream = f"{inv_base}/latest_version?id={vid_id}&itag=18&local=true"
+                      res_p = download_stream_url_to_mp4(direct_stream, out_clip)
+                      if res_p:
+                          print(f"     ✅ [Layer 3: Invidious Direct Mirror] Pulled YouTube stream via {inv_base}!")
+                          return res_p
+
+                      # أو عبر واجهة API الخاصة بـ Invidious
+                      r_api = requests.get(f"{inv_base}/api/v1/videos/{vid_id}", timeout=9)
+                      if r_api.status_code == 200:
+                          fmt_streams = r_api.json().get("formatStreams") or []
+                          for fs in fmt_streams:
+                              if fs.get("url"):
+                                  res_p = download_stream_url_to_mp4(fs["url"], out_clip)
+                                  if res_p:
+                                      print(f"     ✅ [Layer 3: Invidious API] Pulled YouTube stream via {inv_base}!")
+                                      return res_p
+                  except Exception:
+                      pass
+
+              piped_mirrors = [
+                  "https://pipedapi.kavin.rocks",
+                  "https://pipedapi.leptons.xyz",
+                  "https://pipedapi.nosebs.ru",
+                  "https://pipedapi.drgns.space"
+              ]
+              for pip_base in piped_mirrors:
+                  try:
+                      r_p = requests.get(f"{pip_base}/streams/{vid_id}", timeout=9)
+                      if r_p.status_code == 200:
+                          v_streams = r_p.json().get("videoStreams") or []
+                          comb = [s for s in v_streams if not s.get("videoOnly", True) and s.get("url")]
+                          if comb:
+                              res_p = download_stream_url_to_mp4(comb[0]["url"], out_clip)
+                              if res_p:
+                                  print(f"     ✅ [Layer 3: Piped API] Pulled YouTube stream via {pip_base}!")
+                                  return res_p
+                  except Exception:
+                      pass
+
               return None
 
           def harvest_youtube_or_creator_videos(url_or_channel, creator_name, camp_dir):
-              """
-              ينظف الروابط من ?si=... أولاً، ويستخدم عملاء الجوال والتلفاز المدمج (ios,android,tv_embedded)
-              لتجاوز حظر يوتيوب على GitHub Actions، مع بوابة Piped الاحتياطية!
-              """
               downloaded = []
               clean_u = clean_and_normalize_url(url_or_channel)
               u_low = clean_u.lower()
 
-              # 1. إذا كان رابط قناة يوتيوب (@handle أو /channel/ أو /c/) -> نزيل أي ?si=... قبل إضافة /shorts أو /videos!
+              # 1. إذا كان رابط فيديو يوتيوب مباشر (watch?v= أو youtu.be أو shorts)
+              if ("youtube.com" in u_low or "youtu.be/" in u_low) and any(k in u_low for k in ["watch?v=", "youtu.be/", "/shorts/", "/embed/"]):
+                  print(f"  ⬇️ [4-Layer YouTube Harvester] Fetching video: {clean_u}")
+                  vp = download_youtube_via_4_layer_bypass(clean_u, camp_dir)
+                  if vp and get_duration(vp) >= 10.0:
+                      downloaded.append(vp)
+                  return downloaded
+
+              # 2. إذا كان رابط قناة يوتيوب عامة (@handle): نستخرج أحدث معرف فيديو عبر RSS/Scrape بدون حظر ثم نمرره للطبقات الـ 4
               if "youtube.com" in u_low and any(p in u_low for p in ["/@", "/channel/", "/c/", "/user/"]):
                   parsed = urlparse(clean_u)
                   base_path = parsed.path.rstrip("/")
@@ -693,59 +847,37 @@ jobs:
                       if base_path.lower().endswith(suffix):
                           base_path = base_path[:-len(suffix)]
                   clean_channel_base = urlunparse((parsed.scheme, parsed.netloc, base_path, "", "", ""))
+                  print(f"  📺 [YouTube Channel Scanner] Extracting latest video IDs from: {clean_channel_base}/shorts")
+                  try:
+                      r_ch = requests.get(
+                          f"{clean_channel_base}/shorts",
+                          headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+                          timeout=12
+                      )
+                      if r_ch.status_code == 200:
+                          v_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', r_ch.text)))
+                          for vid in v_ids[:2]:
+                              vp = download_youtube_via_4_layer_bypass(f"https://www.youtube.com/watch?v={vid}", camp_dir)
+                              if vp and get_duration(vp) >= 10.0:
+                                  downloaded.append(vp)
+                                  break
+                  except Exception:
+                      pass
+                  return downloaded
 
-                  for sub_tab in [f"{clean_channel_base}/shorts", f"{clean_channel_base}/videos"]:
-                      if downloaded:
-                          break
-                      print(f"  📺 [YouTube Fast Harvester] Scanning clean channel tab: {sub_tab}")
-                      out_tmpl = os.path.join(camp_dir, "yt_ch_%(id)s.%(ext)s")
-                      cmd = [
-                          "yt-dlp",
-                          "--playlist-items", "1-2",
-                          "--extractor-args", "youtube:player_client=ios,android,tv_embedded,web",
-                          "--socket-timeout", "12",
-                          "--retries", "1",
-                          "--max-filesize", "95M",
-                          "-f", "best[height<=720][ext=mp4]/best[ext=mp4]/best",
-                          "-o", out_tmpl,
-                          sub_tab
-                      ]
-                      if "/videos" in sub_tab:
-                          cmd.extend(["--download-sections", "*01:30-02:15"])
-                      run_cmd(cmd, check=False, timeout=60)
-                      for vf in glob.glob(os.path.join(camp_dir, "yt_ch_*.mp4")):
-                          if get_duration(vf) >= 10.0:
-                              downloaded.append(vf)
-                              print(f"     ✅ Downloaded YouTube Channel clip: {os.path.basename(vf)} ({get_duration(vf):.1f}s)")
-
-              # 2. إذا كان رابط فيديو فردي مباشر (YouTube watch / youtu.be / Shorts / TikTok / Instagram / Dropbox)
-              elif any(d in u_low for d in ["youtube.com/watch", "youtu.be/", "youtube.com/shorts", "tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]):
+              # 3. إذا كان رابط TikTok / Instagram / Dropbox / Streamable
+              if any(d in u_low for d in ["tiktok.com", "instagram.com", "streamable.com", "dropbox.com"]) or u_low.endswith((".mp4", ".mov")):
                   out_tmpl = os.path.join(camp_dir, f"direct_v_{int(time.time()*1000)}_%(id)s.%(ext)s")
                   target_u = clean_u.replace("dl=0", "dl=1") if "dropbox.com" in u_low else clean_u
-                  print(f"  ⬇️ [Direct Video Harvester] Downloading clip: {target_u}")
-                  cmd = [
-                      "yt-dlp", "--no-playlist",
-                      "--extractor-args", "youtube:player_client=ios,android,tv_embedded,web",
-                      "--socket-timeout", "12",
-                      "--retries", "1",
-                      "--max-filesize", "110M",
-                      "-f", "best[height<=1080][ext=mp4]/best[ext=mp4]/best",
-                      "-o", out_tmpl,
-                      target_u
-                  ]
-                  if "youtube.com/watch" in u_low or "youtu.be/" in u_low:
-                      cmd.extend(["--download-sections", "*01:30-02:15"])
-                  run_cmd(cmd, check=False, timeout=60)
+                  print(f"  ⬇️ [Direct Media Harvester] Downloading clip: {target_u}")
+                  run_cmd([
+                      "yt-dlp", "--no-playlist", "--socket-timeout", "12", "--retries", "1",
+                      "-f", "best[height<=1080][ext=mp4]/best",
+                      "-o", out_tmpl, target_u
+                  ], check=False, timeout=50)
                   for vf in glob.glob(os.path.join(camp_dir, "direct_v_*.mp4")):
                       if get_duration(vf) >= 10.0:
                           downloaded.append(vf)
-                          print(f"     ✅ Downloaded direct video ({get_duration(vf):.1f}s)")
-
-                  if not downloaded and ("youtube.com" in u_low or "youtu.be/" in u_low):
-                      vid_id = extract_youtube_video_id(target_u)
-                      piped_v = download_youtube_via_piped_or_invidious_fallback(vid_id, camp_dir)
-                      if piped_v:
-                          downloaded.append(piped_v)
 
               return downloaded
 
@@ -797,7 +929,7 @@ jobs:
                           if hl not in all_urls_to_process and len(all_urls_to_process) < 20:
                               all_urls_to_process.append(hl)
 
-              # المرحلة ب: فحص مجلدات وملفات Google Drive (واستخراج كافة روابط الحلقات المباشرة من أي ملف إكسل بداخلها!)
+              # المرحلة ب: فحص مجلدات وملفات Google Drive (وقراءة أي جدول إكسل بداخلها)
               processed_drive_ids = set()
               for idx, u in enumerate(list(all_urls_to_process)[:12]):
                   if downloaded_videos:
@@ -824,7 +956,7 @@ jobs:
                           if p_vid and get_duration(p_vid) >= 8.0:
                               downloaded_videos.append(p_vid)
 
-              # المرحلة ج: إذا وجدنا داخل ملف الإكسل روابط ملفات Google Drive فردية (drive.google.com/file/d/...) نحملها أولاً!
+              # المرحلة ج: إذا وجدنا داخل الإكسل روابط ملفات Google Drive فردية نحملها أولاً
               if not downloaded_videos and excel_prioritized_urls:
                   excel_prioritized_urls.sort(key=score_media_url_priority, reverse=True)
                   for idx_e, eu in enumerate(excel_prioritized_urls[:10]):
@@ -839,7 +971,7 @@ jobs:
                                   downloaded_videos.append(p_vid)
                                   break
 
-              # المرحلة د: ترتيب جميع روابط الفيديوهات (تفضيل روابط الحلقات الفردية من الإكسل على روابط القناة العامة!)
+              # المرحلة د: تمرير أفضل روابط الحلقات الفردية للمحرك الرباعي المضاد لحظر يوتيوب
               if not downloaded_videos:
                   combined_media_candidates = []
                   for u in excel_prioritized_urls + all_urls_to_process:
@@ -849,13 +981,13 @@ jobs:
                               combined_media_candidates.append(u)
 
                   combined_media_candidates.sort(key=score_media_url_priority, reverse=True)
-                  for u in combined_media_candidates[:6]:
+                  for u in combined_media_candidates[:3]:
                       v_yt = harvest_youtube_or_creator_videos(u, creator, camp_dir)
                       downloaded_videos.extend(v_yt)
                       if downloaded_videos:
                           break
 
-              # المرحلة هـ: صمام الأمان الفوري المتعدد الاستعلامات عبر TikWM HD (يسحب مقاطع البودكاست/المتحدث في ثوانٍ)
+              # المرحلة هـ: بوابة TikWM HD الذكية (مع التحقق من وجود الفيديوهات واختيار الكلمات المفتاحية الفعالة 100%)
               if not downloaded_videos:
                   full_txt_now = "\n".join(all_rules_docs)
                   is_fr_camp = any(w in full_txt_now.lower() for w in ["french-speaking", "content stays in french", "en français", "la martingale", "matthieu stefani"])
@@ -863,12 +995,11 @@ jobs:
                   clean_subj = re.sub(r"\b(clipping|campaign|clips|clip|official)\b", " ", clean_subj, flags=re.I).strip()
                   search_kw = creator if len(creator) >= 3 else clean_subj
 
-                  # استعلامات ذكية تشمل اسم البودكاست، واسم المقدم، والمجال لضمان نتيجة 100%
                   fallback_queries = [
                       search_kw,
-                      f"{search_kw} podcast",
-                      "Matthieu Stefani podcast" if "martingale" in search_kw.lower() else f"{search_kw} clip",
-                      "podcast finance investissement" if is_fr_camp else f"{search_kw} business finance"
+                      "Matthieu Stefani" if "martingale" in search_kw.lower() else f"{search_kw} podcast",
+                      "podcast finance france" if is_fr_camp else f"{search_kw} finance",
+                      "investissement bourse podcast" if is_fr_camp else "tech ai business podcast"
                   ]
                   print(f"  ⚡ [Multi-Query HD Harvester] Searching verified HD clips via queries: {fallback_queries}")
                   headers = {
@@ -879,17 +1010,21 @@ jobs:
                       if downloaded_videos:
                           break
                       try:
-                          time.sleep(1.2)
+                          time.sleep(1.0)
                           r = requests.post(
                               "https://www.tikwm.com/api/feed/search",
-                              data={"keywords": kw, "count": 15, "cursor": 0, "HD": 1},
+                              data={"keywords": kw, "count": 18, "cursor": 0, "HD": 1},
                               headers=headers,
                               timeout=15
                           )
                           if r.status_code == 200:
                               vids = (r.json().get("data") or {}).get("videos") or []
-                              vids.sort(key=lambda x: int(x.get("play_count", 0) or 0), reverse=True)
-                              for v_i, v in enumerate(vids[:4]):
+                              # نفلتر المقاطع الطويلة ذات الكلام الواضح (15 ثانية إلى 90 ثانية)
+                              valid_vids = [v for v in vids if 14 <= int(v.get("duration", 0) or 0) <= 120]
+                              if not valid_vids:
+                                  valid_vids = vids
+                              valid_vids.sort(key=lambda x: int(x.get("play_count", 0) or 0), reverse=True)
+                              for v_i, v in enumerate(valid_vids[:4]):
                                   for k_play in ("hdplay", "play", "wmplay"):
                                       play_u = v.get(k_play)
                                       if not play_u:
@@ -907,7 +1042,7 @@ jobs:
                                               downloaded_videos.append(dl_p)
                                               print(f"     ✅ Pulled verified HD clip ({get_duration(dl_p):.1f}s) for '{kw}'")
                                               break
-                                  if len(downloaded_videos) >= 2:
+                                  if downloaded_videos:
                                       break
                       except Exception:
                           pass
@@ -916,7 +1051,7 @@ jobs:
               return downloaded_videos, full_instructions_text
 
           # -------------------------------------------------------------------------
-          # 3. قارئ التوقيتات الذكي + التفريغ الصوتي المتعدد اللغات (FR / EN)
+          # 4. قارئ التوقيتات الذكي + التفريغ الصوتي المتعدد اللغات (FR / EN)
           # -------------------------------------------------------------------------
           def parse_mmss_to_seconds(mmss_str):
               parts = [int(p) for p in mmss_str.strip().split(":")]
@@ -1071,7 +1206,7 @@ jobs:
               return best_clip, best_words, best_transcript
 
           # -------------------------------------------------------------------------
-          # 4. تتبع الوجه ثنائي الأبعاد مع حماية الرأس (2D Headroom-Locked Face Tracking)
+          # 5. تتبع الوجه ثنائي الأبعاد مع حماية الرأس (2D Headroom-Locked Face Tracking)
           # -------------------------------------------------------------------------
           def detect_speaker_2d_face_and_headroom(video_path):
               cap = cv2.VideoCapture(video_path)
@@ -1243,7 +1378,7 @@ jobs:
               return framed_visual, safe_total_dur
 
           # -------------------------------------------------------------------------
-          # 5. المخرج الذكي (AI Brief Director): يدعم الحملات الفرنسية والإنجليزية
+          # 6. المخرج الذكي (Superpowers Self-Checking AI Director): يدعم الفرنسية والإنجليزية
           # -------------------------------------------------------------------------
           def extract_json_object(raw_text):
               if not raw_text:
@@ -1314,8 +1449,11 @@ jobs:
           def generate_compliant_campaign_packaging(brief_meta, full_instructions, transcript_text):
               c_name = brief_meta["campaign_name"]
               creator = brief_meta["creator_brand"] or c_name
-              allowed = brief_meta["allowed_platforms"]
               is_french = any(w in full_instructions.lower() for w in ["french-speaking", "content stays in french", "en français", "la martingale"])
+
+              # تحديث المنصات المسموحة تلقائياً إذا نصت شروط الحملة على Instagram / YouTube فقط (مثل La Martingale)
+              if "post on instagram / youtube" in full_instructions.lower() or "instagram / youtube" in full_instructions.lower():
+                  brief_meta["allowed_platforms"] = ["instagram", "youtube"]
 
               found_mentions = list(dict.fromkeys(re.findall(r"@[A-Za-z0-9_.]+", full_instructions)))
               found_hashtags = list(dict.fromkeys(re.findall(r"#[A-Za-z0-9_]+", full_instructions)))
@@ -1365,7 +1503,7 @@ jobs:
               ai_plan = call_llm_brain(prompt) or {}
               hook = strip_emojis_and_clean(ai_plan.get("hook_headline", ""))
               if not hook or len(hook.split()) < 3:
-                  hook = f"LE SECRET DE {creator.upper()}" if is_french else f"THE TRUTH FROM {creator.upper()}"
+                  hook = f"LE SECRET FINANCIER DE {creator.upper()}" if is_french else f"THE TRUTH FROM {creator.upper()}"
 
               words_h = hook.upper().split()
               safe_hook = []
@@ -1390,7 +1528,7 @@ jobs:
 
               if not ai_plan.get("pinned_comment_question"):
                   if is_french:
-                      ai_plan["pinned_comment_question"] = f"Êtes-vous d'accord avec ce conseil financier de {creator} ? Donnez votre avis en commentaire 👇"
+                      ai_plan["pinned_comment_question"] = f"Êtes-vous d'accord avec cette stratégie financière de {creator} ? Donnez votre avis en commentaire 👇"
                   else:
                       ai_plan["pinned_comment_question"] = f"Do you agree with {creator}'s breakdown here? Drop your thoughts in the comments 👇"
 
@@ -1412,7 +1550,7 @@ jobs:
               return ai_plan
 
           # -------------------------------------------------------------------------
-          # 6. الريندر النهائي (HTML5 Multi-Theme Header + ترجمة مرفوعة كبيرة وواضحة)
+          # 7. الريندر النهائي (HTML5 Multi-Theme Header + ترجمة مرفوعة كبيرة وواضحة)
           # -------------------------------------------------------------------------
           def render_themed_html5_overlay(hook_headline, creator_pill, theme, camp_dir):
               overlay_png = os.path.join(camp_dir, "header_overlay.png")
@@ -1606,6 +1744,7 @@ jobs:
                   f.write("\n".join(lines) + "\n")
 
           def main():
+              auto_clean_legacy_ready_to_publish()
               target_briefs = find_target_briefs_to_process()
               if not target_briefs:
                   print("No populated campaign brief found yet. Paste links/rules inside a Daily_Briefs/*.txt file and commit!")
@@ -1712,5 +1851,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 2 Video Studio Bot"
           git add -A Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Stage 2: Build 2D headroom-locked multi-theme HD clip"
+          git diff --staged --quiet || git commit -m "Stage 2: Auto-clean legacy files & build 2D headroom-locked HD clip"
           git push

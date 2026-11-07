@@ -1,3 +1,14 @@
+السبب في توقف الخطوة عند الثانية 0s مباشرة (كما يظهر في صورة 2170.jpg) هو خطأ مطبعي صغير جداً في اسم الدالة في السطر 700 من صورة 2171.jpg:
+> def normalize_ clip_to_clean_segment(raw_path, dest_path, max_len=48.0):
+> SyntaxError: expected '('
+> 
+كانت هناك مسافة فارغة (Space) بين normalize_ وبين clip_to_clean_segment، وفي لغة Python لا يُسمح بوجود مسافة داخل اسم الدالة، فاعتبرها المترجم خطأً نحوياً (SyntaxError) قبل أن يبدأ بتشغيل السكريبت أصلاً!
+وهنا تظهر فوراً فائدة تقسيمنا الجديد للنظام:
+ * لأننا فصلنا Stage 2 عن Stage 3، لسنا بحاجة للمس كود المونتاج (stage3_studio.yml) إطلاقاً!
+ * كل ما سنفعله هو إزالة تلك المسافة الزائدة من ملف stage2_generate.yml فقط.
+الكود المصحح لملف .github/workflows/stage2_generate.yml
+(تم حذف المسافة الزائدة من def normalize_clip_to_clean_segment وفحص جميع أسماء الدوال)
+انسخ هذا الكود وضعه مكان محتوى .github/workflows/stage2_generate.yml ثم اضغط Run workflow:
 name: Stage 2 - Smart Campaign Asset Harvester (Drive + Excel + WARP Multi-Pool)
 
 on:
@@ -48,7 +59,6 @@ jobs:
           git clone --depth 1 https://github.com/Panniantong/Agent-Reach.git /tmp/Agent-Reach || true
           git clone --depth 1 https://github.com/mnfst/awesome-free-llm-apis.git /tmp/awesome-free-llm-apis || true
           docker run -d -p 4416:4416 --name bgutil-pot brainicism/bgutil-ytdlp-pot-provider:latest || true
-          # فترة إحماء 6 ثوانٍ لضمان جاهزية خادم PO-Token على المنفذ 4416 بنسبة 100%
           sleep 6
           curl -s http://127.0.0.1:4416/ping || true
 
@@ -143,10 +153,6 @@ jobs:
               return u
 
           def score_media_url_priority(u, context_text="", instructions_keywords=None):
-              """
-              يعطي الأولوية القصوى لملفات ومجلدات Google Drive (حتى لو كانت مجلدات فرعية داخل الإكسل!)
-              ثم روابط الفيديو المباشرة والـ Shorts ثم الحلقات المطابقة لشروط الحملة.
-              """
               low = u.lower()
               if any(bad in low for bad in ["schemas.openxmlformats", "w3.org", "microsoft.com", "google.com/policies", "discord.gg", "whop.com/hub", "apple.com/", "spotify.com/", "deezer.com/", "purl.org"]):
                   return -100
@@ -323,11 +329,7 @@ jobs:
                   print(f"        -> Discovered Google Drive links inside Excel: {drive_in_excel[:4]}")
               return "\n".join(extracted_chunks[:350]), unique_u
 
-          def normalize_ clip_to_clean_segment(raw_path, dest_path, max_len=48.0):
-              """
-              تأخذ أي فيديو محمل وتستخرج منه مقطعاً نظيفاً وجاهزاً للمونتاج بحجم صغير (<12MB)
-              ليتم نقله بسلاسة تامة إلى Stage 3!
-              """
+          def normalize_clip_to_clean_segment(raw_path, dest_path, max_len=48.0):
               dur = get_duration(raw_path)
               if dur < 8.0:
                   return False
@@ -509,7 +511,6 @@ jobs:
               canonical_url = f"https://www.youtube.com/watch?v={vid_id}" if vid_id else video_url
 
               proxy_opt = ["--proxy", WARP_PROXY_URL] if WARP_PROXY_URL else []
-              # بالنسبة للحلقات الطويلة (غير Shorts)، نحمل فقط 50 ثانية من قلب الحلقة (--download-sections "*45-95") ليكون التحميل في 6 ثوانٍ فقط!
               section_args = [] if is_short else ["--download-sections", "*45-95"]
 
               for prof_name, combined_ext_args in [
@@ -577,7 +578,6 @@ jobs:
                   print(f"  🚫 [Ethical Filter] Campaign rejected: '{bad_word}'.")
                   return False
 
-              # تنظيف مجلد الحصاد القديم لتجهيز الحزمة الجديدة
               for old_f in os.listdir(POOL_DIR):
                   full_old = os.path.join(POOL_DIR, old_f)
                   if os.path.isdir(full_old):
@@ -590,7 +590,6 @@ jobs:
               excel_prioritized_urls = []
               raw_downloaded_videos = []
 
-              # 1. قراءة مستندات Google Docs و Google Sheets أولاً
               idx_u = 0
               while idx_u < len(all_urls_to_process) and idx_u < 15:
                   u = all_urls_to_process[idx_u]
@@ -616,7 +615,6 @@ jobs:
               full_docs_so_far = "\n".join(all_rules_docs).lower()
               instructions_keywords = list(dict.fromkeys(re.findall(r"\b[a-zA-Zéèêàùç]{5,18}\b", full_docs_so_far)))[:40]
 
-              # 2. فحص مجلدات Google Drive المرفقة + أي مجلدات Google Drive مكتشفة داخل ملف الإكسل!
               processed_drive_ids = set()
               drive_queue = [u for u in all_urls_to_process if "drive.google.com" in u.lower()]
 
@@ -653,7 +651,6 @@ jobs:
                   if len(raw_downloaded_videos) >= 4:
                       break
 
-              # 3. توسيع رابط القناة الرسمية واستكمال ترسانة الفيديوهات (Multi-Video Pool) حتى نجمع 3 إلى 4 مقاطع متنوعة!
               channel_expanded_urls = []
               seen_ch = set()
               for u in all_urls_to_process:
@@ -664,7 +661,6 @@ jobs:
                           seen_ch.add(ch_k)
                           channel_expanded_urls.extend(expand_youtube_channel_into_top_video_urls(u))
 
-              # ندمج مقاطع القناة القصيرة مع أفضل حلقات الإكسل المطابقة للشروط
               media_candidates = []
               for u in channel_expanded_urls + excel_prioritized_urls + all_urls_to_process:
                   u_low = u.lower()
@@ -695,7 +691,6 @@ jobs:
                   print(f"❌ Could not harvest any source videos for '{c_name}'.")
                   return False
 
-              # 4. تجهيز وحفظ الترسانة المحملة في Harvested_Pool/ مع ملف الشروط الموحد manifest.json
               saved_pool_files = []
               for idx_v, r_vp in enumerate(raw_downloaded_videos[:4], start=1):
                   pool_clip_name = f"source_clip_{idx_v:02d}.mp4"
@@ -755,3 +750,4 @@ jobs:
           git add -A Harvested_Pool/
           git diff --staged --quiet || git commit -m "Stage 2: Harvested multi-video pool for Stage 3 Studio"
           git push
+ 

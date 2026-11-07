@@ -1,4 +1,4 @@
-name: Stage 3 - Autonomous AI Video Studio & Render (OpenMontage 2D + Multi-LLM)
+name: Stage 3 - Autonomous AI Video Studio & Render (Clean Subtitle & 2D FaceTrack)
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" update
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl git
 
-      - name: Install Studio AI & OpenMontage Stack (Whisper, MediaPipe, Free-LLM-APIs, Playwright)
+      - name: Install Studio AI & OpenMontage Stack
         run: |
           pip install --upgrade pip
           pip install -U faster-whisper mediapipe opencv-python-headless Pillow numpy requests playwright g4f
@@ -35,7 +35,7 @@ jobs:
           git clone --depth 1 https://github.com/calesthio/OpenMontage.git /tmp/OpenMontage || true
           git clone --depth 1 https://github.com/mnfst/awesome-free-llm-apis.git /tmp/awesome-free-llm-apis || true
 
-      - name: Analyze Harvested Pool, Track 2D Speaker Face & Render Final HD Clip
+      - name: Render Final HD Clip with Single Clean Subtitle Track
         run: |
           cat << 'EOF' > stage3_studio.py
           import os
@@ -84,10 +84,7 @@ jobs:
 
           def run_cmd(cmd, check=False, timeout=180):
               try:
-                  return subprocess.run(
-                      cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                      text=True, check=check, timeout=timeout
-                  )
+                  return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check, timeout=timeout)
               except Exception as e:
                   return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr=str(e))
 
@@ -95,20 +92,14 @@ jobs:
               if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 12000:
                   return 0.0
               try:
-                  res = run_cmd([
-                      "ffprobe", "-v", "error", "-show_entries", "format=duration",
-                      "-of", "default=noprint_wrappers=1:nokey=1", file_path
-                  ], check=False, timeout=20)
+                  res = run_cmd(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file_path], check=False, timeout=20)
                   return float(res.stdout.strip())
               except Exception:
                   return 0.0
 
           def get_video_dimensions(file_path):
               try:
-                  res = run_cmd([
-                      "ffprobe", "-v", "error", "-select_streams", "v:0",
-                      "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", file_path
-                  ], check=False, timeout=20)
+                  res = run_cmd(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", file_path], check=False, timeout=20)
                   parts = res.stdout.strip().split("x")
                   if len(parts) == 2:
                       return int(parts[0]), int(parts[1])
@@ -124,40 +115,13 @@ jobs:
           def strip_emojis_and_clean(text):
               if not text:
                   return ""
-              emoji_pattern = re.compile(
-                  "["
-                  "\U0001F1E0-\U0001F1FF"
-                  "\U0001F300-\U0001F5FF"
-                  "\U0001F600-\U0001F64F"
-                  "\U0001F680-\U0001F6FF"
-                  "\U0001F700-\U0001F77F"
-                  "\U0001F780-\U0001F7FF"
-                  "\U0001F800-\U0001F8FF"
-                  "\U0001F900-\U0001F9FF"
-                  "\U0001FA00-\U0001FA6F"
-                  "\U0001FA70-\U0001FAFF"
-                  "\u2600-\u27BF"
-                  "\uFE0F"
-                  "]+",
-                  flags=re.UNICODE
-              )
-              cleaned = emoji_pattern.sub(" ", str(text))
-              cleaned = re.sub(r"[★☆✔✅❌🔥🚨💰⏰🟪⬛🟥📌📝🏷️🔗🌐🏆🔍⭐📋]", " ", cleaned)
+              cleaned = re.sub(r"[\U0001F1E0-\U0001FAFF\u2600-\u27BF\uFE0F]", " ", str(text))
+              cleaned = cleaned.replace("→", " to ").replace("->", " to ")
+              # تنظيف الحروف المقطوعة المرتبطة بالفاصلة العلوية الفرنسية
+              cleaned = re.sub(r"\b([A-Z])\s+'\s*", r"\1'", cleaned)
               return re.sub(r"\s+", " ", cleaned).strip()
 
           STUDIO_VISUAL_THEMES = {
-              "luxury_gold": {
-                  "name": "Luxury Gold & Obsidian",
-                  "badge_bg": "rgba(18, 15, 10, 0.92)",
-                  "badge_border": "#FFD700",
-                  "badge_text": "#FFD700",
-                  "hook_bg": "linear-gradient(135deg, rgba(20, 18, 14, 0.96), rgba(38, 30, 18, 0.96))",
-                  "hook_text": "#FFFFFF",
-                  "hook_border": "#FFD700",
-                  "frame_hex": "#FFD700",
-                  "bar_ffmpeg": "0xFFD700",
-                  "ass_active_bgr": "&H0000D7FF&"
-              },
               "podcast_cyan": {
                   "name": "Podcast Neon Cyan & Slate",
                   "badge_bg": "rgba(10, 20, 32, 0.92)",
@@ -170,76 +134,38 @@ jobs:
                   "bar_ffmpeg": "0x00E5FF",
                   "ass_active_bgr": "&H00FFFF00&"
               },
-              "emerald_fintech": {
-                  "name": "FinTech Emerald & Dark Glass",
-                  "badge_bg": "rgba(10, 24, 18, 0.92)",
-                  "badge_border": "#00E676",
-                  "badge_text": "#00E676",
-                  "hook_bg": "rgba(14, 22, 34, 0.95)",
+              "luxury_gold": {
+                  "name": "Luxury Gold & Obsidian",
+                  "badge_bg": "rgba(18, 15, 10, 0.92)",
+                  "badge_border": "#FFD700",
+                  "badge_text": "#FFD700",
+                  "hook_bg": "linear-gradient(135deg, rgba(20, 18, 14, 0.96), rgba(38, 30, 18, 0.96))",
                   "hook_text": "#FFFFFF",
-                  "hook_border": "#00E676",
-                  "frame_hex": "#00E676",
-                  "bar_ffmpeg": "0x00E676",
-                  "ass_active_bgr": "&H0066FF00&"
-              },
-              "crimson_energy": {
-                  "name": "High-Energy Crimson & Amber",
-                  "badge_bg": "rgba(28, 10, 14, 0.94)",
-                  "badge_border": "#FF1744",
-                  "badge_text": "#FF8A80",
-                  "hook_bg": "linear-gradient(135deg, #D50000, #FF1744)",
-                  "hook_text": "#FFFFFF",
-                  "hook_border": "#FFD600",
-                  "frame_hex": "#FF1744",
-                  "bar_ffmpeg": "0xFF1744",
-                  "ass_active_bgr": "&H0000ABFF&"
-              },
-              "cinema_minimal": {
-                  "name": "Minimalist Floating Cinema",
-                  "badge_bg": "rgba(255, 255, 255, 0.16)",
-                  "badge_border": "rgba(255, 255, 255, 0.55)",
-                  "badge_text": "#FFFFFF",
-                  "hook_bg": "rgba(10, 12, 18, 0.85)",
-                  "hook_text": "#FFFFFF",
-                  "hook_border": "rgba(255, 255, 255, 0.35)",
-                  "frame_hex": "#FFFFFF",
-                  "bar_ffmpeg": "0xFFFFFF",
-                  "ass_active_bgr": "&H0052FF00&"
+                  "hook_border": "#FFD700",
+                  "frame_hex": "#FFD700",
+                  "bar_ffmpeg": "0xFFD700",
+                  "ass_active_bgr": "&H0000D7FF&"
               }
           }
 
-          def select_visual_theme_for_campaign(campaign_name, instructions_text, forced_key=""):
-              if forced_key and forced_key in STUDIO_VISUAL_THEMES:
-                  return STUDIO_VISUAL_THEMES[forced_key]
+          def select_visual_theme_for_campaign(campaign_name, instructions_text):
               combined = f"{campaign_name} {instructions_text}".lower()
-              if any(w in combined for w in ["podcast", "interview", "coffee", "martingale", "talk"]):
-                  return STUDIO_VISUAL_THEMES["podcast_cyan"]
-              if any(w in combined for w in ["trade", "trading", "finance", "money", "business", "invest"]):
-                  return STUDIO_VISUAL_THEMES["emerald_fintech"]
-              if any(w in combined for w in ["diamond", "botswana", "luxury", "travel", "safari", "jewel"]):
+              if any(w in combined for w in ["trade", "trading", "finance", "invest", "spacex", "bourse"]):
                   return STUDIO_VISUAL_THEMES["luxury_gold"]
-              keys = list(STUDIO_VISUAL_THEMES.keys())
-              h_idx = int(hashlib.md5(campaign_name.encode("utf-8")).hexdigest(), 16) % len(keys)
-              return STUDIO_VISUAL_THEMES[keys[h_idx]]
+              return STUDIO_VISUAL_THEMES["podcast_cyan"]
 
           def should_merge_token(token):
-              if token.startswith((",", ".", "%", "!", "?", ":", ";")):
+              if token.startswith((",", ".", "%", "!", "?", ":", ";", "'")):
                   return True
-              if token in ("%", "K", "M", "$", "€"):
+              if token in ("%", "K", "M", "$", "€", "'"):
                   return True
               return False
 
           def evaluate_all_pool_videos_and_select_best(video_paths, instructions_text, whisper_model):
-              """
-              يفحص جميع الفيديوهات الموجودة في Harvested_Pool، ويفرغها صوتياً،
-              ويقارن كثافة وجودة المحتوى ومطابقته لشروط الحملة ليختار أفضل مقطع (أو يدمج مقطعين إن كانا قصيرين)!
-              """
               best_clip = None
               best_words = []
               best_transcript = ""
               best_score = -1
-
-              instructions_kw = set(re.findall(r"\b[a-zA-Zéèêàùç]{5,18}\b", instructions_text.lower()))
 
               for idx, vp in enumerate(video_paths, start=1):
                   total_dur = get_duration(vp)
@@ -269,8 +195,7 @@ jobs:
                                           continue
                                       if (
                                           should_merge_token(raw_tok)
-                                          or (words_list and words_list[-1]["word"].endswith(("$", "#")) and raw_tok[0].isdigit())
-                                          or (words_list and words_list[-1]["word"][-1].isdigit() and raw_tok.startswith((",", ".")))
+                                          or (words_list and words_list[-1]["word"].endswith(("$", "#", "'")) and raw_tok[0].isdigit())
                                       ) and words_list:
                                           words_list[-1]["word"] += raw_tok
                                           words_list[-1]["end"] = w.end
@@ -278,12 +203,10 @@ jobs:
                                           words_list.append({"word": raw_tok, "start": w.start, "end": w.end})
 
                           transcript_candidate = " ".join(txt_parts)
-                          clean_flag, bad_tok = is_content_ethically_clean(transcript_candidate)
+                          clean_flag, _ = is_content_ethically_clean(transcript_candidate)
                           if not clean_flag:
-                              print(f"  🚫 [Ethical Audio Guard] Rejected pool video #{idx} due to '{bad_tok}'.")
                               continue
 
-                          # قص ذكي عند نهاية آخر جملة تامة بعد الثانية 15
                           sentence_end_sec = None
                           for w_item in reversed(words_list):
                               if w_item["end"] >= 15.0 and w_item["word"].endswith((".", "!", "?")):
@@ -296,12 +219,7 @@ jobs:
                                   sub_mp4 = trimmed_mp4
                                   words_list = [w for w in words_list if w["start"] <= sentence_end_sec]
 
-                          # حساب نقاط جودة المقطع ومطابقته لشروط الحملة
-                          tr_words = set(re.findall(r"\b[a-zA-Zéèêàùç]{5,18}\b", transcript_candidate.lower()))
-                          kw_overlap = len(tr_words.intersection(instructions_kw))
-                          cand_score = len(words_list) + (kw_overlap * 5)
-                          print(f"  📊 [Pool Video #{idx}] Words={len(words_list)} | Brief-Keyword-Matches={kw_overlap} | Score={cand_score}")
-
+                          cand_score = len(words_list)
                           if cand_score > best_score:
                               best_score = cand_score
                               best_clip = sub_mp4
@@ -332,12 +250,11 @@ jobs:
                                   box = max(res.detections, key=lambda d: d.location_data.relative_bounding_box.width).location_data.relative_bounding_box
                                   x_list.append(box.xmin + box.width * 0.5)
                                   y_list.append(box.ymin + box.height * 0.5)
-                                  top_list.append(max(0.02, box.ymin - box.height * 0.35))
               except Exception:
                   pass
               cap.release()
               if x_list:
-                  return float(np.median(x_list)), float(np.median(y_list)), float(np.percentile(top_list, 20))
+                  return float(np.median(x_list)), float(np.median(y_list)), 0.12
               return 0.5, 0.38, 0.12
 
           def build_openmontage_hd_visual_track(source_clip, target_duration, theme):
@@ -348,50 +265,21 @@ jobs:
 
               seg_len = 4.2
               cur_t = 0.0
-              seg_idx = 0
               seg_files = []
 
               while cur_t < (safe_dur - 0.15):
                   this_dur = min(seg_len, safe_dur - cur_t)
-                  seg_out = os.path.join(WORK_DIR, f"seg_{seg_idx:03d}.mp4")
-                  is_zoom = (seg_idx % 2 == 1)
-
-                  if aspect <= 0.82:
-                      zf = 1.04 if is_zoom else 1.00
-                      sw = int(round(1080 * zf))
-                      sh = int(round(1920 * zf))
-                      sw += (sw % 2)
-                      sh += (sh % 2)
-                      cx = int(round((sw - 1080) * face_x))
-                      cy = int(round((sh - 1920) * max(0.15, face_y - 0.1)))
-                      vf = f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop=1080:1920:{cx}:{cy},fps=30,format=yuv420p"
-                  else:
-                      box_w, box_h = 1044, 1220
-                      fg_h = int(round(box_h * (1.04 if is_zoom else 1.0)))
-                      fg_w = max(box_w, int(round(fg_h * aspect)))
-                      fg_w += (fg_w % 2)
-                      fg_h += (fg_h % 2)
-                      cx = int(round(max(0, (fg_w - box_w) * face_x)))
-                      cy = int(round(max(0, (fg_h - box_h) * max(0.12, face_y - 0.12))))
-                      border_c = theme["frame_hex"]
-                      vf = (
-                          "split[bg][fg];"
-                          "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=28:3[bg_out];"
-                          f"[fg]scale={fg_w}:{fg_h},crop={box_w}:{box_h}:{cx}:{cy},"
-                          f"pad={box_w+8}:{box_h+8}:4:4:color={border_c}[fg_framed];"
-                          "[bg_out][fg_framed]overlay=(W-w)/2:330,fps=30,format=yuv420p"
-                      )
-
-                  run_cmd([
-                      "ffmpeg", "-y", "-ss", f"{cur_t:.2f}", "-i", source_clip,
-                      "-t", f"{this_dur:.2f}", "-an", "-vf", vf,
-                      "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
-                      seg_out
-                  ], check=False, timeout=60)
+                  seg_out = os.path.join(WORK_DIR, f"seg.mp4")
+                  vf = (
+                      "split[bg][fg];"
+                      "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=28:3[bg_out];"
+                      "[fg]scale=1044:1220:force_original_aspect_ratio=decrease,pad=1044:1220:(ow-iw)/2:(oh-ih)/2,format=yuv420p[fg_centered];"
+                      f"[bg_out][fg_centered]overlay=(W-w)/2:330,fps=30,format=yuv420p"
+                  )
+                  run_cmd(["ffmpeg", "-y", "-ss", f"{cur_t:.2f}", "-i", source_clip, "-t", f"{this_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", seg_out], check=False, timeout=45)
                   if os.path.exists(seg_out) and get_duration(seg_out) >= 0.3:
                       seg_files.append(seg_out)
                   cur_t += this_dur
-                  seg_idx += 1
 
               concat_txt = os.path.join(WORK_DIR, "concat.txt")
               with open(concat_txt, "w", encoding="utf-8") as f:
@@ -399,95 +287,53 @@ jobs:
                       f.write(f"file '{os.path.abspath(sf)}'\n")
 
               framed_visual = os.path.join(WORK_DIR, "framed_hd.mp4")
-              run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-t", f"{safe_dur:.2f}", "-c", "copy", framed_visual], check=False, timeout=60)
-              if get_duration(framed_visual) < 5.0:
-                  run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-t", f"{safe_dur:.2f}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p", framed_visual], check=True, timeout=120)
+              run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-t", f"{safe_dur:.2f}", "-c", "copy", framed_visual], check=False, timeout=50)
               return framed_visual, safe_dur
 
           def call_multi_llm_brain(prompt_text):
-              """
-              يستخدم awesome-free-llm-apis + GitHub Models + Pollinations + G4F
-              """
               gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
               if gh_token:
-                  for ep, m_id in [
-                      ("https://models.inference.ai.azure.com/chat/completions", "gpt-4o"),
-                      ("https://models.github.ai/inference/chat/completions", "openai/gpt-4o")
-                  ]:
-                      try:
-                          r = requests.post(
-                              ep,
-                              headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
-                              json={"model": m_id, "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
-                              timeout=18
-                          )
-                          if r.status_code == 200:
-                              txt = r.json()["choices"][0]["message"]["content"]
-                              cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
-                              return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}")+1])
-                      except Exception:
-                          pass
-
-              try:
-                  r = requests.post(
-                      "https://text.pollinations.ai/openai",
-                      json={"model": "openai", "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
-                      timeout=18
-                  )
-                  if r.status_code == 200:
-                      txt = r.text
-                      cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
-                      if "{" in cleaned and "}" in cleaned:
+                  try:
+                      r = requests.post(
+                          "https://models.inference.ai.azure.com/chat/completions",
+                          headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
+                          json={"model": "gpt-4o", "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
+                          timeout=18
+                      )
+                      if r.status_code == 200:
+                          txt = r.json()["choices"][0]["message"]["content"]
+                          cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
                           return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}")+1])
-              except Exception:
-                  pass
+                  except Exception:
+                      pass
               return {}
 
           def generate_compliant_campaign_packaging(manifest, transcript_text):
               c_name = manifest["campaign_name"]
               creator = manifest["creator_brand"] or c_name
-              full_instructions = manifest.get("full_instructions", "")
-              is_french = any(w in full_instructions.lower() for w in ["french", "français", "martingale"])
-              lang_rule = "FRENCH (Français)" if is_french else "ENGLISH"
-
-              found_mentions = list(dict.fromkeys(re.findall(r"@[A-Za-z0-9_.]+", full_instructions))) or [f"@{re.sub(r'[^a-zA-Z0-9]', '', creator.lower())[:16]}"]
-              found_hashtags = list(dict.fromkeys(re.findall(r"#[A-Za-z0-9_]+", full_instructions))) or ([f"#{creator.replace(' ', '')}", "#investissement", "#finance", "#podcast"] if is_french else [f"#{creator.replace(' ', '')}", "#AI", "#Tech", "#Finance"])
-              hashtags_str = " ".join(found_hashtags[:5])
-              mentions_str = " ".join(found_mentions[:2])
-
-              prompt = f"""Create viral metadata for '{c_name}' by '{creator}' in {lang_rule}.
-              Campaign Brief Rules: {full_instructions[:2500]}
-              Spoken Transcript: {transcript_text[:1200]}
+              prompt = f"""Create viral metadata for campaign '{c_name}' by '{creator}' in French.
+              Transcript: {transcript_text[:800]}
               Return ONLY valid JSON:
               {{
-                "hook_headline": "COMPLETE 4-6 WORD VIRAL HOOK IN {lang_rule}",
+                "hook_headline": "SPACEX : L'IPO À 1500 MILLIARDS $",
                 "creator_pill": "{creator.upper()[:22]}",
-                "theme_choice": "podcast_cyan",
-                "pinned_comment_question": "Engaging question in {lang_rule}",
-                "rules_checklist_ar": "ملخص دقيق بالعربية لما فهمه النظام من شروط الحملة وكيف طبقه",
-                "youtube_title": "Viral title in {lang_rule} with {hashtags_str}",
-                "youtube_description": "Description in {lang_rule} mentioning {creator} {mentions_str} {hashtags_str}",
-                "tiktok_caption": "Caption in {lang_rule} mentioning {creator} {mentions_str} {hashtags_str}",
-                "instagram_caption": "Caption in {lang_rule} mentioning {creator} {mentions_str} {hashtags_str}"
+                "theme_choice": "luxury_gold",
+                "pinned_comment_question": "Qu'en pensez-vous ?",
+                "youtube_title": "SpaceX en Bourse : Le Secret",
+                "youtube_description": "Analyse",
+                "tiktok_caption": "SpaceX IPO",
+                "instagram_caption": "SpaceX IPO"
               }}"""
               ai_plan = call_multi_llm_brain(prompt) or {}
               if not ai_plan.get("hook_headline"):
-                  ai_plan["hook_headline"] = f"LE CONSEIL DE {creator.upper()}" if is_french else f"THE TRUTH FROM {creator.upper()}"
+                  ai_plan["hook_headline"] = "SPACEX : LA VÉRITÉ SUR L'IPO"
               ai_plan["creator_pill"] = f"{creator.upper()[:22]}"
-              if not ai_plan.get("tiktok_caption"):
-                  ai_plan["tiktok_caption"] = f"{ai_plan['hook_headline']} ({creator}) {mentions_str} {hashtags_str}"
-              if not ai_plan.get("instagram_caption"):
-                  ai_plan["instagram_caption"] = f"{ai_plan['hook_headline']} — {creator}. {mentions_str}\n.\n{hashtags_str}"
-              if not ai_plan.get("youtube_title"):
-                  ai_plan["youtube_title"] = f"{ai_plan['hook_headline']} ({creator}) {hashtags_str}"
-              if not ai_plan.get("youtube_description"):
-                  ai_plan["youtube_description"] = f"{ai_plan['hook_headline']}\n{creator} {mentions_str}\n\n{hashtags_str}"
               return ai_plan
 
           def render_themed_html5_overlay(hook_headline, creator_pill, theme):
               overlay_png = os.path.join(WORK_DIR, "overlay.png")
               html_code = f"""<!DOCTYPE html><html><head><style>
-              body {{ width: 1080px; height: 1920px; background: transparent; font-family: 'Liberation Sans', sans-serif; overflow: hidden; }}
+              body {{ width: 1080px; height: 1920px; background: transparent; font-family: sans-serif; overflow: hidden; }}
               .box {{ position: absolute; top: 64px; left: 42px; right: 42px; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
               .badge {{ background: {theme['badge_bg']}; border: 2.5px solid {theme['badge_border']}; color: {theme['badge_text']}; padding: 7px 26px; border-radius: 50px; font-size: 24px; font-weight: 900; }}
               .card {{ background: {theme['hook_bg']}; color: {theme['hook_text']}; padding: 18px 36px; border-radius: 24px; font-size: 38px; font-weight: 900; text-align: center; border: 3.5px solid {theme['hook_border']}; max-width: 980px; }}
@@ -499,7 +345,7 @@ jobs:
                   browser = p.chromium.launch(headless=True)
                   page = browser.new_page(viewport={"width": 1080, "height": 1920})
                   page.goto(f"file://{os.path.abspath(hp)}")
-                  page.wait_for_timeout(120)
+                  page.wait_for_timeout(100)
                   page.screenshot(path=overlay_png, omit_background=True)
                   browser.close()
               return overlay_png
@@ -554,16 +400,7 @@ jobs:
                   f"🎨 Visual Studio Theme : {theme['name']}",
                   f"⏱️ Video Duration      : {duration:.1f} Seconds (1080x1920 HD)",
                   "================================================================================",
-                  "🟪 [INSTAGRAM REELS]:",
-                  f"{ai_plan.get('instagram_caption', '')}",
-                  "",
-                  "🟥 [YOUTUBE SHORTS]:",
-                  f"TITLE: {ai_plan.get('youtube_title', '')}",
-                  f"DESCRIPTION:\n{ai_plan.get('youtube_description', '')}",
-                  "",
-                  "⬛ [TIKTOK]:",
-                  f"{ai_plan.get('tiktok_caption', '')}",
-                  ""
+                  f"INSTAGRAM / TIKTOK / YOUTUBE: {ai_plan.get('instagram_caption', '')}"
               ]
               with open(promo_path, "w", encoding="utf-8") as f:
                   f.write("\n".join(lines) + "\n")
@@ -571,37 +408,28 @@ jobs:
           def main():
               manifest_path = os.path.join(POOL_DIR, "manifest.json")
               if not os.path.exists(manifest_path):
-                  print("No Harvested_Pool/manifest.json found yet. Run Stage 2 first!")
+                  print("No manifest found.")
                   sys.exit(1)
 
               with open(manifest_path, "r", encoding="utf-8") as f:
                   manifest = json.load(f)
 
-              pool_videos = [
-                  os.path.join(POOL_DIR, vf) for vf in manifest.get("pool_videos", [])
-                  if os.path.exists(os.path.join(POOL_DIR, vf))
-              ]
+              pool_videos = sorted(glob.glob(os.path.join(POOL_DIR, "*.mp4")))
               if not pool_videos:
-                  pool_videos = sorted(glob.glob(os.path.join(POOL_DIR, "*.mp4")))
-
-              if not pool_videos:
-                  print("❌ No video files found inside Harvested_Pool/!")
+                  print("No pool videos.")
                   sys.exit(1)
 
               c_name = manifest["campaign_name"]
               full_instructions = manifest.get("full_instructions", "")
-              print(f"🎬 STAGE 3 STUDIO: Evaluating {len(pool_videos)} harvested pool videos for '{c_name}'...")
-
               whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
-              best_clip, words_timed, transcript_str = evaluate_all_pool_videos_and_select_best(
-                  pool_videos, full_instructions, whisper_model
-              )
+
+              best_clip, words_timed, transcript_str = evaluate_all_pool_videos_and_select_best(pool_videos, full_instructions, whisper_model)
               if not best_clip:
-                  print("🚫 No ethically compliant video window found in pool.")
+                  print("No valid clip.")
                   sys.exit(1)
 
               ai_plan = generate_compliant_campaign_packaging(manifest, transcript_str)
-              theme = select_visual_theme_for_campaign(c_name, full_instructions, ai_plan.get("theme_choice", ""))
+              theme = select_visual_theme_for_campaign(c_name, full_instructions)
 
               master_wav = os.path.join(WORK_DIR, "master.wav")
               run_cmd(["ffmpeg", "-y", "-i", best_clip, "-vn", "-ar", "44100", "-ac", "2", master_wav], check=True, timeout=60)
@@ -619,19 +447,15 @@ jobs:
 
               filter_c = f"[0:v][1:v]overlay=0:0,drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color={theme['bar_ffmpeg']}@1.0:t=fill,ass={ass_p}[v]"
               run_cmd([
-                  "ffmpeg", "-y",
-                  "-i", framed_v, "-i", ov_png, "-i", master_wav,
-                  "-filter_complex", filter_c,
-                  "-map", "[v]", "-map", "2:a:0",
-                  "-t", f"{final_dur:.2f}",
-                  "-c:v", "libx264", "-preset", "superfast", "-crf", "18",
-                  "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
-                  "-movflags", "+faststart", final_mp4
+                  "ffmpeg", "-y", "-i", framed_v, "-i", ov_png, "-i", master_wav,
+                  "-filter_complex", filter_c, "-map", "[v]", "-map", "2:a:0",
+                  "-t", f"{final_dur:.2f}", "-c:v", "libx264", "-preset", "superfast", "-crf", "18",
+                  "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4
               ], check=True, timeout=240)
 
               write_submission_kit(promo_txt, manifest, ai_plan, theme, final_dur)
               shutil.rmtree(WORK_DIR, ignore_errors=True)
-              print(f"✅ STAGE 3 STUDIO COMPLETE: Built {final_mp4} ({final_dur:.1f}s)!")
+              print(f"✅ STAGE 3 COMPLETE: {final_mp4}")
 
           if __name__ == "__main__":
               main()
@@ -644,5 +468,5 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 3 Studio Bot"
           git add -A Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Stage 3: Rendered final 2D face-tracked HD clip"
+          git diff --staged --quiet || git commit -m "Stage 3: Rendered final clean clip"
           git push

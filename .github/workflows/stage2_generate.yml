@@ -1,14 +1,3 @@
-السبب في توقف الخطوة عند الثانية 0s مباشرة (كما يظهر في صورة 2170.jpg) هو خطأ مطبعي صغير جداً في اسم الدالة في السطر 700 من صورة 2171.jpg:
-> def normalize_ clip_to_clean_segment(raw_path, dest_path, max_len=48.0):
-> SyntaxError: expected '('
-> 
-كانت هناك مسافة فارغة (Space) بين normalize_ وبين clip_to_clean_segment، وفي لغة Python لا يُسمح بوجود مسافة داخل اسم الدالة، فاعتبرها المترجم خطأً نحوياً (SyntaxError) قبل أن يبدأ بتشغيل السكريبت أصلاً!
-وهنا تظهر فوراً فائدة تقسيمنا الجديد للنظام:
- * لأننا فصلنا Stage 2 عن Stage 3، لسنا بحاجة للمس كود المونتاج (stage3_studio.yml) إطلاقاً!
- * كل ما سنفعله هو إزالة تلك المسافة الزائدة من ملف stage2_generate.yml فقط.
-الكود المصحح لملف .github/workflows/stage2_generate.yml
-(تم حذف المسافة الزائدة من def normalize_clip_to_clean_segment وفحص جميع أسماء الدوال)
-انسخ هذا الكود وضعه مكان محتوى .github/workflows/stage2_generate.yml ثم اضغط Run workflow:
 name: Stage 2 - Smart Campaign Asset Harvester (Drive + Excel + WARP Multi-Pool)
 
 on:
@@ -750,4 +739,3 @@ jobs:
           git add -A Harvested_Pool/
           git diff --staged --quiet || git commit -m "Stage 2: Harvested multi-video pool for Stage 3 Studio"
           git push
- 

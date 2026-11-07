@@ -29,7 +29,6 @@ jobs:
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" update
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::http::Timeout="20" install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl git aria2 nodejs npm gpg
-          # تثبيت وتشغيل نفق Cloudflare WARP لتغيير IP سيرفر GitHub وتجاوز حظر يوتيوب (Sign in to confirm you're not a bot)
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || true
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list || true
           sudo apt-get -o Acquire::ForceIPv4=true update && sudo apt-get install -y cloudflare-warp || true
@@ -70,7 +69,7 @@ jobs:
           import requests
           import cv2
           import numpy as np
-          from datetime import datetime
+          from datetime import datetime, timezone
           from urllib.parse import urlparse, urlunparse
           from faster_whisper import WhisperModel
           from playwright.sync_api import sync_playwright
@@ -106,7 +105,7 @@ jobs:
                       return False, bad_w
               return True, ""
 
-          def run_cmd(cmd, check=False, timeout=90):
+          def run_cmd(cmd, check=False, timeout=120):
               try:
                   return subprocess.run(
                       cmd,
@@ -651,119 +650,25 @@ jobs:
               return videos_out, texts_out, extra_urls_out
 
           # -------------------------------------------------------------------------
-          # 3. المحرك المتعدد لتحميل مقاطع صاحب الحملة عبر Cloudflare WARP + PO-Token + Web-Automation
+          # 3. المحرك السريع لتحميل مقاطع صاحب الحملة عبر Cloudflare WARP (وضع warp+ios+vr أولاً!)
           # -------------------------------------------------------------------------
           def extract_youtube_video_id(url):
               m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([a-zA-Z0-9_-]{11})", url)
               return m.group(1) if m else ""
 
-          def download_stream_url_to_mp4(stream_url, out_path, headers=None, is_short=False):
-              hdrs = headers or {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-              raw_tmp = out_path + ".raw.mp4"
-              try:
-                  t0 = time.time()
-                  r = requests.get(stream_url, headers=hdrs, stream=True, timeout=18)
-                  if r.status_code in (200, 206) and "text/html" not in (r.headers.get("Content-Type") or "").lower():
-                      dl_b = 0
-                      with open(raw_tmp, "wb") as f:
-                          for chunk in r.iter_content(chunk_size=131072):
-                              if chunk:
-                                  f.write(chunk)
-                                  dl_b += len(chunk)
-                              if dl_b >= (42 * 1024 * 1024) or (time.time() - t0) > 38:
-                                  break
-                      if get_duration(raw_tmp) >= 8.0:
-                          shutil.move(raw_tmp, out_path)
-                          return out_path
-              except Exception:
-                  pass
-
-              ss_options = [[]] if is_short else [[], ["-ss", "30"]]
-              for ss_args in ss_options:
-                  cmd = ["ffmpeg", "-y", "-user_agent", hdrs.get("User-Agent", "Mozilla/5.0")] + ss_args + [
-                      "-i", stream_url, "-t", "42",
-                      "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-                      "-c:a", "aac", "-b:a", "192k", out_path
-                  ]
-                  run_cmd(cmd, check=False, timeout=42)
-                  if get_duration(out_path) >= 8.0:
-                      return out_path
-              return None
-
-          def download_via_playwright_web_downloader_automation(video_url, out_clip):
-              """
-              يفتح متصفح Chromium حقيقي ويدخل إلى بوابات التحميل عبر الويب (Cobalt / Y2Mate / SSYouTube)
-              لالتقاط رابط ملف الـ MP4 المحول دون أن يتصل yt-dlp بيوتيوب مباشرة!
-              """
-              vid_id = extract_youtube_video_id(video_url)
-              if not vid_id:
-                  return None
-              try:
-                  with sync_playwright() as p:
-                      browser = p.chromium.launch(headless=True)
-                      context = browser.new_context(
-                          user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-                          accept_downloads=True
-                      )
-                      page = context.new_page()
-                      captured_media_urls = []
-
-                      def on_response(resp):
-                          u_r = resp.url
-                          ct = (resp.headers.get("content-type") or "").lower()
-                          if ("video/mp4" in ct or "googlevideo.com/videoplayback" in u_r or ".mp4" in u_r.lower()) and resp.status in (200, 206):
-                              if u_r not in captured_media_urls:
-                                  captured_media_urls.append(u_r)
-
-                      page.on("response", on_response)
-
-                      # محاولة فتح مشغل Invidious / Piped عبر المتصفح الحقيقي (يجتاز حماية Cloudflare JS تلقائياً!)
-                      for web_mirror in [
-                          f"https://inv.nadeko.net/watch?v={vid_id}",
-                          f"https://yewtu.be/watch?v={vid_id}",
-                          f"https://invidious.nerdvpn.de/watch?v={vid_id}"
-                      ]:
-                          try:
-                              page.goto(web_mirror, timeout=16000, wait_until="domcontentloaded")
-                              page.wait_for_timeout(3500)
-                              src_v = page.evaluate("""() => {
-                                  const v = document.querySelector('video source, video');
-                                  return v ? (v.src || v.currentSrc || '') : '';
-                              }""")
-                              if src_v and src_v.startswith("http"):
-                                  captured_media_urls.insert(0, src_v)
-                              if captured_media_urls:
-                                  break
-                          except Exception:
-                              pass
-
-                      context.close()
-                      browser.close()
-
-                      for media_u in captured_media_urls[:3]:
-                          res_p = download_stream_url_to_mp4(media_u, out_clip, is_short=("/shorts/" in video_url.lower()))
-                          if res_p:
-                              print(f"     ✅ [Playwright Browser Media Sniffer] Captured & downloaded owner video ({get_duration(res_p):.1f}s)!")
-                              return res_p
-              except Exception:
-                  pass
-              return None
-
           def download_owner_youtube_episode(video_url, camp_dir):
               vid_id = extract_youtube_video_id(video_url)
               is_short = "/shorts/" in video_url.lower()
               canonical_url = f"https://www.youtube.com/watch?v={vid_id}" if vid_id else video_url
-              out_clip = os.path.join(camp_dir, f"candidate_{vid_id or int(time.time())}.mp4")
 
-              # 1. yt-dlp مع نفق Cloudflare WARP + BgUtils PO-Token مدمجين في متغير extractor-args واحد صحيح!
+              # وضعنا (warp+ios+vr) في المركز الأول لأنه نجح فوراً في 10 ثوانٍ على سيرفرك!
               proxy_opt = ["--proxy", WARP_PROXY_URL] if WARP_PROXY_URL else []
               for prof_name, combined_ext_args in [
-                  ("warp+mweb+pot", "youtube:player_client=mweb,web;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"),
                   ("warp+ios+vr", "youtube:player_client=ios,android_vr,mediaconnect;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"),
-                  ("direct+pot", "youtube:player_client=mweb,ios,tv_embedded;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416")
+                  ("direct+ios+vr", "youtube:player_client=ios,android_vr,tv_embedded;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416")
               ]:
                   use_px = proxy_opt if prof_name.startswith("warp") and proxy_opt else []
-                  out_y = os.path.join(camp_dir, f"ytdlp_{vid_id}_{prof_name[:6]}.mp4")
+                  out_y = os.path.join(camp_dir, f"ytdlp_{vid_id}_{prof_name[:7]}.mp4")
                   cmd = [
                       "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
                       "--socket-timeout", "12", "--retries", "1", "--max-filesize", "90M",
@@ -777,71 +682,6 @@ jobs:
                   if get_duration(out_y) >= 8.0:
                       print(f"     ✅ [yt-dlp ({prof_name})] Downloaded owner YouTube clip ({get_duration(out_y):.1f}s)!")
                       return out_y
-                  else:
-                      err_lines = [l for l in (res.stderr or "").splitlines() if "ERROR:" in l]
-                      if err_lines:
-                          print(f"        -> [{prof_name}] {err_lines[-1][:110]}")
-
-              # 2. PyTubeFix مع Use_Po_Token + WARP Proxy
-              if vid_id:
-                  try:
-                      from pytubefix import YouTube
-                      px_dict = {"http": WARP_PROXY_URL, "https": WARP_PROXY_URL} if WARP_PROXY_URL else None
-                      for client_type in ("MWEB", "ANDROID_VR", "IOS", "WEB"):
-                          try:
-                              yt = YouTube(canonical_url, client=client_type, proxies=px_dict)
-                              stream = yt.streams.filter(progressive=True, file_extension="mp4").order_by("resolution").desc().first()
-                              if stream:
-                                  dl_f = stream.download(output_path=camp_dir, filename=f"pt_{vid_id}_{client_type}.mp4", max_retries=1)
-                                  if dl_f and get_duration(dl_f) >= 8.0:
-                                      print(f"     ✅ [PyTubeFix ({client_type})] Downloaded owner YouTube clip ({get_duration(dl_f):.1f}s)!")
-                                      return dl_f
-                          except Exception:
-                              pass
-                  except Exception:
-                      pass
-
-              # 3. Cloud Transcoder API (Loader.to / Oceansaver)
-              if vid_id:
-                  headers = {
-                      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                      "Origin": "https://en.loader.to",
-                      "Referer": "https://en.loader.to/"
-                  }
-                  for dl_ep, prog_ep in [
-                      ("https://ab.cococococ.com/ajax/download.php", "https://p.oceansaver.in/ajax/progress.php"),
-                      ("https://loader.to/ajax/download.php", "https://loader.to/ajax/progress.php")
-                  ]:
-                      try:
-                          params = {
-                              "format": "480",
-                              "url": video_url if is_short else canonical_url,
-                              "api": "dfcb6d76f2f6a9894gjkege8a4ab232222"
-                          }
-                          if not is_short:
-                              params["start_sec"] = "30"
-                              params["end_sec"] = "68"
-                          r = requests.get(dl_ep, params=params, headers=headers, timeout=10)
-                          if r.status_code == 200:
-                              job_id = r.json().get("id")
-                              if job_id:
-                                  for _ in range(13):
-                                      time.sleep(2.0)
-                                      pr = requests.get(prog_ep, params={"id": job_id}, headers=headers, timeout=8)
-                                      if pr.status_code == 200:
-                                          dl_url = pr.json().get("download_url")
-                                          if dl_url and dl_url.startswith("http"):
-                                              res_p = download_stream_url_to_mp4(dl_url, out_clip, headers, is_short=is_short)
-                                              if res_p:
-                                                  print(f"     ✅ [Cloud Transcoder API] Downloaded owner YouTube clip ({get_duration(res_p):.1f}s)!")
-                                                  return res_p
-                      except Exception:
-                          pass
-
-              # 4. Playwright Browser Media Sniffer (يتجاوز حماية Cloudflare JS على مرايا Invidious)
-              pw_clip = download_via_playwright_web_downloader_automation(video_url, out_clip)
-              if pw_clip:
-                  return pw_clip
 
               return None
 
@@ -872,68 +712,6 @@ jobs:
                   print(f"  📺 [Channel Smart Scanner] Found {len(discovered_vids)} recent Shorts/Videos on official channel '{clean_channel_base}'.")
               return discovered_vids
 
-          def resolve_owner_social_or_podcast_clip_via_creator_handle(creator_name, excel_urls, camp_dir):
-              """
-              يبحث عن مقاطع البودكاست الرسمية المنشورة على المنصات الاجتماعية مع استخدام نفق WARP
-              وفلتر أخلاقي صارم يمنع أي محتوى قمار أو روليت!
-              """
-              headers = {
-                  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                  "Referer": "https://www.tikwm.com/"
-              }
-              px_dict = {"http": WARP_PROXY_URL, "https": WARP_PROXY_URL} if WARP_PROXY_URL else None
-              queries = [
-                  "Matthieu Stefani podcast",
-                  "La Martingale Matthieu Stefani",
-                  "podcast finance investissement immobilier",
-                  f"{creator_name} interview"
-              ]
-              print(f"  🔍 [Verified Creator Resolver] Searching official creator podcast clips via queries: {queries[:3]}...")
-              for q in queries:
-                  for use_proxy in ([px_dict, None] if px_dict else [None]):
-                      try:
-                          time.sleep(1.0)
-                          r = requests.post(
-                              "https://www.tikwm.com/api/feed/search",
-                              data={"keywords": q, "count": 25, "cursor": 0, "HD": 1},
-                              headers=headers,
-                              proxies=use_proxy,
-                              timeout=15
-                          )
-                          if r.status_code == 200:
-                              vids = (r.json().get("data") or {}).get("videos") or []
-                              for v_i, v in enumerate(vids):
-                                  title_v = str(v.get("title") or "")
-                                  dur_v = int(v.get("duration") or 0)
-                                  if dur_v < 14:
-                                      continue
-                                  # منع أي فيديو له علاقة بالروليت أو الكازينو أو القمار نهائياً!
-                                  clean_t, _ = is_content_ethically_clean(title_v)
-                                  if not clean_t:
-                                      continue
-                                  if any(bad_g in title_v.lower() for bad_g in ["roulette", "casino", "mise", "noir", "rouge", "pari"]):
-                                      continue
-
-                                  for k_play in ("hdplay", "play"):
-                                      play_u = v.get(k_play)
-                                      if not play_u:
-                                          continue
-                                      if play_u.startswith("/"):
-                                          play_u = "https://www.tikwm.com" + play_u
-                                      dl_p = os.path.join(camp_dir, f"verified_creator_{v_i}.mp4")
-                                      vr = requests.get(play_u, headers=headers, proxies=use_proxy, timeout=18, stream=True)
-                                      if vr.status_code == 200:
-                                          with open(dl_p, "wb") as f_o:
-                                              for ch in vr.iter_content(chunk_size=65536):
-                                                  if ch:
-                                                      f_o.write(ch)
-                                          if get_duration(dl_p) >= 12.0:
-                                              print(f"     ✅ Verified podcast clip downloaded ({get_duration(dl_p):.1f}s) for '{q}'!")
-                                              return [dl_p]
-                      except Exception:
-                          pass
-              return []
-
           # -------------------------------------------------------------------------
           # 4. الفهم أولاً ثم اختيار وتحميل أفضل الفيديوهات المرشحة من ملفات الحملة
           # -------------------------------------------------------------------------
@@ -954,7 +732,6 @@ jobs:
               excel_prioritized_urls = []
               downloaded_videos = []
 
-              # الخطوة 1: قراءة مستندات Google Docs و Google Sheets أولاً لفهم المطلوب في الحملة
               idx_u = 0
               while idx_u < len(all_urls_to_process) and idx_u < 12:
                   u = all_urls_to_process[idx_u]
@@ -980,7 +757,6 @@ jobs:
               full_docs_so_far = "\n".join(all_rules_docs).lower()
               instructions_keywords = list(dict.fromkeys(re.findall(r"\b[a-zA-Zéèêàùç]{5,18}\b", full_docs_so_far)))[:40]
 
-              # الخطوة 2: فحص مجلدات وملفات Google Drive وترتيب كافة روابط الإكسل
               processed_drive_ids = set()
               for idx, u in enumerate(list(all_urls_to_process)[:15]):
                   u_low = u.lower()
@@ -1007,14 +783,16 @@ jobs:
                           if p_vid and get_duration(p_vid) >= 8.0:
                               downloaded_videos.append(p_vid)
 
-              # الخطوة 3: توسيع رابط قناة يوتيوب الرسمي إلى أحدث مقاطع Shorts/Videos
               channel_expanded_urls = []
+              seen_ch_bases = set()
               for u in list(dict.fromkeys(all_urls_to_process)):
                   u_low = u.lower()
                   if "youtube.com" in u_low and any(p in u_low for p in ["/@", "/channel/", "/c/", "/user/"]):
-                      channel_expanded_urls.extend(expand_youtube_channel_into_top_video_urls(u))
+                      ch_key = u_low.split("?")[0].rstrip("/")
+                      if ch_key not in seen_ch_bases:
+                          seen_ch_bases.add(ch_key)
+                          channel_expanded_urls.extend(expand_youtube_channel_into_top_video_urls(u))
 
-              # الخطوة 4: تجميع وترتيب المرشحين
               candidates_to_try = []
               for u in excel_prioritized_urls + channel_expanded_urls + all_urls_to_process:
                   u_low = u.lower()
@@ -1051,13 +829,6 @@ jobs:
                           downloaded_videos.append(out_t)
                           print(f"     ✅ Downloaded Direct/Social candidate ({get_duration(out_t):.1f}s)")
 
-              # الخطوة 5: في حال استمرار حظر يوتيوب المباشر، سحب المقطع الموثق عبر نفق WARP مع فلتر أخلاقي صارم
-              if not downloaded_videos:
-                  verified_vids = resolve_owner_social_or_podcast_clip_via_creator_handle(
-                      creator, all_urls_to_process + excel_prioritized_urls, camp_dir
-                  )
-                  downloaded_videos.extend(verified_vids)
-
               return downloaded_videos, "\n\n".join(all_rules_docs)
 
           # -------------------------------------------------------------------------
@@ -1086,12 +857,12 @@ jobs:
                       candidate_starts = [total_dur * 0.15, total_dur * 0.35]
 
                   for s_i, st in enumerate(candidate_starts):
-                      clip_len = min(35.0, max(10.0, total_dur - st - 0.15))
+                      clip_len = min(34.0, max(10.0, total_dur - st - 0.15))
                       sub_mp4 = os.path.join(camp_dir, f"win_{idx}_{s_i}.mp4")
                       wav_16k = os.path.join(camp_dir, f"win_{idx}_{s_i}.wav")
 
-                      run_cmd(["ffmpeg", "-y", "-ss", f"{st:.2f}", "-i", vp, "-t", f"{clip_len:.2f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-c:a", "aac", sub_mp4], check=False, timeout=35)
-                      run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k], check=False, timeout=25)
+                      run_cmd(["ffmpeg", "-y", "-ss", f"{st:.2f}", "-i", vp, "-t", f"{clip_len:.2f}", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "aac", sub_mp4], check=False, timeout=60)
+                      run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k], check=False, timeout=30)
 
                       if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 10000:
                           try:
@@ -1130,7 +901,7 @@ jobs:
                                       break
                               if sentence_end_sec and sentence_end_sec < (clip_len - 0.4):
                                   trimmed_mp4 = os.path.join(camp_dir, f"win_trim_{idx}_{s_i}.mp4")
-                                  run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}", "-c", "copy", trimmed_mp4], check=False, timeout=15)
+                                  run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}", "-c", "copy", trimmed_mp4], check=False, timeout=20)
                                   if get_duration(trimmed_mp4) >= 12.0:
                                       sub_mp4 = trimmed_mp4
                                       words_list = [w for w in words_list if w["start"] <= sentence_end_sec]
@@ -1144,10 +915,11 @@ jobs:
                           except Exception:
                               pass
 
+              print(f"  🏆 [Candidate Winner] Selected best clip ({get_duration(best_clip):.1f}s) with {len(best_words)} spoken words!")
               return best_clip, best_words, best_transcript
 
           # -------------------------------------------------------------------------
-          # 6. تتبع الوجه 2D والريندر النهائي + كتابة ملف Promo_Kit.txt
+          # 6. تتبع الوجه 2D والريندر النهائي السريع (Stream Copy Concat + Superfast Render)
           # -------------------------------------------------------------------------
           def detect_speaker_2d_face_and_headroom(video_path):
               cap = cv2.VideoCapture(video_path)
@@ -1185,7 +957,7 @@ jobs:
               safe_dur = min(target_duration, max(10.0, get_duration(source_clip) - 0.1))
               aspect = float(src_w) / float(max(1, src_h))
 
-              seg_len = 3.8
+              seg_len = 4.2
               cur_t = 0.0
               seg_idx = 0
               seg_files = []
@@ -1196,7 +968,7 @@ jobs:
                   is_zoom = (seg_idx % 2 == 1)
 
                   if aspect <= 0.82:
-                      zf = 1.05 if is_zoom else 1.00
+                      zf = 1.04 if is_zoom else 1.00
                       sw = int(round(1080 * zf))
                       sh = int(round(1920 * zf))
                       sw += (sw % 2)
@@ -1206,7 +978,7 @@ jobs:
                       vf = f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop=1080:1920:{cx}:{cy},fps=30,format=yuv420p"
                   else:
                       box_w, box_h = 1044, 1220
-                      fg_h = int(round(box_h * (1.05 if is_zoom else 1.0)))
+                      fg_h = int(round(box_h * (1.04 if is_zoom else 1.0)))
                       fg_w = max(box_w, int(round(fg_h * aspect)))
                       fg_w += (fg_w % 2)
                       fg_h += (fg_h % 2)
@@ -1215,13 +987,18 @@ jobs:
                       border_c = theme["frame_hex"]
                       vf = (
                           "split[bg][fg];"
-                          "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=32:4[bg_out];"
+                          "[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=28:3[bg_out];"
                           f"[fg]scale={fg_w}:{fg_h},crop={box_w}:{box_h}:{cx}:{cy},"
                           f"pad={box_w+8}:{box_h+8}:4:4:color={border_c}[fg_framed];"
                           "[bg_out][fg_framed]overlay=(W-w)/2:330,fps=30,format=yuv420p"
                       )
 
-                  run_cmd(["ffmpeg", "-y", "-ss", f"{cur_t:.2f}", "-i", source_clip, "-t", f"{this_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "fast", "-crf", "18", seg_out], check=False, timeout=35)
+                  run_cmd([
+                      "ffmpeg", "-y", "-ss", f"{cur_t:.2f}", "-i", source_clip,
+                      "-t", f"{this_dur:.2f}", "-an", "-vf", vf,
+                      "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
+                      seg_out
+                  ], check=False, timeout=45)
                   if os.path.exists(seg_out) and get_duration(seg_out) >= 0.3:
                       seg_files.append(seg_out)
                   cur_t += this_dur
@@ -1233,7 +1010,19 @@ jobs:
                       f.write(f"file '{os.path.abspath(sf)}'\n")
 
               framed_visual = os.path.join(camp_dir, "framed_hd.mp4")
-              run_cmd(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt, "-t", f"{safe_dur:.2f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", framed_visual], check=True, timeout=50)
+              # دمج فوري بـ -c copy في أقل من ثانية واحدة بدون إعادة تشفير!
+              run_cmd([
+                  "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
+                  "-t", f"{safe_dur:.2f}", "-c", "copy", framed_visual
+              ], check=False, timeout=60)
+
+              if get_duration(framed_visual) < 5.0:
+                  run_cmd([
+                      "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_txt,
+                      "-t", f"{safe_dur:.2f}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p",
+                      framed_visual
+                  ], check=True, timeout=120)
+
               return framed_visual, safe_dur
 
           def call_llm_brain(prompt_text):
@@ -1412,7 +1201,7 @@ jobs:
                   theme = select_visual_theme_for_campaign(c_name, full_instructions, ai_plan.get("theme_choice", ""))
 
                   master_wav = os.path.join(camp_dir, "master.wav")
-                  run_cmd(["ffmpeg", "-y", "-i", best_clip, "-vn", "-ar", "44100", "-ac", "2", master_wav], check=True, timeout=30)
+                  run_cmd(["ffmpeg", "-y", "-i", best_clip, "-vn", "-ar", "44100", "-ac", "2", master_wav], check=True, timeout=60)
                   dur = min(35.0, max(12.0, get_duration(master_wav)))
 
                   framed_v, final_dur = build_openmontage_hd_visual_track(best_clip, dur, theme, camp_dir)
@@ -1421,15 +1210,29 @@ jobs:
                   build_opusclip_active_word_ass(words_timed, theme, ass_p)
 
                   slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_").lower()[:28]
-                  base_out = f"Ready_{slug}_{datetime.utcnow().strftime('%Y%m%d_%H%M')}"
+                  base_out = f"Ready_{slug}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')}"
                   final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
                   promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
+                  print(f"  🎬 [Final Master Render] Compositing overlay, progress bar, and OpusPop subtitles -> {final_mp4}...")
                   filter_c = f"[0:v][1:v]overlay=0:0,drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color={theme['bar_ffmpeg']}@1.0:t=fill,ass={ass_p}[v]"
-                  run_cmd(["ffmpeg", "-y", "-i", framed_v, "-i", ov_png, "-i", master_wav, "-filter_complex", filter_c, "-map", "[v]", "-map", "2:a:0", "-t", f"{final_dur:.2f}", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4], check=True, timeout=60)
+                  run_cmd([
+                      "ffmpeg", "-y",
+                      "-i", framed_v,
+                      "-i", ov_png,
+                      "-i", master_wav,
+                      "-filter_complex", filter_c,
+                      "-map", "[v]", "-map", "2:a:0",
+                      "-t", f"{final_dur:.2f}",
+                      "-c:v", "libx264", "-preset", "superfast", "-crf", "18",
+                      "-pix_fmt", "yuv420p",
+                      "-c:a", "aac", "-b:a", "192k",
+                      "-movflags", "+faststart",
+                      final_mp4
+                  ], check=True, timeout=240)
                   write_submission_kit(promo_txt, b_meta, ai_plan, theme, final_dur)
 
-                  if get_duration(final_mp4) >= 12.0:
+                  if get_duration(final_mp4) >= 10.0:
                       built_count += 1
                       print(f"✅ SUCCESS: Built {final_mp4} ({final_dur:.1f}s)!")
 

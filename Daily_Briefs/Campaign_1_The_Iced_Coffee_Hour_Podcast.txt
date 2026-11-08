@@ -1,13 +1,13 @@
 ================================================================================
-🎯 CAMPAIGN #2 BRIEF FILE (ملف الحملة رقم 2 - مطابق لنيتش @apexmindsdaily)
+🎯 CAMPAIGN #1 BRIEF FILE (ملف الحملة رقم 1 - مطابق لنيتش @apexmindsdaily)
 ================================================================================
-CAMPAIGN_NAME: Let Him Mansplain Podcast Clipping
-CREATOR_BRAND: ClipLaunch
-NICHE_CATEGORY: AI / Tech / Business / Finance
-PAYOUT_RATE: $1.25 / 1K Views
-BUDGET_STATUS: $575 / $10,500 (95% Budget Remaining ✅)
-ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
-DIRECT_URL: https://contentrewards.com/c/campaigns/705f6e21-38af-408c-9e55-c77e4611bf09
+CAMPAIGN_NAME: The Iced Coffee Hour Podcast x Greg Lav
+CREATOR_BRAND: The Iced Coffee Hour
+NICHE_CATEGORY: Finance, Tech & Entrepreneurship Podcast
+PAYOUT_RATE: $2.75 / 1K Views
+BUDGET_STATUS: $2,700 / $9,000 (70% Budget Remaining ✅)
+ALLOWED_PLATFORMS: INSTAGRAM, TIKTOK, YOUTUBE
+DIRECT_URL: https://contentrewards.com
 ================================================================================
 👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
 روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:

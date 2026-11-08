@@ -1,13 +1,13 @@
 ================================================================================
 🎯 CAMPAIGN #3 BRIEF FILE (ملف الحملة رقم 3 - مطابق لنيتش @apexmindsdaily)
 ================================================================================
-CAMPAIGN_NAME: 59 Trades Clips
-CREATOR_BRAND: 59Trades
-NICHE_CATEGORY: Algorithmic & Day Trading Systems
-PAYOUT_RATE: $1.50 / 1K Views
-BUDGET_STATUS: $626 / $2,000 (69% Budget Remaining ✅)
-ALLOWED_PLATFORMS: INSTAGRAM, TIKTOK
-DIRECT_URL: https://contentrewards.com
+CAMPAIGN_NAME: Let Him Mansplain Podcast Clipping
+CREATOR_BRAND: ClipLaunch
+NICHE_CATEGORY: AI / Tech / Business / Finance
+PAYOUT_RATE: $1.25 / 1K Views
+BUDGET_STATUS: $594 / $10,500 (94% Budget Remaining ✅)
+ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
+DIRECT_URL: https://contentrewards.com/c/campaigns/705f6e21-38af-408c-9e55-c77e4611bf09
 ================================================================================
 👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
 روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:

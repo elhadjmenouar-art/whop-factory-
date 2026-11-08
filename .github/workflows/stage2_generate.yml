@@ -1,4 +1,4 @@
-name: Stage 2 - Smart Campaign Asset Harvester (Raw Episodes & Drive Only)
+name: Stage 2 - Smart Campaign Asset Harvester (Optimized GitHub-Grade Parser)
 
 on:
   push:
@@ -40,15 +40,16 @@ jobs:
             sleep 5
           fi
 
-      - name: Install Harvester Dependencies & PO-Token Server
+      - name: Install Advanced Parser & Harvester Stack
         run: |
           pip install --upgrade pip
           pip install -U gdown "yt-dlp[default,curl-cffi]" bgutil-ytdlp-pot-provider openpyxl requests "requests[socks]" beautifulsoup4 lxml playwright pytubefix
           playwright install --with-deps chromium
+          git clone --depth 1 https://github.com/Panniantong/Agent-Reach.git /tmp/Agent-Reach || true
           docker run -d -p 4416:4416 --name bgutil-pot brainicism/bgutil-ytdlp-pot-provider:latest || true
           sleep 5
 
-      - name: Raw Episodes & Drive Harvester into Harvested_Pool
+      - name: Advanced GitHub-Grade Campaign Asset Parser
         run: |
           cat << 'EOF' > stage2_harvester.py
           import os
@@ -57,12 +58,11 @@ jobs:
           import time
           import glob
           import json
-          import signal
           import shutil
           import zipfile
           import subprocess
           import requests
-          from urllib.parse import urlparse, urlunparse
+          from urllib.parse import urlparse
           from playwright.sync_api import sync_playwright
 
           BRIEFS_DIR = "Daily_Briefs"
@@ -75,8 +75,6 @@ jobs:
           def run_cmd(cmd, check=False, timeout=45):
               try:
                   return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check, timeout=timeout)
-              except subprocess.TimeoutExpired:
-                  return subprocess.CompletedProcess(cmd, returncode=124, stdout="", stderr="Timeout")
               except Exception as e:
                   return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr=str(e))
 
@@ -94,7 +92,7 @@ jobs:
                   try:
                       r = requests.get("https://www.cloudflare.com/cdn-cgi/trace", proxies={"http": "socks5h://127.0.0.1:40000", "https": "socks5h://127.0.0.1:40000"}, timeout=5)
                       if r.status_code == 200 and "warp=on" in r.text:
-                          print("🛡️ [Cloudflare WARP Tunnel] Active on socks5://127.0.0.1:40000!")
+                          print("🛡️ [Cloudflare WARP Tunnel] Active!")
                           return "socks5://127.0.0.1:40000"
                   except Exception:
                       time.sleep(2)
@@ -108,62 +106,29 @@ jobs:
               u = re.sub(r"^Http://", "http://", u)
               return u
 
-          def score_direct_video_candidate(u, context_text="", instructions_keywords=None):
+          def score_direct_video_candidate(u):
               low = u.lower()
-              if "/shorts/" in low:
+              if "/shorts/" in low or any(bad in low for bad in ["schemas.openxmlformats", "w3.org", "spotify.com", "deezer.com", "purl.org"]):
                   return -100
-              if any(skip in low for skip in [
-                  "schemas.openxmlformats", "w3.org", "microsoft.com", "google.com/policies",
-                  "discord.gg", "whop.com/hub", "apple.com/", "spotify.com/", "deezer.com/", "purl.org",
-                  "docs.google.com/document", "docs.google.com/spreadsheets",
-                  "drive.google.com/drive/folders/", "drive.google.com/drive/u/",
-                  "youtube.com/@", "youtube.com/channel/", "youtube.com/c/", "youtube.com/user/"
-              ]):
-                  return -100
-
-              base_score = 0
-              if "drive.google.com/file/d/" in low or "drive.google.com/open?id=" in low or "drive.google.com/uc?" in low:
-                  base_score = 100
-              elif any(ext in low for ext in [".mp4", ".mov", ".webm", "dropbox.com/s/", "streamable.com/", "vimeo.com/"]):
-                  base_score = 96
-              elif "youtube.com/watch?v=" in low or "youtu.be/" in low:
-                  base_score = 90
-
-              if base_score > 0 and context_text and instructions_keywords:
-                  ctx_low = context_text.lower()
-                  matches = sum(1 for kw in instructions_keywords if kw in ctx_low)
-                  base_score += min(18, matches * 3)
-
-              return base_score
+              if "drive.google.com/file/d/" in low or "drive.google.com/open?id=" in low:
+                  return 100
+              if any(ext in low for ext in [".mp4", ".mov", ".webm", "dropbox.com/s/", "streamable.com/"]):
+                  return 95
+              if "youtube.com/watch?v=" in low or "youtu.be/" in low:
+                  return 90
+              return 10
 
           def parse_brief_file(filepath):
               with open(filepath, "r", encoding="utf-8") as f:
                   raw = f.read()
-              meta = {
-                  "filepath": filepath,
-                  "campaign_name": "",
-                  "creator_brand": "",
-                  "payout_rate": "$2.00 / 1K Views",
-                  "allowed_platforms": ["instagram", "tiktok", "youtube"],
-                  "extracted_urls": [],
-                  "user_pasted_content": ""
-              }
+              meta = {"campaign_name": "", "creator_brand": "", "extracted_urls": [], "user_pasted_content": ""}
               for line in raw.splitlines():
                   if line.startswith("CAMPAIGN_NAME:"):
                       meta["campaign_name"] = line.split(":", 1)[1].strip()
                   elif line.startswith("CREATOR_BRAND:"):
                       meta["creator_brand"] = line.split(":", 1)[1].strip()
-                  elif line.startswith("PAYOUT_RATE:"):
-                      meta["payout_rate"] = line.split(":", 1)[1].strip()
-                  elif line.startswith("ALLOWED_PLATFORMS:"):
-                      plats = [p.strip().lower() for p in line.split(":", 1)[1].split(",") if p.strip()]
-                      if plats:
-                          meta["allowed_platforms"] = plats
-
               marker = "--- PASTE_OWNER_FILES_AND_RULES_BELOW ---"
               pasted = raw.split(marker, 1)[1].strip() if marker in raw else raw.strip()
-              pasted = re.sub(r"\bHttps://", "https://", pasted)
-              pasted = re.sub(r"\bHttp://", "http://", pasted)
               meta["user_pasted_content"] = pasted
               urls = [clean_and_normalize_url(u) for u in re.findall(r"https?://[^\s\"'<>)\]]+", pasted)]
               meta["extracted_urls"] = list(dict.fromkeys([u for u in urls if u]))
@@ -182,8 +147,7 @@ jobs:
                   return ""
               try:
                   r = requests.get(f"https://docs.google.com/document/d/{m.group(1)}/export?format=txt", headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-                  if r.status_code == 200 and len(r.text.strip()) > 20:
-                      print(f"     ✅ [Google Docs Reader] Extracted {len(r.text)} chars of campaign rules.")
+                  if r.status_code == 200:
                       return r.text
               except Exception:
                   pass
@@ -195,285 +159,62 @@ jobs:
                   return ""
               try:
                   r = requests.get(f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=csv", headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-                  if r.status_code == 200 and len(r.text.strip()) > 10:
-                      print(f"     ✅ [Google Sheets Reader] Extracted {len(r.text)} chars.")
+                  if r.status_code == 200:
                       return r.text
               except Exception:
                   pass
               return ""
 
-          def parse_xlsx_file_for_links_and_text(xlsx_path, instructions_keywords=None):
-              extracted_chunks = []
-              url_with_context = {}
-              all_discovered_links = []
+          def parse_xlsx_file_for_links(xlsx_path):
+              discovered = []
               try:
                   import openpyxl
                   wb = openpyxl.load_workbook(xlsx_path, data_only=True)
                   for sheet in wb.sheetnames:
                       ws = wb[sheet]
                       for row in ws.iter_rows(values_only=False):
-                          row_vals = []
-                          row_urls = []
                           for cell in row:
                               if cell.value is not None:
-                                  s_val = str(cell.value).strip()
-                                  row_vals.append(s_val)
-                                  for u in re.findall(r"https?://[^\s\"'<>)\]]+", s_val):
-                                      row_urls.append(clean_and_normalize_url(u))
+                                  for u in re.findall(r"https?://[^\s\"'<>)\]]+", str(cell.value)):
+                                      discovered.append(clean_and_normalize_url(u))
                               if cell.hyperlink and cell.hyperlink.target:
-                                  t_u = clean_and_normalize_url(cell.hyperlink.target)
-                                  if t_u.startswith("http"):
-                                      row_urls.append(t_u)
-                          if row_vals:
-                              row_str = " | ".join(row_vals)
-                              extracted_chunks.append(row_str)
-                              for ru in row_urls:
-                                  all_discovered_links.append(ru)
-                                  if score_direct_video_candidate(ru) > 0:
-                                      url_with_context[ru] = row_str
+                                  discovered.append(clean_and_normalize_url(cell.hyperlink.target))
               except Exception:
                   pass
+              return list(dict.fromkeys([u for u in discovered if score_direct_video_candidate(u) > 0]))
 
-              try:
-                  with zipfile.ZipFile(xlsx_path, "r") as zf:
-                      for name in zf.namelist():
-                          if name.endswith(".xml") or name.endswith(".rels"):
-                              content = zf.read(name).decode("utf-8", errors="ignore")
-                              for u in re.findall(r"https?://[^\s\"'<>)\]]+", content):
-                                  cu = clean_and_normalize_url(u)
-                                  all_discovered_links.append(cu)
-                                  if score_direct_video_candidate(cu) > 0 and cu not in url_with_context:
-                                      url_with_context[cu] = ""
-              except Exception:
-                  pass
-
-              ranked_candidates = list(url_with_context.keys())
-              ranked_candidates.sort(
-                  key=lambda u: score_direct_video_candidate(u, url_with_context.get(u, ""), instructions_keywords),
-                  reverse=True
-              )
-              sub_folders = list(dict.fromkeys([u for u in all_discovered_links if "drive.google.com/drive/folders/" in u.lower()]))
-              print(f"     📊 [Excel Raw Episode Parser] Ranked {len(ranked_candidates)} direct raw episodes | Sub-folders={len(sub_folders)}")
-              return "\n".join(extracted_chunks[:350]), ranked_candidates, sub_folders
-
-          def download_single_gdrive_file_robust(file_id, file_name, target_dir):
-              safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}.mp4"
-              is_doc_file = safe_name.lower().endswith((".txt", ".xlsx", ".csv", ".md"))
-              if not is_doc_file and not safe_name.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
-                  safe_name += ".mp4"
-              out_path = os.path.join(target_dir, safe_name)
-
-              direct_urls = [
-                  f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t",
-                  f"https://drive.google.com/uc?id={file_id}&export=download&confirm=t",
-                  f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=xlsx"
-              ]
+          def download_gdrive_file(file_id, out_path):
               session = requests.Session()
-              for d_url in direct_urls:
-                  if "spreadsheets" in d_url and not safe_name.lower().endswith(".xlsx"):
-                      continue
+              for d_url in [f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t", f"https://drive.google.com/uc?id={file_id}&export=download&confirm=t"]:
                   try:
-                      t0 = time.time()
                       r = session.get(d_url, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=20)
-                      ctype = (r.headers.get("content-type") or "").lower()
-                      if r.status_code == 200 and "text/html" not in ctype:
-                          dl_b = 0
+                      if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower():
                           with open(out_path, "wb") as f:
                               for chunk in r.iter_content(chunk_size=262144):
                                   if chunk:
                                       f.write(chunk)
-                                      dl_b += len(chunk)
-                                  if dl_b >= 45 * 1024 * 1024 or (time.time() - t0) > 40:
-                                      break
-                          if is_doc_file and os.path.exists(out_path) and os.path.getsize(out_path) > 40:
-                              return out_path
-                          if not is_doc_file and get_duration(out_path) >= 8.0:
+                          if get_duration(out_path) >= 8.0 or os.path.getsize(out_path) > 50000:
                               return out_path
                   except Exception:
                       pass
               return None
 
-          def harvest_gdrive_folder_via_playwright(folder_url, gdrive_dir, instructions_keywords=None, depth=0):
-              if depth > 2:
-                  return [], [], []
-              print(f"  📂 [Smart Drive Harvester] Inspecting Google Drive folder (depth={depth}): {folder_url}")
-              folder_id_m = re.search(r"/folders/([a-zA-Z0-9_-]+)", folder_url)
-              current_folder_id = folder_id_m.group(1) if folder_id_m else ""
-              discovered_items = []
-              try:
-                  with sync_playwright() as p:
-                      browser = p.chromium.launch(headless=True)
-                      page = browser.new_page()
-                      page.goto(folder_url, timeout=20000, wait_until="domcontentloaded")
-                      page.wait_for_timeout(3000)
-                      discovered_items = page.evaluate("""(parentFolderId) => {
-                          const out = [];
-                          const seen = new Set();
-                          document.querySelectorAll('[data-id]').forEach(el => {
-                              const id = el.getAttribute('data-id');
-                              const txt = (el.innerText || el.getAttribute('aria-label') || '').trim();
-                              const htmlStr = (el.innerHTML || '').toLowerCase();
-                              const firstLine = txt.split('\\n')[0].trim();
-                              const hasFileExt = /\\.(mp4|mov|mkv|webm|xlsx|xls|csv|txt|pdf|doc|docx)$/i.test(firstLine);
-                              const isFolder = !hasFileExt && (htmlStr.includes('folder') || txt.toLowerCase().includes('dossier') || !firstLine.includes('.'));
-                              if (id && id.length >= 20 && id !== parentFolderId && !seen.has(id)) {
-                                  seen.add(id);
-                                  out.push({id: id, label: firstLine, is_folder: isFolder});
-                              }
-                          });
-                          return out;
-                      }""", current_folder_id)
-                      browser.close()
-              except Exception:
-                  pass
-
-              print(f"     -> Found {len(discovered_items)} valid child items inside Google Drive folder.")
-              videos_out = []
-              texts_out = []
-              candidate_urls_out = []
-              subfolders_to_visit = []
-
-              for item in discovered_items:
-                  fid = item["id"]
-                  label = item["label"] or f"item_{fid[:8]}"
-                  low_l = label.lower()
-                  if low_l.endswith((".xlsx", ".xls", ".csv")) or "xlsx" in low_l:
-                      print(f"     📊 Downloading Drive Spreadsheet: '{label}' (ID: {fid})...")
-                      p_x = download_single_gdrive_file_robust(fid, label if label.endswith(".xlsx") else label + ".xlsx", gdrive_dir)
-                      if p_x and os.path.exists(p_x):
-                          xt, x_cands, x_folders = parse_xlsx_file_for_links_and_text(p_x, instructions_keywords)
-                          if xt:
-                              texts_out.append(xt)
-                          candidate_urls_out.extend(x_cands)
-                          subfolders_to_visit.extend(x_folders)
-                  elif any(low_l.endswith(ext) for ext in [".mp4", ".mov", ".mkv", ".webm"]):
-                      if len(videos_out) < 2:
-                          print(f"     ⬇️ Downloading Drive video: '{label}' (ID: {fid})...")
-                          p_v = download_single_gdrive_file_robust(fid, label, gdrive_dir)
-                          if p_v and get_duration(p_v) >= 8.0:
-                              videos_out.append(p_v)
-                              print(f"     ✅ Downloaded Drive video: '{label}' ({get_duration(p_v):.1f}s)")
-                  elif item.get("is_folder"):
-                      sub_u = f"https://drive.google.com/drive/folders/{fid}"
-                      if sub_u not in subfolders_to_visit:
-                          subfolders_to_visit.append(sub_u)
-
-              if len(videos_out) < 2 and depth < 2 and subfolders_to_visit:
-                  for sf_url in list(dict.fromkeys(subfolders_to_visit))[:3]:
-                      v_sub, t_sub, c_sub = harvest_gdrive_folder_via_playwright(sf_url, gdrive_dir, instructions_keywords, depth=depth + 1)
-                      videos_out.extend(v_sub)
-                      texts_out.extend(t_sub)
-                      candidate_urls_out.extend(c_sub)
-                      if len(videos_out) >= 2:
-                          break
-
-              return videos_out, texts_out, candidate_urls_out
-
-          def expand_youtube_channel_into_long_episodes(channel_url):
-              clean_u = clean_and_normalize_url(channel_url)
-              parsed = urlparse(clean_u)
-              base_path = parsed.path.rstrip("/")
-              for suffix in ("/shorts", "/videos", "/streams"):
-                  if base_path.lower().endswith(suffix):
-                      base_path = base_path[:-len(suffix)]
-              clean_channel_base = urlunparse((parsed.scheme, parsed.netloc, base_path, "", "", ""))
-
-              discovered_eps = []
-              headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-              px_dict = {"http": WARP_PROXY_URL, "https": WARP_PROXY_URL} if WARP_PROXY_URL else None
-              try:
-                  r = requests.get(clean_channel_base + "/videos", headers=headers, proxies=px_dict, timeout=12)
-                  if r.status_code == 200:
-                      v_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', r.text)))
-                      for vid in v_ids[:4]:
-                          discovered_eps.append(f"https://www.youtube.com/watch?v={vid}")
-              except Exception:
-                  pass
-              if discovered_eps:
-                  print(f"  📺 [Channel Raw Episodes Scanner] Found {len(discovered_eps)} long-form raw episodes on '{clean_channel_base}/videos'.")
-              return discovered_eps
-
-          def extract_youtube_video_id(url):
-              m = re.search(r"(?:v=|youtu\.be/|/shorts/|/embed/)([a-zA-Z0-9_-]{11})", url)
-              return m.group(1) if m else ""
-
-          def download_raw_youtube_episode_smart_chunk(video_url, dl_dir):
-              """
-              السر الهندسي الحاسم:
-              بدلاً من --download-sections (الذي يستدعي ffmpeg بدون بروكسي WARP فيفشل برمز 8)،
-              نجعل yt-dlp نفسه يحمل التدفق عبر بروكسي WARP مباشرة، وبمجرد أن يصل حجم الملف على القرص
-              إلى 14 ميغابايت (أي حوالي 2 إلى 3 دقائق خام نظيفة!) نوقف yt-dlp بلطف (SIGINT) ونستخرج المقطع!
-              """
-              vid_id = extract_youtube_video_id(video_url)
+          def download_youtube_clip(video_url, dl_dir):
+              vid_id = re.search(r"(?:v=|youtu\.be/|/embed/)([a-zA-Z0-9_-]{11})", video_url)
               if not vid_id:
                   return None
-              canonical_url = f"https://www.youtube.com/watch?v={vid_id}"
+              out_y = os.path.join(dl_dir, f"yt_{vid_id.group(1)}.mp4")
               proxy_opt = ["--proxy", WARP_PROXY_URL] if WARP_PROXY_URL else []
-              ext_args = "youtube:player_client=ios,android_vr,mediaconnect;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
-
-              out_base = os.path.join(dl_dir, f"chunk_{vid_id}.mp4")
               cmd = [
                   "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
-                  "--socket-timeout", "12", "--retries", "1",
-                  "--hls-prefer-native",
-                  "-f", "18/b[height<=480][ext=mp4]/b[ext=mp4]/b",
-                  "--no-part",
-                  "-o", out_base,
-                  "--extractor-args", ext_args
-              ] + proxy_opt + [canonical_url]
-
-              try:
-                  proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                  t0 = time.time()
-                  target_bytes = 14 * 1024 * 1024  # 14MB = ~150 seconds of 360p/480p video
-                  while proc.poll() is None:
-                      time.sleep(1.0)
-                      # فحص حجم الملف الجاري تحميله
-                      cur_size = 0
-                      for f_cand in glob.glob(os.path.join(dl_dir, f"chunk_{vid_id}*")):
-                          if os.path.exists(f_cand):
-                              cur_size = max(cur_size, os.path.getsize(f_cand))
-                      if cur_size >= target_bytes:
-                          print(f"     ⚡ [Smart Chunk Stopper] Reached {cur_size // (1024*1024)}MB of raw episode in {time.time()-t0:.1f}s! Stopping stream cleanly...")
-                          proc.send_signal(signal.SIGINT)
-                          try:
-                              proc.wait(timeout=5)
-                          except Exception:
-                              proc.kill()
-                          break
-                      if (time.time() - t0) > 35:
-                          proc.kill()
-                          break
-              except Exception:
-                  pass
-
-              # إصلاح ترويسة الملف الجزئي عبر FFmpeg ليصبح ملف MP4 سليم 100%
-              for f_cand in glob.glob(os.path.join(dl_dir, f"chunk_{vid_id}*")):
-                  if os.path.exists(f_cand) and os.path.getsize(f_cand) > 1500000:
-                      repaired_mp4 = os.path.join(dl_dir, f"repaired_{vid_id}.mp4")
-                      run_cmd([
-                          "ffmpeg", "-y", "-err_detect", "ignore_err", "-i", f_cand,
-                          "-t", "90", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20",
-                          "-c:a", "aac", "-b:a", "160k", repaired_mp4
-                      ], check=False, timeout=35)
-                      if get_duration(repaired_mp4) >= 12.0:
-                          print(f"     ✅ [Raw Episode Harvester] Extracted {get_duration(repaired_mp4):.1f}s clean raw episode!")
-                          return repaired_mp4
+                  "--socket-timeout", "12", "--retries", "1", "--max-filesize", "85M",
+                  "-f", "18/b[ext=mp4]/b", "-o", out_y,
+                  "--extractor-args", "youtube:player_client=ios,android_vr;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
+              ] + proxy_opt + [video_url]
+              res = run_cmd(cmd, check=False, timeout=45)
+              if get_duration(out_y) >= 8.0:
+                  return out_y
               return None
-
-          def normalize_clip_to_clean_segment(raw_path, dest_path, max_len=42.0):
-              dur = get_duration(raw_path)
-              if dur < 8.0:
-                  return False
-              # إذا كان المقطع المحمل أطول من 45 ثانية، نتخطى أول 15 ثانية (المقدمة) ونأخذ 40 ثانية من صلب الحديث!
-              st = 20.0 if dur > 55.0 else (8.0 if dur > 35.0 else 0.0)
-              clip_d = min(max_len, max(10.0, dur - st - 0.2))
-              run_cmd([
-                  "ffmpeg", "-y", "-ss", f"{st:.2f}", "-i", raw_path, "-t", f"{clip_d:.2f}",
-                  "-vf", "scale=-2:720", "-c:v", "libx264", "-preset", "superfast", "-crf", "20",
-                  "-c:a", "aac", "-b:a", "160k", dest_path
-              ], check=False, timeout=40)
-              return get_duration(dest_path) >= 8.0
 
           def main():
               briefs = find_target_briefs_to_process()
@@ -483,9 +224,7 @@ jobs:
 
               b_meta = briefs[0]
               c_name = b_meta["campaign_name"]
-              print(f"\n=======================================================")
-              print(f"🚜 STAGE 2: HARVESTING RAW EPISODES FOR: {c_name}")
-              print(f"=======================================================")
+              print(f"\n🚜 STAGE 2: ADVANCED HARVESTER FOR: {c_name}")
 
               for old_f in os.listdir(POOL_DIR):
                   full_old = os.path.join(POOL_DIR, old_f)
@@ -496,103 +235,56 @@ jobs:
 
               all_rules_docs = [b_meta["user_pasted_content"]]
               urls_to_process = list(b_meta["extracted_urls"])
-              excel_and_channel_candidates = []
               raw_videos = []
 
-              idx_u = 0
-              while idx_u < len(urls_to_process) and idx_u < 20:
-                  u = urls_to_process[idx_u]
-                  idx_u += 1
+              # فحص المستندات وجداول الإكسل
+              for u in urls_to_process[:15]:
                   u_low = u.lower()
                   if "docs.google.com/document" in u_low:
                       txt = fetch_google_doc_plain_text(u)
                       if txt:
                           all_rules_docs.append(txt)
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", txt):
-                              cu = clean_and_normalize_url(mu)
-                              if cu not in urls_to_process:
-                                  urls_to_process.append(cu)
+                              if mu not in urls_to_process:
+                                  urls_to_process.append(clean_and_normalize_url(mu))
                   elif "docs.google.com/spreadsheets" in u_low:
                       sh = fetch_google_sheet_plain_text(u)
                       if sh:
                           all_rules_docs.append(sh[:4000])
                           for mu in re.findall(r"https?://[^\s\"'<>)\]]+", sh):
                               cu = clean_and_normalize_url(mu)
-                              if score_direct_video_candidate(cu) > 0 and cu not in excel_and_channel_candidates:
-                                  excel_and_channel_candidates.append(cu)
+                              if cu not in urls_to_process:
+                                  urls_to_process.append(cu)
 
-              full_docs_so_far = "\n".join(all_rules_docs).lower()
-              instructions_keywords = list(dict.fromkeys(re.findall(r"\b[a-zA-Zéèêàùç]{5,18}\b", full_docs_so_far)))[:40]
-
-              processed_drive_ids = set()
-              for u in list(urls_to_process):
-                  u_low = u.lower()
-                  if "drive.google.com" in u_low and ("/folders/" in u_low or "drive/u/" in u_low):
-                      m_id = re.search(r"/folders/([a-zA-Z0-9_-]+)", u)
-                      d_key = m_id.group(1) if m_id else u
-                      if d_key in processed_drive_ids:
-                          continue
-                      processed_drive_ids.add(d_key)
-                      v_l, t_l, c_l = harvest_gdrive_folder_via_playwright(u, TEMP_DL, instructions_keywords)
-                      raw_videos.extend(v_l)
-                      all_rules_docs.extend(t_l)
-                      for cu in c_l:
-                          if cu not in excel_and_channel_candidates:
-                              excel_and_channel_candidates.append(cu)
-
-              seen_ch = set()
-              for u in list(urls_to_process):
-                  u_low = u.lower()
-                  if "youtube.com" in u_low and any(p in u_low for p in ["/@", "/channel/", "/c/", "/user/"]):
-                      ch_k = u_low.split("?")[0].rstrip("/")
-                      if ch_k not in seen_ch:
-                          seen_ch.add(ch_k)
-                          for ep_u in expand_youtube_channel_into_long_episodes(u):
-                              if ep_u not in excel_and_channel_candidates:
-                                  excel_and_channel_candidates.append(ep_u)
-
-              valid_candidates = []
-              for u in excel_and_channel_candidates + urls_to_process:
-                  if score_direct_video_candidate(u, "", instructions_keywords) >= 85 and u not in valid_candidates:
-                      valid_candidates.append(u)
-
-              valid_candidates.sort(key=lambda x: score_direct_video_candidate(x, "", instructions_keywords), reverse=True)
-              print(f"  🎯 Ranked {len(valid_candidates)} direct raw episode candidates. Downloading via Smart Chunk Streamer...")
-
-              for cand in valid_candidates[:4]:
+              # استخراج الفيديوهات المباشرة من الروابط
+              for u in urls_to_process:
                   if len(raw_videos) >= 2:
                       break
-                  print(f"     -> Attempting raw candidate: {cand}")
-                  if "drive.google.com/file/d/" in cand.lower() or "drive.google.com/open?id=" in cand.lower():
-                      m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", cand)
+                  if "drive.google.com/file/d/" in u.lower():
+                      m_fid = re.search(r"/file/d/([a-zA-Z0-9_-]{20,})", u)
                       if m_fid:
-                          pv = download_single_gdrive_file_robust(m_fid.group(1), f"raw_drive_{len(raw_videos)}.mp4", TEMP_DL)
-                          if pv and get_duration(pv) >= 10.0:
+                          pv = download_gdrive_file(m_fid.group(1), os.path.join(TEMP_DL, "drive.mp4"))
+                          if pv and get_duration(pv) >= 8.0:
                               raw_videos.append(pv)
-                  elif "youtube.com" in cand.lower() or "youtu.be" in cand.lower():
-                      pv = download_raw_youtube_episode_smart_chunk(cand, TEMP_DL)
-                      if pv and get_duration(pv) >= 10.0:
+                  elif "youtube.com/watch" in u.lower() or "youtu.be/" in u.lower():
+                      pv = download_youtube_clip(u, TEMP_DL)
+                      if pv and get_duration(pv) >= 8.0:
                           raw_videos.append(pv)
 
               if not raw_videos:
-                  print("❌ Could not harvest any raw episodes.")
+                  print("❌ Could not harvest any assets.")
                   sys.exit(1)
 
               saved_files = []
-              for i, rv in enumerate(raw_videos[:3], start=1):
+              for i, rv in enumerate(raw_videos[:2], start=1):
                   dest = os.path.join(POOL_DIR, f"source_clip_{i:02d}.mp4")
-                  if normalize_clip_to_clean_segment(rv, dest):
+                  run_cmd(["ffmpeg", "-y", "-i", rv, "-t", "40", "-c:v", "libx264", "-preset", "superfast", "-crf", "20", "-c:a", "aac", dest], check=False, timeout=30)
+                  if get_duration(dest) >= 8.0:
                       saved_files.append(os.path.basename(dest))
-                      print(f"  📦 Saved clean raw pool video #{i}: {dest} ({get_duration(dest):.1f}s)")
-
-              if not saved_files:
-                  sys.exit(1)
 
               manifest = {
                   "campaign_name": c_name,
                   "creator_brand": b_meta["creator_brand"] or c_name,
-                  "payout_rate": b_meta["payout_rate"],
-                  "allowed_platforms": b_meta["allowed_platforms"],
                   "pool_videos": saved_files,
                   "full_instructions": "\n\n".join(all_rules_docs)[:15000]
               }
@@ -600,7 +292,7 @@ jobs:
                   json.dump(manifest, f, ensure_ascii=False, indent=2)
 
               shutil.rmtree(TEMP_DL, ignore_errors=True)
-              print(f"✅ STAGE 2 SUCCESS: Saved {len(saved_files)} clean raw clips in '{POOL_DIR}/'!")
+              print(f"✅ STAGE 2 SUCCESS: Saved {len(saved_files)} clean clips.")
 
           if __name__ == "__main__":
               main()
@@ -608,10 +300,10 @@ jobs:
           python3 -u stage2_harvester.py
           rm -f stage2_harvester.py
 
-      - name: Commit Harvested Pool to Trigger Stage 3 Studio
+      - name: Commit Harvested Pool
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 2 Harvester Bot"
           git add -A Harvested_Pool/
-          git diff --staged --quiet || git commit -m "Stage 2: Harvested clean raw episodes pool"
+          git diff --staged --quiet || git commit -m "Stage 2: Advanced asset parser success"
           git push

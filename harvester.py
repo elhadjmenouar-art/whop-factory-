@@ -1,23 +1,26 @@
-import glob
-import json
 import os
 import re
-import shutil
-import subprocess
 import sys
 import time
+import glob
+import json
+import shutil
 import zipfile
-from urllib.parse import urlparse, urlunparse
-
-import gdown
+import subprocess
 import requests
+import gdown
+import cv2
+import numpy as np
+from urllib.parse import urlparse, urlunparse
 from playwright.sync_api import sync_playwright
 
 BRIEFS_DIR = "Daily_Briefs"
 POOL_DIR = "Harvested_Pool"
+OUTPUT_DIR = "Ready_To_Publish"
 TEMP_DL = "temp_stage2_dl"
 
 os.makedirs(POOL_DIR, exist_ok=True)
+os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(TEMP_DL, exist_ok=True)
 
 STRICT_BANNED_KEYWORDS = [
@@ -27,6 +30,22 @@ STRICT_BANNED_KEYWORDS = [
     "nudity", "nude", "naked", "strip", "sex", "erotic", "camgirl", "escort",
     "dating app", "tinder", "bumble", "hookup", "rencontre coquine"
 ]
+
+
+def purge_old_directories():
+    """تنظيف شامل للمجلدات من أي فيديوهات أو ملفات قديمة غير مرغوب فيها"""
+    print("🧹 [Auto-Cleaner] Purging old files from Harvested_Pool/ and temp folders...")
+    for folder in [POOL_DIR, TEMP_DL]:
+        if os.path.exists(folder):
+            for item in os.listdir(folder):
+                p = os.path.join(folder, item)
+                if os.path.isdir(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                elif item != ".gitkeep":
+                    try:
+                        os.remove(p)
+                    except Exception:
+                        pass
 
 
 def is_content_ethically_clean(text_to_check):
@@ -39,7 +58,7 @@ def is_content_ethically_clean(text_to_check):
     return True, ""
 
 
-def run_cmd(cmd, check=False, timeout=90):
+def run_cmd(cmd, check=False, timeout=95):
     try:
         return subprocess.run(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -91,9 +110,46 @@ def clean_and_normalize_url(raw_url):
     return u
 
 
+def has_burned_in_center_subtitles(video_path):
+    """
+    كاشف بصري ذكي (بأسلوب ReaVideo):
+    يفحص ما إذا كان الفيديو عمودياً أصلاً وعليه مربعات ترجمة مدمجة في المنتصف/الأسفل
+    لتجنب سحب الفيديوهات الممنتجة مسبقاً.
+    """
+    cap = cv2.VideoCapture(video_path)
+    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    if w <= 0 or h <= 0 or total_f < 30:
+        cap.release()
+        return False
+
+    # الفيديوهات الأفقية الخام (16:9) من الحلقات الكاملة أو الكاميرات نظيفة دائماً
+    if w > h:
+        cap.release()
+        return False
+
+    # إذا كان الفيديو عمودياً، نفحص وجود حواف نصوص حادة ومربعات ملونة في منطقة الترجمة
+    high_contrast_hits = 0
+    sample_frames = [int(total_f * 0.2), int(total_f * 0.4), int(total_f * 0.6), int(total_f * 0.8)]
+    for sf in sample_frames:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, sf)
+        ret, frame = cap.read()
+        if ret and frame is not None:
+            roi = frame[int(h * 0.45):int(h * 0.78), int(w * 0.12):int(w * 0.88)]
+            hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+            # كشف المربعات الملونة الصارخة (مثل الأزرق أو الأصفر المدمج في Shorts)
+            sat_mask = (hsv[:, :, 1] > 165) & (hsv[:, :, 2] > 150)
+            sat_ratio = float(np.mean(sat_mask))
+            if sat_ratio > 0.045:
+                high_contrast_hits += 1
+    cap.release()
+    return high_contrast_hits >= 2
+
+
 def score_direct_video_candidate(u, context_text="", instructions_keywords=None):
     low = u.lower()
-    if "/shorts/" in low:
+    if "/shorts/" in low or "tiktok.com/" in low or "instagram.com/reel" in low:
         return -100
     if any(skip in low for skip in [
         "schemas.openxmlformats", "w3.org", "microsoft.com", "google.com/policies",
@@ -109,15 +165,55 @@ def score_direct_video_candidate(u, context_text="", instructions_keywords=None)
         base_score = 100
     elif any(ext in low for ext in [".mp4", ".mov", ".webm", "dropbox.com/s/", "streamable.com/", "vimeo.com/"]):
         base_score = 96
-    elif "youtube.com/watch?v=" in low or "youtu.be/" in low:
-        base_score = 90
+    elif "youtube.com/watch?v=" in low or "youtu.be/" in low or "youtube.com/live/" in low:
+        base_score = 92
 
     if base_score > 0 and context_text and instructions_keywords:
         ctx_low = context_text.lower()
         matches = sum(1 for kw in instructions_keywords if kw in ctx_low)
-        base_score += min(18, matches * 3)
+        base_score += min(20, matches * 4)
 
     return base_score
+
+
+def extract_campaign_rules_schema(full_text, campaign_name, creator_brand):
+    """استخراج شروط صاحب الحملة الإجبارية (المنشن، الهاشتاغات، اللغة، الكلمات المفتاحية)"""
+    low = full_text.lower()
+    is_fr = any(w in low for w in ["français", "french", "martingale", "investissement", "épisode", "vidéo"])
+    language = "fr" if is_fr else "en"
+
+    mentions = list(dict.fromkeys(re.findall(r"@[a-zA-Z0-9_.-]{3,30}", full_text)))
+    hashtags = list(dict.fromkeys(re.findall(r"#[a-zA-Z0-9_éèêàùç]{2,30}", full_text)))
+
+    if not mentions and creator_brand:
+        clean_b = re.sub(r"[^a-zA-Z0-9]", "", creator_brand).lower()
+        if clean_b:
+            mentions = [f"@{clean_b}"]
+
+    if not hashtags:
+        if language == "fr":
+            hashtags = ["#investissement", "#finance", "#business", "#podcast", "#entrepreneur"]
+        else:
+            hashtags = ["#investing", "#finance", "#business", "#podcast", "#wealth"]
+
+    stopwords = {
+        "https", "drive", "google", "document", "folders", "youtube", "watch", "shorts",
+        "video", "videos", "channel", "please", "must", "avec", "dans", "pour", "cette", "votre"
+    }
+    words = re.findall(r"\b[a-zA-Zéèêàùç]{5,18}\b", low)
+    keywords = []
+    for w in words:
+        if w not in stopwords and w not in keywords:
+            keywords.append(w)
+            if len(keywords) >= 40:
+                break
+
+    return {
+        "language": language,
+        "required_mentions": mentions[:5],
+        "required_hashtags": hashtags[:8],
+        "topic_keywords": keywords
+    }
 
 
 def parse_brief_file(filepath):
@@ -266,7 +362,7 @@ def download_gdrive_file_with_gdown(file_id, file_name, target_dir):
         if dl_res and os.path.exists(out_path):
             if is_doc_file and os.path.getsize(out_path) > 40:
                 return out_path
-            if not is_doc_file and get_duration(out_path) >= 8.0:
+            if not is_doc_file and get_duration(out_path) >= 10.0:
                 return out_path
     except Exception as e_gd:
         print(f"   -> gdown note for {file_id}: {e_gd}")
@@ -289,7 +385,7 @@ def download_gdrive_file_with_gdown(file_id, file_name, target_dir):
                             f.write(chunk)
                 if is_doc_file and os.path.exists(out_path) and os.path.getsize(out_path) > 40:
                     return out_path
-                if not is_doc_file and get_duration(out_path) >= 8.0:
+                if not is_doc_file and get_duration(out_path) >= 10.0:
                     return out_path
         except Exception:
             pass
@@ -355,9 +451,12 @@ def harvest_gdrive_folder_via_playwright(folder_url, gdrive_dir, instructions_ke
             if len(videos_out) < 3:
                 print(f"   ⬇️ Downloading raw studio Drive video via gdown: '{label}' (ID: {fid})...")
                 p_v = download_gdrive_file_with_gdown(fid, label, gdrive_dir)
-                if p_v and get_duration(p_v) >= 8.0:
-                    videos_out.append(p_v)
-                    print(f"   ✅ Downloaded raw Drive video: '{label}' ({get_duration(p_v):.1f}s)!")
+                if p_v and get_duration(p_v) >= 12.0:
+                    if not has_burned_in_center_subtitles(p_v):
+                        videos_out.append(p_v)
+                        print(f"   ✅ Downloaded CLEAN raw Drive video: '{label}' ({get_duration(p_v):.1f}s)!")
+                    else:
+                        print(f"   ⚠️ Skipped '{label}' because burned-in subtitles were detected.")
 
         elif item.get("is_folder"):
             sub_u = f"https://drive.google.com/drive/folders/{fid}"
@@ -394,19 +493,66 @@ def expand_youtube_channel_into_long_episodes(channel_url):
         r = requests.get(clean_channel_base + "/videos", headers=headers, proxies=px_dict, timeout=12)
         if r.status_code == 200:
             v_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', r.text)))
-            for vid in v_ids[:4]:
+            for vid in v_ids[:5]:
                 discovered_eps.append(f"https://www.youtube.com/watch?v={vid}")
     except Exception:
         pass
     return discovered_eps
 
 
-def download_raw_youtube_episode_complete(video_url, dl_dir):
-    m = re.search(r"(?:v=|youtu\.be/|/embed/)([a-zA-Z0-9_-]{11})", video_url)
+def find_best_timestamp_from_youtube_transcript(vid_id, topic_keywords):
+    """
+    بأسلوب youtube-agent-skill:
+    يسحب نص الحلقة من يوتيوب قبل تحميلها ليجد أفضل دقيقة تتحدث عن صلب موضوع الحملة!
+    """
+    canonical_url = f"https://www.youtube.com/watch?v={vid_id}"
+    proxy_opt = ["--proxy", WARP_PROXY_URL] if WARP_PROXY_URL else []
+    sub_prefix = os.path.join(TEMP_DL, f"sub_{vid_id}")
+    cmd = [
+        "yt-dlp", "--skip-download", "--write-auto-sub", "--write-sub",
+        "--sub-langs", "fr.*,en.*", "--sub-format", "json3",
+        "-o", sub_prefix,
+        "--extractor-args", "youtube:player_client=ios,android_vr;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
+    ] + proxy_opt + [canonical_url]
+    run_cmd(cmd, check=False, timeout=25)
+
+    json3_files = glob.glob(f"{sub_prefix}*.json3")
+    if not json3_files:
+        return 75.0
+
+    try:
+        with open(json3_files[0], "r", encoding="utf-8", errors="ignore") as f:
+            data = json.load(f)
+        events = data.get("events", [])
+        best_sec = 75.0
+        best_score = -1
+        for ev in events:
+            t_start = float(ev.get("tStartMs", 0)) / 1000.0
+            if t_start < 45.0 or t_start > 2400.0:
+                continue
+            segs = ev.get("segs", [])
+            txt = " ".join(s.get("utf8", "") for s in segs).lower()
+            if len(txt) < 15:
+                continue
+            score = sum(3 for kw in (topic_keywords or []) if kw in txt)
+            if any(num in txt for num in ["%", "$", "€", "milliard", "million", "secret", "conseil", "invest"]):
+                score += 5
+            if score > best_score:
+                best_score = score
+                best_sec = t_start
+        print(f"   🎯 [YouTube Transcript Router] Matched optimal campaign timestamp at {best_sec:.1f}s!")
+        return best_sec
+    except Exception:
+        return 75.0
+
+
+def download_raw_youtube_episode_complete(video_url, dl_dir, topic_keywords=None):
+    m = re.search(r"(?:v=|youtu\.be/|/embed/|/live/)([a-zA-Z0-9_-]{11})", video_url)
     if not m:
-        return None
+        return None, 75.0
     vid_id = m.group(1)
     canonical_url = f"https://www.youtube.com/watch?v={vid_id}"
+    best_start_sec = find_best_timestamp_from_youtube_transcript(vid_id, topic_keywords)
     proxy_opt = ["--proxy", WARP_PROXY_URL] if WARP_PROXY_URL else []
 
     for prof_name, ext_args in [
@@ -424,16 +570,33 @@ def download_raw_youtube_episode_complete(video_url, dl_dir):
 
         run_cmd(cmd, check=False, timeout=95)
         if get_duration(out_y) >= 15.0:
-            print(f"   ✅ [YouTube Raw Harvester ({prof_name})] Downloaded episode ({get_duration(out_y):.1f}s)!")
-            return out_y
+            if not has_burned_in_center_subtitles(out_y):
+                print(f"   ✅ [YouTube Raw Harvester ({prof_name})] Downloaded clean episode ({get_duration(out_y):.1f}s)!")
+                return out_y, best_start_sec
+    return None, 75.0
+
+
+def download_direct_http_video(url, dl_dir):
+    out_p = os.path.join(dl_dir, f"direct_{int(time.time())}.mp4")
+    try:
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=30)
+        if r.status_code == 200:
+            with open(out_p, "wb") as f:
+                for chunk in r.iter_content(chunk_size=524288):
+                    if chunk:
+                        f.write(chunk)
+            if get_duration(out_p) >= 12.0 and not has_burned_in_center_subtitles(out_p):
+                return out_p
+    except Exception:
+        pass
     return None
 
 
-def normalize_clip_to_clean_segment(raw_path, dest_path, preferred_start=60.0, max_len=42.0):
+def normalize_clip_to_clean_segment(raw_path, dest_path, preferred_start=60.0, max_len=40.0):
     dur = get_duration(raw_path)
     if dur < 12.0:
         return False
-    st = preferred_start if dur > (preferred_start + 35.0) else (25.0 if dur > 65.0 else 0.0)
+    st = preferred_start if dur > (preferred_start + 32.0) else (25.0 if dur > 65.0 else 0.0)
     clip_d = min(max_len, max(15.0, dur - st - 0.5))
     run_cmd([
         "ffmpeg", "-y", "-ss", f"{st:.2f}", "-i", raw_path, "-t", f"{clip_d:.2f}",
@@ -445,6 +608,8 @@ def normalize_clip_to_clean_segment(raw_path, dest_path, preferred_start=60.0, m
 
 
 def main():
+    purge_old_directories()
+
     briefs = find_target_briefs_to_process()
     if not briefs:
         print("No populated campaign brief found.")
@@ -457,17 +622,10 @@ def main():
         print(f"🚫 [Ethical Filter] Rejected: {bad_w}")
         sys.exit(1)
 
-    for old_f in os.listdir(POOL_DIR):
-        full_old = os.path.join(POOL_DIR, old_f)
-        if os.path.isdir(full_old):
-            shutil.rmtree(full_old, ignore_errors=True)
-        else:
-            os.remove(full_old)
-
     all_rules_docs = [b_meta["user_pasted_content"]]
     urls_to_process = list(b_meta["extracted_urls"])
     excel_and_channel_candidates = []
-    raw_videos = []
+    raw_videos_with_start = []
 
     idx_u = 0
     while idx_u < len(urls_to_process) and idx_u < 25:
@@ -491,8 +649,9 @@ def main():
                     if cu not in urls_to_process:
                         urls_to_process.append(cu)
 
-    full_docs_so_far = "\n".join(all_rules_docs).lower()
-    instructions_keywords = list(dict.fromkeys(re.findall(r"\b[a-zA-Zéèêàùç]{5,18}\b", full_docs_so_far)))[:40]
+    full_docs_text = "\n\n".join(all_rules_docs)
+    rules_schema = extract_campaign_rules_schema(full_docs_text, c_name, b_meta["creator_brand"])
+    instructions_keywords = rules_schema["topic_keywords"]
 
     processed_drive_ids = set()
     for u in list(urls_to_process):
@@ -504,13 +663,14 @@ def main():
                 continue
             processed_drive_ids.add(d_key)
             v_l, t_l, c_l = harvest_gdrive_folder_via_playwright(u, TEMP_DL, instructions_keywords)
-            raw_videos.extend(v_l)
+            for vp in v_l:
+                raw_videos_with_start.append((vp, 60.0))
             all_rules_docs.extend(t_l)
             for cu in c_l:
                 if cu not in excel_and_channel_candidates:
                     excel_and_channel_candidates.append(cu)
 
-    if len(raw_videos) < 2:
+    if len(raw_videos_with_start) < 2:
         for u in list(urls_to_process):
             if "youtube.com" in u.lower() and any(p in u.lower() for p in ["/@", "/channel/", "/c/", "/user/"]):
                 for ep_u in expand_youtube_channel_into_long_episodes(u):
@@ -518,33 +678,39 @@ def main():
                         excel_and_channel_candidates.append(ep_u)
 
         valid_candidates = []
-        for u in excel_and_channel_candidates + urls_to_process:
+        # نعطي الأولوية للروابط المباشرة التي وضعها المستخدم في ملف الحملة، ثم روابط الإكسل والقناة
+        for u in urls_to_process + excel_and_channel_candidates:
             if score_direct_video_candidate(u, "", instructions_keywords) >= 85 and u not in valid_candidates:
                 valid_candidates.append(u)
 
         valid_candidates.sort(key=lambda x: score_direct_video_candidate(x, "", instructions_keywords), reverse=True)
-        for cand in valid_candidates[:4]:
-            if len(raw_videos) >= 2:
+        for cand in valid_candidates[:5]:
+            if len(raw_videos_with_start) >= 2:
                 break
-            if "drive.google.com/file/d/" in cand.lower():
+            c_low = cand.lower()
+            if "drive.google.com/file/d/" in c_low or "drive.google.com/open?id=" in c_low:
                 m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", cand)
                 if m_fid:
-                    pv = download_gdrive_file_with_gdown(m_fid.group(1), f"raw_drive_{len(raw_videos)}.mp4", TEMP_DL)
-                    if pv and get_duration(pv) >= 12.0:
-                        raw_videos.append(pv)
-            elif "youtube.com" in cand.lower() or "youtu.be" in cand.lower():
-                pv = download_raw_youtube_episode_complete(cand, TEMP_DL)
+                    pv = download_gdrive_file_with_gdown(m_fid.group(1), f"raw_drive_{len(raw_videos_with_start)}.mp4", TEMP_DL)
+                    if pv and get_duration(pv) >= 12.0 and not has_burned_in_center_subtitles(pv):
+                        raw_videos_with_start.append((pv, 60.0))
+            elif "youtube.com" in c_low or "youtu.be" in c_low:
+                pv, best_st = download_raw_youtube_episode_complete(cand, TEMP_DL, instructions_keywords)
                 if pv and get_duration(pv) >= 12.0:
-                    raw_videos.append(pv)
+                    raw_videos_with_start.append((pv, best_st))
+            elif any(ext in c_low for ext in [".mp4", ".mov", ".webm"]):
+                pv = download_direct_http_video(cand, TEMP_DL)
+                if pv:
+                    raw_videos_with_start.append((pv, 30.0))
 
-    if not raw_videos:
-        print("❌ Could not harvest any raw assets.")
+    if not raw_videos_with_start:
+        print("❌ Could not harvest any clean raw assets without burned-in subtitles.")
         sys.exit(1)
 
     saved_files = []
-    for i, rv in enumerate(raw_videos[:3], start=1):
+    for i, (rv, st_sec) in enumerate(raw_videos_with_start[:3], start=1):
         dest = os.path.join(POOL_DIR, f"source_clip_{i:02d}.mp4")
-        slice_start = 60.0 + ((i - 1) * 40.0)
+        slice_start = st_sec + ((i - 1) * 35.0)
         if normalize_clip_to_clean_segment(rv, dest, preferred_start=slice_start):
             saved_files.append(os.path.basename(dest))
             print(f"📦 Saved clean raw pool video #{i}: {dest} ({get_duration(dest):.1f}s)")
@@ -558,13 +724,14 @@ def main():
         "payout_rate": b_meta["payout_rate"],
         "allowed_platforms": b_meta["allowed_platforms"],
         "pool_videos": saved_files,
+        "rules_schema": rules_schema,
         "full_instructions": "\n\n".join(all_rules_docs)[:15000]
     }
     with open(os.path.join(POOL_DIR, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
     shutil.rmtree(TEMP_DL, ignore_errors=True)
-    print(f"✅ STAGE 2 SUCCESS: Saved {len(saved_files)} clean raw clips in '{POOL_DIR}/'!")
+    print(f"✅ STAGE 2 SUCCESS: Cleaned old pool & saved {len(saved_files)} fresh raw clips in '{POOL_DIR}/'!")
 
 
 if __name__ == "__main__":

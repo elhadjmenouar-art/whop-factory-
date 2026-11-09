@@ -1,16 +1,17 @@
+import glob
+import html
+import json
 import os
 import re
-import sys
-import glob
-import json
-import wave
-import html
 import shutil
 import subprocess
-import requests
+import sys
+import wave
+from datetime import UTC, datetime
+
 import cv2
 import numpy as np
-from datetime import datetime, timezone
+import requests
 from faster_whisper import WhisperModel
 from playwright.sync_api import sync_playwright
 
@@ -419,7 +420,7 @@ def main():
     build_opusclip_active_word_ass(words_timed, ass_p)
 
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_").lower()[:28]
-    base_out = f"Ready_{slug}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')}"
+    base_out = f"Ready_{slug}_{datetime.now(UTC).strftime('%Y%m%d_%H%M')}"
     final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
     promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 

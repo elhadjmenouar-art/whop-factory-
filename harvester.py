@@ -1,15 +1,16 @@
-import os
-import re
-import sys
-import time
 import glob
 import json
+import os
+import re
 import shutil
-import zipfile
 import subprocess
-import requests
-import gdown
+import sys
+import time
+import zipfile
 from urllib.parse import urlparse, urlunparse
+
+import gdown
+import requests
 from playwright.sync_api import sync_playwright
 
 BRIEFS_DIR = "Daily_Briefs"

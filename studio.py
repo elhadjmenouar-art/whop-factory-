@@ -1,17 +1,17 @@
-import glob
-import html
-import json
 import os
 import re
+import sys
+import glob
+import json
+import wave
+import html
 import shutil
 import subprocess
-import sys
-import wave
-from datetime import UTC, datetime
-
+import urllib.parse
+import requests
 import cv2
 import numpy as np
-import requests
+from datetime import datetime, timezone
 from faster_whisper import WhisperModel
 from playwright.sync_api import sync_playwright
 
@@ -30,6 +30,35 @@ STRICT_BANNED_KEYWORDS = [
     "nudity", "nude", "naked", "strip", "sex", "erotic", "camgirl", "escort",
     "dating app", "tinder", "bumble", "hookup", "rencontre coquine"
 ]
+
+# قاموس تصحيح سياقي للكلمات المالية والتقنية التي يخطئ Whisper في سماعها بالفرنسية
+CONTEXTUAL_FRENCH_CORRECTIONS = {
+    "CAHIMENT": "CAÏMANS",
+    "CAÏMAN": "CAÏMANS",
+    "CAYMAN": "CAÏMANS",
+    "SPACE X": "SPACEX",
+    "STAR LINK": "STARLINK",
+    "I P O": "IPO",
+    "S P V": "SPV",
+    "BLACK ROCK": "BLACKROCK",
+    "BIT COIN": "BITCOIN"
+}
+
+
+def purge_previous_outputs():
+    """حذف كل الفيديوهات وملفات الوصف القديمة من Ready_To_Publish ليظهر فقط الإنتاج الجديد النظيف"""
+    print("🧹 [Studio Auto-Cleaner] Removing old outputs from Ready_To_Publish/...")
+    for folder in [OUTPUT_DIR, WORK_DIR]:
+        if os.path.exists(folder):
+            for item in os.listdir(folder):
+                p = os.path.join(folder, item)
+                if os.path.isdir(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                elif item != ".gitkeep":
+                    try:
+                        os.remove(p)
+                    except Exception:
+                        pass
 
 
 def is_content_ethically_clean(text_to_check):
@@ -80,13 +109,6 @@ def get_video_dimensions(file_path):
 
 
 def verify_video_not_frozen_qa_gate(video_path):
-    """
-    بوابة الفحص البصري التلقائي (Automated Video QA Gate):
-    تتحقق من أن الفيديو:
-    1. مدته بين 15 و 45 ثانية.
-    2. أبعاده 1080x1920.
-    3. صورته تتحرك فعلياً وليست متجمدة!
-    """
     dur = get_duration(video_path)
     if dur < 14.0 or dur > 48.0:
         print(f"❌ [QA Gate Failed] Invalid duration: {dur:.1f}s")
@@ -109,7 +131,6 @@ def verify_video_not_frozen_qa_gate(video_path):
         cap.set(cv2.CAP_PROP_POS_FRAMES, sp)
         ret, frm = cap.read()
         if ret and frm is not None:
-            # نفحص منطقة منتصف الفيديو (بعيداً عن شريط التقدم والترجمة)
             crop_center = cv2.cvtColor(frm[400:1200, 150:930], cv2.COLOR_BGR2GRAY)
             frames.append(crop_center)
     cap.release()
@@ -131,21 +152,51 @@ def load_wav_as_float32(wav_path):
         return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def strip_emojis_and_clean(text):
+def clean_and_fix_french_apostrophes(text):
     if not text:
         return ""
     cleaned = re.sub(r"[\U0001F1E0-\U0001FAFF\u2600-\u27BF\uFE0F]", " ", str(text))
     cleaned = re.sub(r"[★☆✔✅❌🔥🚨💰⏰🟪⬛🟥📌📝🏷️🔗🌐🏆🔍⭐📋]", " ", cleaned)
-    # الحفاظ على الفاصلة الفرنسية متصلة بالحرف (مثل L'IPO, D'UNE, N'AURONT)
-    cleaned = re.sub(r"\b([A-Za-z])\s*'\s*", r"\1'", cleaned)
+    cleaned = cleaned.replace("’", "'").replace("‘", "'")
+    # وصل حروف الجر الفرنسية بالفاصلة العلوية دون مسافات مقطوعة
+    cleaned = re.sub(r"\b([CDJLMNQRSTVcdjlmnqrstv]|QU|Qu|qu|JUSQU|Jusqu|PUISQU|Puisqu)\s*'\s*", r"\1'", cleaned)
+    for wrong_w, right_w in CONTEXTUAL_FRENCH_CORRECTIONS.items():
+        cleaned = re.sub(r"\b" + re.escape(wrong_w) + r"\b", right_w, cleaned, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def evaluate_pool_and_select_best_window(video_paths, instructions_text, whisper_model):
+def merge_apostrophe_tokens_in_word_list(raw_words):
+    """
+    حل جذري لمشكلة انقطاع الفاصلة الفرنسية (مثل D 'ENVOYER أو DANS L):
+    يدمج أي حرف ينتهي بفاصلة أو يتبعه فاصلة مع الكلمة التي تليه في كائن زمني واحد!
+    """
+    merged = []
+    for item in raw_words:
+        tok = item["word"]
+        if not tok:
+            continue
+        if merged and (
+            tok.startswith(("'", ",", ".", "%", "!", "?", ":", ";", "$", "€"))
+            or merged[-1]["word"].endswith(("'", "$", "#"))
+            or re.match(r"^(?:[CDJLMNQRSTV]|QU|PUISQU|LORSQU)'$", merged[-1]["word"])
+        ):
+            merged[-1]["word"] = clean_and_fix_french_apostrophes(merged[-1]["word"] + tok)
+            merged[-1]["end"] = item["end"]
+        elif merged and re.match(r"^(?:[CDJLMNQRSTV]|QU)$", merged[-1]["word"]) and tok.startswith("'"):
+            merged[-1]["word"] = clean_and_fix_french_apostrophes(merged[-1]["word"] + tok)
+            merged[-1]["end"] = item["end"]
+        else:
+            merged.append({"word": clean_and_fix_french_apostrophes(tok), "start": item["start"], "end": item["end"]})
+    return merged
+
+
+def evaluate_pool_and_select_best_window(video_paths, rules_schema, whisper_model):
     best_clip = None
     best_words = []
     best_transcript = ""
     best_score = -1
+    lang_code = rules_schema.get("language", "fr")
+    topic_kws = rules_schema.get("topic_keywords", [])
 
     for idx, vp in enumerate(video_paths, start=1):
         total_dur = get_duration(vp)
@@ -167,45 +218,42 @@ def evaluate_pool_and_select_best_window(video_paths, instructions_text, whisper
         if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 10000:
             try:
                 audio_np = load_wav_as_float32(wav_16k)
-                segments, _ = whisper_model.transcribe(audio_np, word_timestamps=True)
-                words_list = []
+                segments, _ = whisper_model.transcribe(
+                    audio_np, language=lang_code, word_timestamps=True,
+                    initial_prompt="Investissement, bourse, SpaceX, Starlink, IPO, SPV, actions, dividendes, patrimoine."
+                )
+                raw_words = []
                 txt_parts = []
                 for seg in segments:
                     if seg.text.strip():
-                        txt_parts.append(seg.text.strip())
+                        txt_parts.append(clean_and_fix_french_apostrophes(seg.text.strip()))
                     if seg.words:
                         for w in seg.words:
-                            raw_tok = strip_emojis_and_clean(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
-                            if not raw_tok:
-                                continue
-                            # دمج الكلمات التي تبدأ بفاصلة علوية أو علامة ترقيم مع الكلمة السابقة
-                            if words_list and (
-                                raw_tok.startswith(("'", ",", ".", "%", "!", "?", ":", ";"))
-                                or words_list[-1]["word"].endswith("'")
-                            ):
-                                words_list[-1]["word"] += raw_tok
-                                words_list[-1]["end"] = w.end
-                            else:
-                                words_list.append({"word": raw_tok, "start": w.start, "end": w.end})
+                            tok = clean_and_fix_french_apostrophes(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
+                            if tok:
+                                raw_words.append({"word": tok, "start": w.start, "end": w.end})
 
-                transcript_candidate = " ".join(txt_parts)
+                words_list = merge_apostrophe_tokens_in_word_list(raw_words)
+                transcript_candidate = clean_and_fix_french_apostrophes(" ".join(txt_parts))
                 clean_flag, _ = is_content_ethically_clean(transcript_candidate)
-                if not clean_flag:
+                if not clean_flag or len(words_list) < 10:
                     continue
 
+                # قص الفيديو عند نهاية جملة تامة (بين 18 و 32 ثانية) لكي لا ينقطع الكلام في آخر ثانية
                 sentence_end_sec = None
                 for w_item in reversed(words_list):
-                    if w_item["end"] >= 16.0 and w_item["word"].endswith((".", "!", "?")):
-                        sentence_end_sec = min(clip_len, w_item["end"] + 0.3)
+                    if 18.0 <= w_item["end"] <= 32.5 and w_item["word"].endswith((".", "!", "?")):
+                        sentence_end_sec = min(clip_len, w_item["end"] + 0.35)
                         break
-                if sentence_end_sec and sentence_end_sec < (clip_len - 0.5):
+                if sentence_end_sec and sentence_end_sec < (clip_len - 0.4):
                     trimmed_mp4 = os.path.join(WORK_DIR, f"eval_trim_{idx:02d}.mp4")
                     run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}", "-c", "copy", trimmed_mp4], check=False, timeout=20)
-                    if get_duration(trimmed_mp4) >= 15.0:
+                    if get_duration(trimmed_mp4) >= 16.0:
                         sub_mp4 = trimmed_mp4
                         words_list = [w for w in words_list if w["start"] <= sentence_end_sec]
 
-                cand_score = len(words_list)
+                kw_hits = sum(4 for kw in topic_kws if kw in transcript_candidate.lower())
+                cand_score = len(words_list) + kw_hits
                 if cand_score > best_score:
                     best_score = cand_score
                     best_clip = sub_mp4
@@ -246,23 +294,17 @@ def detect_speaker_2d_face_center(video_path):
 
 
 def build_continuous_full_screen_vertical_track(source_clip, target_duration):
-    """
-    معالجة الفيديو بفلتر FFmpeg واحد متصل (Continuous Single-Pass Filter) بدون تقطيعه لملفات seg
-    مما يستحيل معه حدوث تجميد للصورة، مع ملء الشاشة العمودية بالكامل (1080x1920) وتمركز ذكي حول الوجه!
-    """
     src_w, src_h = get_video_dimensions(source_clip)
-    face_x, face_y = detect_speaker_2d_face_center(source_clip)
+    face_x, _ = detect_speaker_2d_face_center(source_clip)
     safe_dur = min(target_duration, max(14.0, get_duration(source_clip) - 0.1))
 
     aspect = float(src_w) / float(max(1, src_h))
     if aspect >= 1.0:
-        # فيديو أفقي (16:9) -> نكبر الارتفاع إلى 1920 ونقتطع 1080 حول مركز وجه المتحدث لملء الشاشة العمودية بالكامل
         scaled_w = max(1080, int(round(1920 * aspect)))
         scaled_w += (scaled_w % 2)
         crop_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
         vf = f"scale={scaled_w}:1920,crop=1080:1920:{crop_x}:0,fps=30,format=yuv420p"
     else:
-        # فيديو عمودي -> ملء الشاشة مباشرة 1080x1920
         vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p"
 
     framed_visual = os.path.join(WORK_DIR, "continuous_vertical_hd.mp4")
@@ -275,7 +317,11 @@ def build_continuous_full_screen_vertical_track(source_clip, target_duration):
     return framed_visual, safe_dur
 
 
-def call_llm_brain(prompt_text):
+def call_llm_brain_multi_provider(prompt_text):
+    """
+    يتصل بـ GitHub Models أولاً، وإذا رفض التوكن يتصل فوراً بـ Pollinations OpenAI API المجاني (بدون توكن)
+    لضمان توليد العنوان والوصف والهاشتاغات بنسبة 100%!
+    """
     gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
     if gh_token:
         for ep, m_id in [
@@ -295,43 +341,110 @@ def call_llm_brain(prompt_text):
                     return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
             except Exception:
                 pass
+
+    # البديل المجاني المفتوح (Pollinations AI Text API - لا يحتاج أي مفتاح)
+    try:
+        r_pol = requests.post(
+            "https://text.pollinations.ai/openai",
+            headers={"Content-Type": "application/json"},
+            json={
+                "model": "openai",
+                "messages": [{"role": "user", "content": prompt_text}],
+                "temperature": 0.3
+            },
+            timeout=20
+        )
+        if r_pol.status_code == 200:
+            txt = r_pol.json()["choices"][0]["message"]["content"]
+            cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
+            return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
+    except Exception:
+        pass
     return {}
+
+
+def build_smart_complete_hook_from_transcript(transcript_text, creator_brand, lang="fr"):
+    """توليد عنوان Hook كامل ومفهوم (غير مقطوع عند حرف جر) في حال الحاجة"""
+    sentences = [s.strip() for s in re.split(r"[.!?]+", transcript_text) if len(s.strip()) > 12]
+    for s in sentences:
+        words = s.split()
+        if 4 <= len(words) <= 7:
+            return clean_and_fix_french_apostrophes(" ".join(words)).upper()
+    if lang == "fr":
+        return f"LA VÉRITÉ SUR {creator_brand.upper()[:18]}"
+    return f"THE TRUTH ABOUT {creator_brand.upper()[:18]}"
 
 
 def generate_compliant_campaign_packaging(manifest, transcript_text):
     c_name = manifest["campaign_name"]
     creator = manifest["creator_brand"] or c_name
-    full_instructions = manifest.get("full_instructions", "")
-    is_french = any(w in full_instructions.lower() for w in ["french", "français", "martingale"])
-    lang_rule = "FRENCH (Français)" if is_french else "ENGLISH"
+    rules = manifest.get("rules_schema", {})
+    lang = rules.get("language", "fr")
+    mentions_str = " ".join(rules.get("required_mentions", [f"@{re.sub(r'[^a-zA-Z0-9]', '', creator).lower()}"]))
+    hashtags_str = " ".join(rules.get("required_hashtags", ["#podcast", "#finance", "#investissement", "#business", "#viral"]))
+    lang_name = "FRENCH (Français)" if lang == "fr" else "ENGLISH"
 
-    prompt = f"""Create viral metadata for '{c_name}' by '{creator}' in {lang_rule} based strictly on this transcript:
-    Transcript: {transcript_text[:1000]}
-    Return ONLY valid JSON:
-    {{
-      "hook_headline": "POWERFUL 4-6 WORD HOOK FROM THE TRANSCRIPT IN {lang_rule}",
-      "creator_pill": "{creator.upper()[:22]}",
-      "youtube_title": "Viral title in {lang_rule}",
-      "youtube_description": "Description in {lang_rule}",
-      "tiktok_caption": "Caption in {lang_rule} #podcast #finance",
-      "instagram_caption": "Caption in {lang_rule} #podcast #finance"
-    }}"""
-    ai_plan = call_llm_brain(prompt) or {}
-    if not ai_plan.get("hook_headline"):
-        # استخراج أول 5 كلمات قوية من النص الحقيقي كعنوان بدلاً من الجملة العامة
-        first_words = " ".join(transcript_text.split()[:5]).upper()
-        ai_plan["hook_headline"] = first_words if len(first_words) > 8 else f"LE SECRET DE {creator.upper()}"
-    ai_plan["creator_pill"] = f"{creator.upper()[:22]}"
-    return ai_plan
+    prompt = f"""You are a viral social media manager for campaign '{c_name}' by '{creator}'.
+Language required: {lang_name}.
+Required Mentions: {mentions_str}
+Required Hashtags: {hashtags_str}
+Clip Transcript: "{transcript_text[:1200]}"
+
+Return ONLY valid JSON with these exact keys:
+{{
+  "hook_headline": "COMPLETE 4 TO 6 WORD VIRAL HEADLINE IN {lang_name} (NEVER END WITH A PREPOSITION LIKE 'DANS LE' OR 'DE LA')",
+  "creator_pill": "{creator.upper()[:22]}",
+  "youtube_title": "Viral Shorts Title in {lang_name} {hashtags_str[:35]}",
+  "tiktok_caption": "Engaging 2-sentence summary of the clip in {lang_name} + {mentions_str} + {hashtags_str}",
+  "instagram_caption": "Engaging 2-sentence summary of the clip in {lang_name} + {mentions_str} + {hashtags_str}",
+  "youtube_description": "Full description of the episode clip in {lang_name} + {mentions_str} + {hashtags_str}"
+}}"""
+
+    ai_plan = call_llm_brain_multi_provider(prompt) or {}
+    hook = clean_and_fix_french_apostrophes(ai_plan.get("hook_headline", "")).upper()
+
+    # منع أي عنوان ينتهي بكلمات ناقصة مثل DANS LE أو DE LA أو SUR LE
+    bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " SUR LE", " SUR LA", " AVEC", " POUR", " QU'ON")
+    if not hook or len(hook) < 8 or any(hook.endswith(be) for be in bad_endings):
+        hook = build_smart_complete_hook_from_transcript(transcript_text, creator, lang)
+
+    summary_sentence = clean_and_fix_french_apostrophes(transcript_text[:180]).strip()
+    if lang == "fr":
+        default_caption = (
+            f"💡 Extrait exclusif de {creator} ({c_name}) : « {summary_sentence}... »\n\n"
+            f"👇 Qu'en pensez-vous ? Dites-le nous en commentaire !\n"
+            f"📲 Crédit : {mentions_str}\n"
+            f"{hashtags_str} #shorts #reels #tiktokfrance"
+        )
+        default_title = f"{hook} | {creator} #shorts"
+    else:
+        default_caption = (
+            f"💡 Exclusive insight from {creator} ({c_name}): \"{summary_sentence}...\"\n\n"
+            f"👇 What are your thoughts? Drop a comment below!\n"
+            f"📲 Credit: {mentions_str}\n"
+            f"{hashtags_str} #shorts #reels #viral"
+        )
+        default_title = f"{hook} | {creator} #shorts"
+
+    return {
+        "hook_headline": hook,
+        "creator_pill": f"{creator.upper()[:22]}",
+        "youtube_title": ai_plan.get("youtube_title") or default_title,
+        "tiktok_caption": ai_plan.get("tiktok_caption") or default_caption,
+        "instagram_caption": ai_plan.get("instagram_caption") or default_caption,
+        "youtube_description": ai_plan.get("youtube_description") or default_caption,
+        "mentions_str": mentions_str,
+        "hashtags_str": hashtags_str
+    }
 
 
 def render_themed_html5_overlay(hook_headline, creator_pill):
     overlay_png = os.path.join(WORK_DIR, "overlay.png")
     html_code = f"""<!DOCTYPE html><html><head><style>
     body {{ width: 1080px; height: 1920px; background: transparent; font-family: 'Liberation Sans', sans-serif; overflow: hidden; }}
-    .box {{ position: absolute; top: 70px; left: 42px; right: 42px; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
+    .box {{ position: absolute; top: 72px; left: 42px; right: 42px; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
     .badge {{ background: rgba(10, 20, 32, 0.92); border: 2.5px solid #00E5FF; color: #00E5FF; padding: 7px 26px; border-radius: 50px; font-size: 24px; font-weight: 900; }}
-    .card {{ background: rgba(255, 255, 255, 0.97); color: #070B12; padding: 18px 36px; border-radius: 24px; font-size: 38px; font-weight: 900; text-align: center; border: 3.5px solid #00E5FF; max-width: 980px; }}
+    .card {{ background: rgba(255, 255, 255, 0.97); color: #070B12; padding: 18px 36px; border-radius: 24px; font-size: 38px; font-weight: 900; text-align: center; border: 3.5px solid #00E5FF; max-width: 980px; line-height: 1.25; }}
     </style></head><body><div class="box"><div class="badge">★ {html.escape(creator_pill)}</div><div class="card">{html.escape(hook_headline)}</div></div></body></html>"""
     hp = os.path.join(WORK_DIR, "ov.html")
     with open(hp, "w", encoding="utf-8") as f:
@@ -356,17 +469,21 @@ def format_ass_time(seconds):
 
 
 def build_opusclip_active_word_ass(words, ass_path):
+    """
+    وضع الترجمة في منطقة آمنة ومثالية (MarginV=430) بحيث لا تتصادم مع أي شريط سفلي
+    ومع دمج كامل للفواصل الفرنسية.
+    """
     active_col = "&H00FFFF00&"
     header_lines = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: OpusPop,Liberation Sans,70,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,9,4,2,70,70,340,1", "",
+        "Style: OpusPop,Liberation Sans,70,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,9,4,2,70,70,430,1", "",
         "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
     ]
     chunks, cur_chunk, cur_chars = [], [], 0
     for w in words:
         w_len = len(w["word"])
-        if cur_chunk and (cur_chars + 1 + w_len > 16 or len(cur_chunk) >= 3):
+        if cur_chunk and (cur_chars + 1 + w_len > 17 or len(cur_chunk) >= 3):
             chunks.append(cur_chunk)
             cur_chunk, cur_chars = [w], w_len
         else:
@@ -386,7 +503,43 @@ def build_opusclip_active_word_ass(words, ass_path):
         f.write("\n".join(header_lines + events) + "\n")
 
 
+def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str):
+    c_name = manifest["campaign_name"]
+    creator = manifest["creator_brand"] or c_name
+    kit_content = f"""================================================================================
+💰 READY-TO-PUBLISH CAMPAIGN SUBMISSION KIT ({BRAND_HANDLE})
+================================================================================
+📌 CAMPAIGN NAME   : {c_name}
+👤 CREATOR / BRAND : {creator}
+⏱️ VIDEO DURATION  : {final_dur:.1f}s (1080x1920 Full-Screen HD - Zero Double Subtitles)
+🎯 HOOK HEADLINE   : {ai_plan['hook_headline']}
+🏷️ REQUIRED TAGS   : {ai_plan['mentions_str']} {ai_plan['hashtags_str']}
+================================================================================
+
+▶️ 1. YOUTUBE SHORTS TITLE (COPY & PASTE):
+{ai_plan['youtube_title']}
+
+▶️ 2. TIKTOK CAPTION & HASHTAGS (COPY & PASTE):
+{ai_plan['tiktok_caption']}
+
+▶️ 3. INSTAGRAM REELS CAPTION & HASHTAGS (COPY & PASTE):
+{ai_plan['instagram_caption']}
+
+▶️ 4. YOUTUBE SHORTS DESCRIPTION (COPY & PASTE):
+{ai_plan['youtube_description']}
+
+================================================================================
+📝 VERIFIED TRANSCRIPT SUMMARY:
+{transcript_str}
+================================================================================
+"""
+    with open(promo_txt, "w", encoding="utf-8") as f:
+        f.write(kit_content)
+
+
 def main():
+    purge_previous_outputs()
+
     manifest_path = os.path.join(POOL_DIR, "manifest.json")
     if not os.path.exists(manifest_path):
         print("No manifest.json found in Harvested_Pool/.")
@@ -401,10 +554,10 @@ def main():
         sys.exit(1)
 
     c_name = manifest["campaign_name"]
-    full_instructions = manifest.get("full_instructions", "")
+    rules_schema = manifest.get("rules_schema", {"language": "fr", "topic_keywords": []})
     whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
 
-    best_clip, words_timed, transcript_str = evaluate_pool_and_select_best_window(pool_videos, full_instructions, whisper_model)
+    best_clip, words_timed, transcript_str = evaluate_pool_and_select_best_window(pool_videos, rules_schema, whisper_model)
     if not best_clip:
         print("No valid clip found.")
         sys.exit(1)
@@ -420,7 +573,7 @@ def main():
     build_opusclip_active_word_ass(words_timed, ass_p)
 
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_").lower()[:28]
-    base_out = f"Ready_{slug}_{datetime.now(UTC).strftime('%Y%m%d_%H%M')}"
+    base_out = f"Ready_{slug}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')}"
     final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
     promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
@@ -432,13 +585,11 @@ def main():
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4
     ], check=True, timeout=240)
 
-    # بوابة الفحص التلقائي للفيديو قبل اعتماده!
     if not verify_video_not_frozen_qa_gate(final_mp4):
         os.remove(final_mp4)
         sys.exit(1)
 
-    with open(promo_txt, "w", encoding="utf-8") as f:
-        f.write(f"CAMPAIGN: {c_name}\nHOOK: {ai_plan['hook_headline']}\nCAPTION: {ai_plan.get('instagram_caption', '')}\n")
+    write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str)
 
     shutil.rmtree(WORK_DIR, ignore_errors=True)
     print(f"✅ STAGE 3 COMPLETE & QA VERIFIED: {final_mp4}")

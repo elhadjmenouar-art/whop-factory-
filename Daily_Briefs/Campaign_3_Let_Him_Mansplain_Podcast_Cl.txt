@@ -5,7 +5,7 @@ CAMPAIGN_NAME: Let Him Mansplain Podcast Clipping
 CREATOR_BRAND: ClipLaunch
 NICHE_CATEGORY: AI / Tech / Business / Finance
 PAYOUT_RATE: $1.25 / 1K Views
-BUDGET_STATUS: $594 / $10,500 (94% Budget Remaining ✅)
+BUDGET_STATUS: $621 / $10,500 (94% Budget Remaining ✅)
 ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
 DIRECT_URL: https://contentrewards.com/c/campaigns/705f6e21-38af-408c-9e55-c77e4611bf09
 ================================================================================

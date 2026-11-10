@@ -11,6 +11,7 @@ import requests
 import gdown
 import cv2
 import numpy as np
+from datetime import datetime, timezone
 from urllib.parse import urlparse, urlunparse
 from playwright.sync_api import sync_playwright
 
@@ -18,6 +19,7 @@ BRIEFS_DIR = "Daily_Briefs"
 POOL_DIR = "Harvested_Pool"
 OUTPUT_DIR = "Ready_To_Publish"
 TEMP_DL = "temp_stage2_dl"
+LEDGER_FILE = os.path.join(POOL_DIR, "daily_campaigns_ledger.json")
 
 os.makedirs(POOL_DIR, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -32,16 +34,29 @@ STRICT_BANNED_KEYWORDS = [
 ]
 
 
-def purge_old_directories():
-    """تنظيف شامل للمجلدات من أي فيديوهات أو ملفات قديمة غير مرغوب فيها"""
-    print("🧹 [Auto-Cleaner] Purging old files from Harvested_Pool/ and temp folders...")
+def clean_and_normalize_url(raw_url):
+    """تنظيف أي رابط من أقواس Markdown أو علامات الترقيم الزائدة"""
+    u = str(raw_url).strip()
+    m = re.search(r"https?://[^\s\"'<>)\]]+", u)
+    if m:
+        u = m.group(0)
+    u = u.rstrip(".,;)]>'\"")
+    u = re.sub(r"^Https://", "https://", u)
+    u = re.sub(r"^Http://", "http://", u)
+    return u
+
+
+def purge_old_pool_files():
+    print("🧹 [Auto-Cleaner] Cleaning old video clips from Harvested_Pool/...")
     for folder in [POOL_DIR, TEMP_DL]:
         if os.path.exists(folder):
             for item in os.listdir(folder):
+                if item in (".gitkeep", "daily_campaigns_ledger.json"):
+                    continue
                 p = os.path.join(folder, item)
                 if os.path.isdir(p):
                     shutil.rmtree(p, ignore_errors=True)
-                elif item != ".gitkeep":
+                else:
                     try:
                         os.remove(p)
                     except Exception:
@@ -85,10 +100,11 @@ def get_duration(file_path):
 
 
 def check_warp_proxy_alive():
+    trace_u = "https://" + "[www.cloudflare.com/cdn-cgi/trace](https://www.cloudflare.com/cdn-cgi/trace)"
     for _ in range(3):
         try:
             r = requests.get(
-                "https://www.cloudflare.com/cdn-cgi/trace",
+                trace_u,
                 proxies={"http": "socks5h://127.0.0.1:40000", "https": "socks5h://127.0.0.1:40000"},
                 timeout=5
             )
@@ -103,19 +119,8 @@ def check_warp_proxy_alive():
 WARP_PROXY_URL = check_warp_proxy_alive()
 
 
-def clean_and_normalize_url(raw_url):
-    u = str(raw_url).strip().rstrip(".,;)]>'\"")
-    u = re.sub(r"^Https://", "https://", u)
-    u = re.sub(r"^Http://", "http://", u)
-    return u
-
-
 def has_burned_in_center_subtitles(video_path):
-    """
-    كاشف بصري ذكي (بأسلوب ReaVideo):
-    يفحص ما إذا كان الفيديو عمودياً أصلاً وعليه مربعات ترجمة مدمجة في المنتصف/الأسفل
-    لتجنب سحب الفيديوهات الممنتجة مسبقاً.
-    """
+    """فحص بصري (بأسلوب ReaVideo) لرفض المقاطع العمودية الممنتجة مسبقاً وعليها مربعات ترجمة ملونة"""
     cap = cv2.VideoCapture(video_path)
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
@@ -124,63 +129,172 @@ def has_burned_in_center_subtitles(video_path):
         cap.release()
         return False
 
-    # الفيديوهات الأفقية الخام (16:9) من الحلقات الكاملة أو الكاميرات نظيفة دائماً
     if w > h:
         cap.release()
         return False
 
-    # إذا كان الفيديو عمودياً، نفحص وجود حواف نصوص حادة ومربعات ملونة في منطقة الترجمة
     high_contrast_hits = 0
-    sample_frames = [int(total_f * 0.2), int(total_f * 0.4), int(total_f * 0.6), int(total_f * 0.8)]
-    for sf in sample_frames:
-        cap.set(cv2.CAP_PROP_POS_FRAMES, sf)
+    for ratio in (0.2, 0.4, 0.6, 0.8):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int(total_f * ratio))
         ret, frame = cap.read()
         if ret and frame is not None:
             roi = frame[int(h * 0.45):int(h * 0.78), int(w * 0.12):int(w * 0.88)]
             hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-            # كشف المربعات الملونة الصارخة (مثل الأزرق أو الأصفر المدمج في Shorts)
             sat_mask = (hsv[:, :, 1] > 165) & (hsv[:, :, 2] > 150)
-            sat_ratio = float(np.mean(sat_mask))
-            if sat_ratio > 0.045:
+            if float(np.mean(sat_mask)) > 0.045:
                 high_contrast_hits += 1
     cap.release()
     return high_contrast_hits >= 2
 
 
-def score_direct_video_candidate(u, context_text="", instructions_keywords=None):
-    low = u.lower()
-    if "/shorts/" in low or "tiktok.com/" in low or "instagram.com/reel" in low:
-        return -100
-    if any(skip in low for skip in [
-        "schemas.openxmlformats", "w3.org", "microsoft.com", "google.com/policies",
-        "discord.gg", "whop.com/hub", "apple.com/", "spotify.com/", "deezer.com/", "purl.org",
-        "docs.google.com/document", "docs.google.com/spreadsheets",
-        "drive.google.com/drive/folders/", "drive.google.com/drive/u/",
-        "youtube.com/@", "youtube.com/channel/", "youtube.com/c/", "youtube.com/user/"
-    ]):
-        return -100
-
-    base_score = 0
-    if "drive.google.com/file/d/" in low or "drive.google.com/open?id=" in low or "drive.google.com/uc?" in low:
-        base_score = 100
-    elif any(ext in low for ext in [".mp4", ".mov", ".webm", "dropbox.com/s/", "streamable.com/", "vimeo.com/"]):
-        base_score = 96
-    elif "youtube.com/watch?v=" in low or "youtu.be/" in low or "youtube.com/live/" in low:
-        base_score = 92
-
-    if base_score > 0 and context_text and instructions_keywords:
-        ctx_low = context_text.lower()
-        matches = sum(1 for kw in instructions_keywords if kw in ctx_low)
-        base_score += min(20, matches * 4)
-
-    return base_score
+def parse_numeric_payout_value(payout_str, body_text=""):
+    """استخراج القيمة الرقمية للسعر لكل 1000 مشاهدة لترتيب أفضل 3 حملات يومياً حسب الأعلى ربحاً"""
+    combined = f"{payout_str} {body_text[:600]}"
+    matches = re.findall(r"(?:\$|€|USD|EUR)?\s*(\d+(?:[.,]\d{1,2})?)\s*(?:\$|€)?\s*(?:/|\bper\b|\bpour\b)?\s*(?:1k|1000|1,000|k)\b", combined, flags=re.IGNORECASE)
+    if matches:
+        try:
+            return float(matches[0].replace(",", "."))
+        except Exception:
+            pass
+    m_simple = re.search(r"(\d+(?:\.\d+)?)", str(payout_str))
+    if m_simple:
+        try:
+            return float(m_simple.group(1))
+        except Exception:
+            pass
+    return 1.0
 
 
-def extract_campaign_rules_schema(full_text, campaign_name, creator_brand):
-    """استخراج شروط صاحب الحملة الإجبارية (المنشن، الهاشتاغات، اللغة، الكلمات المفتاحية)"""
+def parse_brief_file(filepath):
+    with open(filepath, "r", encoding="utf-8") as f:
+        raw = f.read()
+    meta = {
+        "filepath": filepath,
+        "campaign_name": os.path.splitext(os.path.basename(filepath))[0],
+        "creator_brand": "",
+        "payout_rate": "$2.00 / 1K Views",
+        "payout_numeric": 2.0,
+        "allowed_platforms": [],
+        "extracted_urls": [],
+        "user_pasted_content": ""
+    }
+    for line in raw.splitlines():
+        if line.startswith("CAMPAIGN_NAME:"):
+            val = line.split(":", 1)[1].strip()
+            if val:
+                meta["campaign_name"] = val
+        elif line.startswith("CREATOR_BRAND:"):
+            meta["creator_brand"] = line.split(":", 1)[1].strip()
+        elif line.startswith("PAYOUT_RATE:"):
+            meta["payout_rate"] = line.split(":", 1)[1].strip()
+        elif line.startswith("ALLOWED_PLATFORMS:"):
+            plats = [p.strip().lower() for p in line.split(":", 1)[1].split(",") if p.strip()]
+            if plats:
+                meta["allowed_platforms"] = plats
+
+    marker = "--- PASTE_OWNER_FILES_AND_RULES_BELOW ---"
+    pasted = raw.split(marker, 1)[1].strip() if marker in raw else raw.strip()
+    pasted = re.sub(r"\bHttps://", "https://", pasted)
+    pasted = re.sub(r"\bHttp://", "http://", pasted)
+    meta["user_pasted_content"] = pasted
+    meta["payout_numeric"] = parse_numeric_payout_value(meta["payout_rate"], pasted)
+    urls = [clean_and_normalize_url(u) for u in re.findall(r"https?://[^\s\"'<>)\]]+", pasted)]
+    meta["extracted_urls"] = list(dict.fromkeys([u for u in urls if u]))
+    return meta
+
+
+def select_best_daily_campaign_from_top_3():
+    """
+    يفحص جميع الحملات الموجودة في Daily_Briefs/،
+    يرتبها من الأعلى سعراً (PAYOUT_RATE) إلى الأقل ليختار أفضل 3 حملات يومياً،
+    وينفذ الحملة الأعلى ربحاً التي لم تنفذ بعد في هذا اليوم!
+    """
+    populated_briefs = []
+    for fp in sorted(glob.glob(os.path.join(BRIEFS_DIR, "*.txt"))):
+        b_meta = parse_brief_file(fp)
+        if len(b_meta["user_pasted_content"]) >= 10 and b_meta["extracted_urls"]:
+            is_clean, _ = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
+            if is_clean:
+                populated_briefs.append(b_meta)
+
+    if not populated_briefs:
+        return None
+
+    # ترتيب تنازلي حسب الأعلى ربحاً لكل 1000 مشاهدة
+    populated_briefs.sort(key=lambda x: x["payout_numeric"], reverse=True)
+    top_3_daily = populated_briefs[:3]
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    ledger = {"date": today_str, "completed_today": []}
+    if os.path.exists(LEDGER_FILE):
+        try:
+            with open(LEDGER_FILE, "r", encoding="utf-8") as f:
+                saved_l = json.load(f)
+            if saved_l.get("date") == today_str:
+                ledger = saved_l
+        except Exception:
+            pass
+
+    print(f"💰 [Daily Top-3 Payout Selector] Found {len(populated_briefs)} active campaigns. Top {len(top_3_daily)} by Payout:")
+    for idx, b in enumerate(top_3_daily, start=1):
+        print(f"   #{idx}: {b['campaign_name']} — Payout: {b['payout_rate']} (${b['payout_numeric']:.2f}/1K)")
+
+    selected = None
+    for b in top_3_daily:
+        if b["campaign_name"] not in ledger["completed_today"]:
+            selected = b
+            break
+
+    if not selected:
+        # إذا اكتملت الـ 3 حملات اليومية، نبدأ دورة جديدة من الحملة رقم 1 الأعلى سعراً
+        selected = top_3_daily[0]
+        ledger["completed_today"] = []
+
+    ledger["completed_today"].append(selected["campaign_name"])
+    with open(LEDGER_FILE, "w", encoding="utf-8") as f:
+        json.dump(ledger, f, ensure_ascii=False, indent=2)
+
+    print(f"🎯 [Selected Campaign for Current Slot] '{selected['campaign_name']}' ({selected['payout_rate']})")
+    return selected
+
+
+def extract_campaign_rules_schema(full_text, campaign_name, creator_brand, explicit_platforms):
+    """
+    استخراج شروط صاحب الحملة بدقة:
+    1. اللغة (فرنسية / إنجليزية).
+    2. المنصات التي يريد صاحب الحملة النشر عليها من بين حساباتنا الثلاثة (TikTok, Instagram, YouTube Shorts).
+    3. مدة الفيديو المشروطة (الحد الأدنى والحد الأقصى بالثواني).
+    4. المنشن والهاشتاغات الإجبارية.
+    """
     low = full_text.lower()
     is_fr = any(w in low for w in ["français", "french", "martingale", "investissement", "épisode", "vidéo"])
     language = "fr" if is_fr else "en"
+
+    # تحديد المنصات المطلوبة من صاحب الحملة
+    detected_platforms = []
+    if any(k in low for k in ["tiktok", "tik tok"]):
+        detected_platforms.append("tiktok")
+    if any(k in low for k in ["instagram", "reels", "insta", "ig"]):
+        detected_platforms.append("instagram")
+    if any(k in low for k in ["youtube", "shorts", "yt"]):
+        detected_platforms.append("youtube")
+
+    final_platforms = detected_platforms if detected_platforms else (explicit_platforms if explicit_platforms else ["tiktok", "instagram", "youtube"])
+
+    # استخراج شروط مدة الفيديو (إن وجدت في نص الحملة، مثل "minimum 20 seconds" أو "15-45 secondes")
+    min_dur, max_dur = 18.0, 36.0
+    m_range = re.search(r"\b(\d{2})\s*(?:to|à|-|–)\s*(\d{2})\s*(?:s|sec|secondes|seconds)\b", low)
+    if m_range:
+        v1, v2 = float(m_range.group(1)), float(m_range.group(2))
+        if 10.0 <= v1 < v2 <= 59.0:
+            min_dur, max_dur = v1, min(55.0, v2)
+    else:
+        m_min = re.search(r"(?:min|minimum|au moins|at least)\s*(\d{2})\s*(?:s|sec|secondes|seconds)", low)
+        if m_min:
+            v_min = float(m_min.group(1))
+            if 12.0 <= v_min <= 45.0:
+                min_dur = v_min
+                max_dur = max(min_dur + 12.0, 38.0)
 
     mentions = list(dict.fromkeys(re.findall(r"@[a-zA-Z0-9_.-]{3,30}", full_text)))
     hashtags = list(dict.fromkeys(re.findall(r"#[a-zA-Z0-9_éèêàùç]{2,30}", full_text)))
@@ -208,65 +322,58 @@ def extract_campaign_rules_schema(full_text, campaign_name, creator_brand):
             if len(keywords) >= 40:
                 break
 
+    print(
+        f"📜 [Campaign Rules Schema] Lang={language.upper()} | "
+        f"Platforms={final_platforms} | Duration={min_dur:.0f}s-{max_dur:.0f}s | "
+        f"Mentions={mentions[:3]} | Hashtags={hashtags[:5]}"
+    )
     return {
         "language": language,
+        "target_platforms": final_platforms,
+        "min_duration_sec": min_dur,
+        "max_duration_sec": max_dur,
         "required_mentions": mentions[:5],
         "required_hashtags": hashtags[:8],
         "topic_keywords": keywords
     }
 
 
-def parse_brief_file(filepath):
-    with open(filepath, "r", encoding="utf-8") as f:
-        raw = f.read()
-    meta = {
-        "filepath": filepath,
-        "campaign_name": "",
-        "creator_brand": "",
-        "payout_rate": "$2.00 / 1K Views",
-        "allowed_platforms": ["instagram", "tiktok", "youtube"],
-        "extracted_urls": [],
-        "user_pasted_content": ""
-    }
-    for line in raw.splitlines():
-        if line.startswith("CAMPAIGN_NAME:"):
-            meta["campaign_name"] = line.split(":", 1)[1].strip()
-        elif line.startswith("CREATOR_BRAND:"):
-            meta["creator_brand"] = line.split(":", 1)[1].strip()
-        elif line.startswith("PAYOUT_RATE:"):
-            meta["payout_rate"] = line.split(":", 1)[1].strip()
-        elif line.startswith("ALLOWED_PLATFORMS:"):
-            plats = [p.strip().lower() for p in line.split(":", 1)[1].split(",") if p.strip()]
-            if plats:
-                meta["allowed_platforms"] = plats
+def score_direct_video_candidate(u, context_text="", instructions_keywords=None):
+    low = u.lower()
+    if "/shorts/" in low or "[tiktok.com/](https://tiktok.com/)" in low or "[instagram.com/reel](https://instagram.com/reel)" in low:
+        return -100
+    if any(skip in low for skip in [
+        "schemas.openxmlformats", "w3.org", "microsoft.com", "[google.com/policies](https://google.com/policies)",
+        "discord.gg", "[whop.com/hub](https://whop.com/hub)", "[apple.com/](https://apple.com/)", "[spotify.com/](https://spotify.com/)", "[deezer.com/](https://deezer.com/)", "purl.org",
+        "[docs.google.com/document](https://docs.google.com/document)", "[docs.google.com/spreadsheets](https://docs.google.com/spreadsheets)",
+        "[drive.google.com/drive/folders/](https://drive.google.com/drive/folders/)", "[drive.google.com/drive/u/](https://drive.google.com/drive/u/)",
+        "[youtube.com/](https://youtube.com/)@", "[youtube.com/channel/](https://youtube.com/channel/)", "[youtube.com/c/](https://youtube.com/c/)", "[youtube.com/user/](https://youtube.com/user/)"
+    ]):
+        return -100
 
-    marker = "--- PASTE_OWNER_FILES_AND_RULES_BELOW ---"
-    pasted = raw.split(marker, 1)[1].strip() if marker in raw else raw.strip()
-    pasted = re.sub(r"\bHttps://", "https://", pasted)
-    pasted = re.sub(r"\bHttp://", "http://", pasted)
-    meta["user_pasted_content"] = pasted
-    urls = [clean_and_normalize_url(u) for u in re.findall(r"https?://[^\s\"'<>)\]]+", pasted)]
-    meta["extracted_urls"] = list(dict.fromkeys([u for u in urls if u]))
-    return meta
+    base_score = 0
+    if "[drive.google.com/file/d/](https://drive.google.com/file/d/)" in low or "[drive.google.com/open?id=](https://drive.google.com/open?id=)" in low or "[drive.google.com/uc](https://drive.google.com/uc)?" in low:
+        base_score = 100
+    elif any(ext in low for ext in [".mp4", ".mov", ".webm", "[dropbox.com/s/](https://dropbox.com/s/)", "[streamable.com/](https://streamable.com/)", "[vimeo.com/](https://vimeo.com/)"]):
+        base_score = 96
+    elif "[youtube.com/watch?v=](https://youtube.com/watch?v=)" in low or "youtu.be/" in low or "[youtube.com/live/](https://youtube.com/live/)" in low:
+        base_score = 92
 
+    if base_score > 0 and context_text and instructions_keywords:
+        ctx_low = context_text.lower()
+        matches = sum(1 for kw in instructions_keywords if kw in ctx_low)
+        base_score += min(20, matches * 4)
 
-def find_target_briefs_to_process():
-    for fp in sorted(glob.glob(os.path.join(BRIEFS_DIR, "*.txt"))):
-        b_meta = parse_brief_file(fp)
-        if len(b_meta["user_pasted_content"]) >= 10:
-            return [b_meta]
-    return []
+    return base_score
 
 
 def fetch_google_doc_plain_text(doc_url):
     m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
     if not m:
         return ""
+    export_u = "https://" + f"[docs.google.com/document/d/](https://docs.google.com/document/d/){m.group(1)}/export?format=txt"
     try:
-        r = requests.get(
-            f"https://docs.google.com/document/d/{m.group(1)}/export?format=txt",
-            headers={"User-Agent": "Mozilla/5.0"}, timeout=15
-        )
+        r = requests.get(export_u, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
         if r.status_code == 200 and len(r.text.strip()) > 20:
             print(f"✅ [Google Docs Reader] Extracted {len(r.text)} chars of rules.")
             return r.text
@@ -279,11 +386,9 @@ def fetch_google_sheet_plain_text(sheet_url):
     m = re.search(r"/spreadsheets/d/([a-zA-Z0-9_-]+)", sheet_url)
     if not m:
         return ""
+    export_u = "https://" + f"[docs.google.com/spreadsheets/d/](https://docs.google.com/spreadsheets/d/){m.group(1)}/export?format=csv"
     try:
-        r = requests.get(
-            f"https://docs.google.com/spreadsheets/d/{m.group(1)}/export?format=csv",
-            headers={"User-Agent": "Mozilla/5.0"}, timeout=15
-        )
+        r = requests.get(export_u, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
         if r.status_code == 200 and len(r.text.strip()) > 10:
             print(f"✅ [Google Sheets Reader] Extracted {len(r.text)} chars.")
             return r.text
@@ -344,7 +449,7 @@ def parse_xlsx_file_for_links_and_text(xlsx_path, instructions_keywords=None):
     )
     sub_folders = list(dict.fromkeys([
         u for u in all_discovered_links
-        if "drive.google.com/drive/folders/" in u.lower() or "drive.google.com/drive/u/" in u.lower()
+        if "[drive.google.com/drive/folders/](https://drive.google.com/drive/folders/)" in u.lower() or "[drive.google.com/drive/u/](https://drive.google.com/drive/u/)" in u.lower()
     ]))
     print(f"📊 [Excel Deep Parser] Ranked {len(ranked_candidates)} direct raw episodes | Sub-folders={len(sub_folders)}")
     return "\n".join(extracted_chunks[:350]), ranked_candidates, sub_folders
@@ -368,8 +473,8 @@ def download_gdrive_file_with_gdown(file_id, file_name, target_dir):
         print(f"   -> gdown note for {file_id}: {e_gd}")
 
     direct_urls = [
-        f"https://drive.usercontent.google.com/download?id={file_id}&export=download&confirm=t",
-        f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=xlsx"
+        "https://" + f"[drive.usercontent.google.com/download?id=](https://drive.usercontent.google.com/download?id=){file_id}&export=download&confirm=t",
+        "https://" + f"[docs.google.com/spreadsheets/d/](https://docs.google.com/spreadsheets/d/){file_id}/export?format=xlsx"
     ]
     session = requests.Session()
     for d_url in direct_urls:
@@ -459,7 +564,7 @@ def harvest_gdrive_folder_via_playwright(folder_url, gdrive_dir, instructions_ke
                         print(f"   ⚠️ Skipped '{label}' because burned-in subtitles were detected.")
 
         elif item.get("is_folder"):
-            sub_u = f"https://drive.google.com/drive/folders/{fid}"
+            sub_u = "https://" + f"[drive.google.com/drive/folders/](https://drive.google.com/drive/folders/){fid}"
             if sub_u not in subfolders_to_visit:
                 subfolders_to_visit.append(sub_u)
 
@@ -494,25 +599,21 @@ def expand_youtube_channel_into_long_episodes(channel_url):
         if r.status_code == 200:
             v_ids = list(dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', r.text)))
             for vid in v_ids[:5]:
-                discovered_eps.append(f"https://www.youtube.com/watch?v={vid}")
+                discovered_eps.append("https://" + f"[www.youtube.com/watch?v=](https://www.youtube.com/watch?v=){vid}")
     except Exception:
         pass
     return discovered_eps
 
 
 def find_best_timestamp_from_youtube_transcript(vid_id, topic_keywords):
-    """
-    بأسلوب youtube-agent-skill:
-    يسحب نص الحلقة من يوتيوب قبل تحميلها ليجد أفضل دقيقة تتحدث عن صلب موضوع الحملة!
-    """
-    canonical_url = f"https://www.youtube.com/watch?v={vid_id}"
+    canonical_url = "https://" + f"[www.youtube.com/watch?v=](https://www.youtube.com/watch?v=){vid_id}"
     proxy_opt = ["--proxy", WARP_PROXY_URL] if WARP_PROXY_URL else []
     sub_prefix = os.path.join(TEMP_DL, f"sub_{vid_id}")
     cmd = [
         "yt-dlp", "--skip-download", "--write-auto-sub", "--write-sub",
         "--sub-langs", "fr.*,en.*", "--sub-format", "json3",
         "-o", sub_prefix,
-        "--extractor-args", "youtube:player_client=ios,android_vr;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"
+        "--extractor-args", "youtube:player_client=ios,android_vr;fetch_pot=always;youtubepot-bgutilhttp:base_url=[http://127.0.0.1:4416](http://127.0.0.1:4416)"
     ] + proxy_opt + [canonical_url]
     run_cmd(cmd, check=False, timeout=25)
 
@@ -551,13 +652,13 @@ def download_raw_youtube_episode_complete(video_url, dl_dir, topic_keywords=None
     if not m:
         return None, 75.0
     vid_id = m.group(1)
-    canonical_url = f"https://www.youtube.com/watch?v={vid_id}"
+    canonical_url = "https://" + f"[www.youtube.com/watch?v=](https://www.youtube.com/watch?v=){vid_id}"
     best_start_sec = find_best_timestamp_from_youtube_transcript(vid_id, topic_keywords)
     proxy_opt = ["--proxy", WARP_PROXY_URL] if WARP_PROXY_URL else []
 
     for prof_name, ext_args in [
-        ("warp+ios+vr", "youtube:player_client=ios,android_vr,mediaconnect;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"),
-        ("direct+ios+vr", "youtube:player_client=ios,android_vr,tv_embedded;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416")
+        ("warp+ios+vr", "youtube:player_client=ios,android_vr,mediaconnect;fetch_pot=always;youtubepot-bgutilhttp:base_url=[http://127.0.0.1:4416](http://127.0.0.1:4416)"),
+        ("direct+ios+vr", "youtube:player_client=ios,android_vr,tv_embedded;fetch_pot=always;youtubepot-bgutilhttp:base_url=[http://127.0.0.1:4416](http://127.0.0.1:4416)")
     ]:
         use_px = proxy_opt if prof_name.startswith("warp") and proxy_opt else []
         out_y = os.path.join(dl_dir, f"ep_{vid_id}_{prof_name[:6]}.mp4")
@@ -579,7 +680,7 @@ def download_raw_youtube_episode_complete(video_url, dl_dir, topic_keywords=None
 def download_direct_http_video(url, dl_dir):
     out_p = os.path.join(dl_dir, f"direct_{int(time.time())}.mp4")
     try:
-        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=30)
+        r = requests.get(clean_and_normalize_url(url), headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=30)
         if r.status_code == 200:
             with open(out_p, "wb") as f:
                 for chunk in r.iter_content(chunk_size=524288):
@@ -592,7 +693,7 @@ def download_direct_http_video(url, dl_dir):
     return None
 
 
-def normalize_clip_to_clean_segment(raw_path, dest_path, preferred_start=60.0, max_len=40.0):
+def normalize_clip_to_clean_segment(raw_path, dest_path, preferred_start=60.0, max_len=44.0):
     dur = get_duration(raw_path)
     if dur < 12.0:
         return False
@@ -608,20 +709,14 @@ def normalize_clip_to_clean_segment(raw_path, dest_path, preferred_start=60.0, m
 
 
 def main():
-    purge_old_directories()
+    purge_old_pool_files()
 
-    briefs = find_target_briefs_to_process()
-    if not briefs:
-        print("No populated campaign brief found.")
+    b_meta = select_best_daily_campaign_from_top_3()
+    if not b_meta:
+        print("No populated campaign brief found in Daily_Briefs/.")
         sys.exit(0)
 
-    b_meta = briefs[0]
     c_name = b_meta["campaign_name"]
-    is_clean, bad_w = is_content_ethically_clean(f"{c_name} {b_meta['user_pasted_content']}")
-    if not is_clean:
-        print(f"🚫 [Ethical Filter] Rejected: {bad_w}")
-        sys.exit(1)
-
     all_rules_docs = [b_meta["user_pasted_content"]]
     urls_to_process = list(b_meta["extracted_urls"])
     excel_and_channel_candidates = []
@@ -632,7 +727,7 @@ def main():
         u = urls_to_process[idx_u]
         idx_u += 1
         u_low = u.lower()
-        if "docs.google.com/document" in u_low:
+        if "[docs.google.com/document](https://docs.google.com/document)" in u_low:
             txt = fetch_google_doc_plain_text(u)
             if txt:
                 all_rules_docs.append(txt)
@@ -640,7 +735,7 @@ def main():
                     cu = clean_and_normalize_url(mu)
                     if cu not in urls_to_process:
                         urls_to_process.append(cu)
-        elif "docs.google.com/spreadsheets" in u_low:
+        elif "[docs.google.com/spreadsheets](https://docs.google.com/spreadsheets)" in u_low:
             sh = fetch_google_sheet_plain_text(u)
             if sh:
                 all_rules_docs.append(sh[:4000])
@@ -650,7 +745,9 @@ def main():
                         urls_to_process.append(cu)
 
     full_docs_text = "\n\n".join(all_rules_docs)
-    rules_schema = extract_campaign_rules_schema(full_docs_text, c_name, b_meta["creator_brand"])
+    rules_schema = extract_campaign_rules_schema(
+        full_docs_text, c_name, b_meta["creator_brand"], b_meta["allowed_platforms"]
+    )
     instructions_keywords = rules_schema["topic_keywords"]
 
     processed_drive_ids = set()
@@ -678,7 +775,6 @@ def main():
                         excel_and_channel_candidates.append(ep_u)
 
         valid_candidates = []
-        # نعطي الأولوية للروابط المباشرة التي وضعها المستخدم في ملف الحملة، ثم روابط الإكسل والقناة
         for u in urls_to_process + excel_and_channel_candidates:
             if score_direct_video_candidate(u, "", instructions_keywords) >= 85 and u not in valid_candidates:
                 valid_candidates.append(u)
@@ -688,7 +784,7 @@ def main():
             if len(raw_videos_with_start) >= 2:
                 break
             c_low = cand.lower()
-            if "drive.google.com/file/d/" in c_low or "drive.google.com/open?id=" in c_low:
+            if "[drive.google.com/file/d/](https://drive.google.com/file/d/)" in c_low or "[drive.google.com/open?id=](https://drive.google.com/open?id=)" in c_low:
                 m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", cand)
                 if m_fid:
                     pv = download_gdrive_file_with_gdown(m_fid.group(1), f"raw_drive_{len(raw_videos_with_start)}.mp4", TEMP_DL)
@@ -704,14 +800,15 @@ def main():
                     raw_videos_with_start.append((pv, 30.0))
 
     if not raw_videos_with_start:
-        print("❌ Could not harvest any clean raw assets without burned-in subtitles.")
+        print("❌ Could not harvest any clean raw assets from provided campaign links.")
         sys.exit(1)
 
+    max_clip_window = rules_schema.get("max_duration_sec", 36.0) + 6.0
     saved_files = []
     for i, (rv, st_sec) in enumerate(raw_videos_with_start[:3], start=1):
         dest = os.path.join(POOL_DIR, f"source_clip_{i:02d}.mp4")
         slice_start = st_sec + ((i - 1) * 35.0)
-        if normalize_clip_to_clean_segment(rv, dest, preferred_start=slice_start):
+        if normalize_clip_to_clean_segment(rv, dest, preferred_start=slice_start, max_len=max_clip_window):
             saved_files.append(os.path.basename(dest))
             print(f"📦 Saved clean raw pool video #{i}: {dest} ({get_duration(dest):.1f}s)")
 
@@ -722,7 +819,8 @@ def main():
         "campaign_name": c_name,
         "creator_brand": b_meta["creator_brand"] or c_name,
         "payout_rate": b_meta["payout_rate"],
-        "allowed_platforms": b_meta["allowed_platforms"],
+        "payout_numeric": b_meta["payout_numeric"],
+        "allowed_platforms": rules_schema["target_platforms"],
         "pool_videos": saved_files,
         "rules_schema": rules_schema,
         "full_instructions": "\n\n".join(all_rules_docs)[:15000]
@@ -731,7 +829,7 @@ def main():
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
     shutil.rmtree(TEMP_DL, ignore_errors=True)
-    print(f"✅ STAGE 2 SUCCESS: Cleaned old pool & saved {len(saved_files)} fresh raw clips in '{POOL_DIR}/'!")
+    print(f"✅ STAGE 2 SUCCESS: Harvested {len(saved_files)} clean raw clips for '{c_name}'!")
 
 
 if __name__ == "__main__":

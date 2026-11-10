@@ -1,18 +1,19 @@
-import os
-import re
-import sys
-import time
 import glob
 import json
+import os
+import re
 import shutil
-import zipfile
 import subprocess
-import requests
-import gdown
-import cv2
-import numpy as np
-from datetime import datetime, timezone
+import sys
+import time
+import zipfile
+from datetime import UTC, datetime
 from urllib.parse import urlparse, urlunparse
+
+import cv2
+import gdown
+import numpy as np
+import requests
 from playwright.sync_api import sync_playwright
 
 BRIEFS_DIR = "Daily_Briefs"
@@ -224,7 +225,7 @@ def select_best_daily_campaign_from_top_3():
     populated_briefs.sort(key=lambda x: x["payout_numeric"], reverse=True)
     top_3_daily = populated_briefs[:3]
 
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today_str = datetime.now(UTC).strftime("%Y-%m-%d")
     ledger = {"date": today_str, "completed_today": []}
     if os.path.exists(LEDGER_FILE):
         try:

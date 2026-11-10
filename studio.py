@@ -7,7 +7,6 @@ import wave
 import html
 import shutil
 import subprocess
-import urllib.parse
 import requests
 import cv2
 import numpy as np
@@ -31,7 +30,6 @@ STRICT_BANNED_KEYWORDS = [
     "dating app", "tinder", "bumble", "hookup", "rencontre coquine"
 ]
 
-# قاموس تصحيح سياقي للكلمات المالية والتقنية التي يخطئ Whisper في سماعها بالفرنسية
 CONTEXTUAL_FRENCH_CORRECTIONS = {
     "CAHIMENT": "CAÏMANS",
     "CAÏMAN": "CAÏMANS",
@@ -45,8 +43,13 @@ CONTEXTUAL_FRENCH_CORRECTIONS = {
 }
 
 
+def sanitize_url(raw_u):
+    s = str(raw_u).strip()
+    m = re.search(r"https?://[^\s\]\)\"'>]+", s)
+    return m.group(0) if m else s
+
+
 def purge_previous_outputs():
-    """حذف كل الفيديوهات وملفات الوصف القديمة من Ready_To_Publish ليظهر فقط الإنتاج الجديد النظيف"""
     print("🧹 [Studio Auto-Cleaner] Removing old outputs from Ready_To_Publish/...")
     for folder in [OUTPUT_DIR, WORK_DIR]:
         if os.path.exists(folder):
@@ -108,10 +111,10 @@ def get_video_dimensions(file_path):
     return 1920, 1080
 
 
-def verify_video_not_frozen_qa_gate(video_path):
+def verify_video_not_frozen_qa_gate(video_path, min_dur=14.0, max_dur=55.0):
     dur = get_duration(video_path)
-    if dur < 14.0 or dur > 48.0:
-        print(f"❌ [QA Gate Failed] Invalid duration: {dur:.1f}s")
+    if dur < (min_dur - 2.0) or dur > (max_dur + 3.0):
+        print(f"❌ [QA Gate Failed] Duration {dur:.1f}s outside allowed campaign window ({min_dur:.0f}s-{max_dur:.0f}s)")
         return False
 
     w, h = get_video_dimensions(video_path)
@@ -158,7 +161,6 @@ def clean_and_fix_french_apostrophes(text):
     cleaned = re.sub(r"[\U0001F1E0-\U0001FAFF\u2600-\u27BF\uFE0F]", " ", str(text))
     cleaned = re.sub(r"[★☆✔✅❌🔥🚨💰⏰🟪⬛🟥📌📝🏷️🔗🌐🏆🔍⭐📋]", " ", cleaned)
     cleaned = cleaned.replace("’", "'").replace("‘", "'")
-    # وصل حروف الجر الفرنسية بالفاصلة العلوية دون مسافات مقطوعة
     cleaned = re.sub(r"\b([CDJLMNQRSTVcdjlmnqrstv]|QU|Qu|qu|JUSQU|Jusqu|PUISQU|Puisqu)\s*'\s*", r"\1'", cleaned)
     for wrong_w, right_w in CONTEXTUAL_FRENCH_CORRECTIONS.items():
         cleaned = re.sub(r"\b" + re.escape(wrong_w) + r"\b", right_w, cleaned, flags=re.IGNORECASE)
@@ -166,10 +168,6 @@ def clean_and_fix_french_apostrophes(text):
 
 
 def merge_apostrophe_tokens_in_word_list(raw_words):
-    """
-    حل جذري لمشكلة انقطاع الفاصلة الفرنسية (مثل D 'ENVOYER أو DANS L):
-    يدمج أي حرف ينتهي بفاصلة أو يتبعه فاصلة مع الكلمة التي تليه في كائن زمني واحد!
-    """
     merged = []
     for item in raw_words:
         tok = item["word"]
@@ -197,13 +195,15 @@ def evaluate_pool_and_select_best_window(video_paths, rules_schema, whisper_mode
     best_score = -1
     lang_code = rules_schema.get("language", "fr")
     topic_kws = rules_schema.get("topic_keywords", [])
+    min_dur = float(rules_schema.get("min_duration_sec", 18.0))
+    max_dur = float(rules_schema.get("max_duration_sec", 36.0))
 
     for idx, vp in enumerate(video_paths, start=1):
         total_dur = get_duration(vp)
         if total_dur < 12.0:
             continue
 
-        clip_len = min(33.0, max(16.0, total_dur - 0.2))
+        clip_len = min(max_dur, max(min_dur, total_dur - 0.2))
         sub_mp4 = os.path.join(WORK_DIR, f"eval_{idx:02d}.mp4")
         wav_16k = os.path.join(WORK_DIR, f"eval_{idx:02d}.wav")
 
@@ -239,16 +239,16 @@ def evaluate_pool_and_select_best_window(video_paths, rules_schema, whisper_mode
                 if not clean_flag or len(words_list) < 10:
                     continue
 
-                # قص الفيديو عند نهاية جملة تامة (بين 18 و 32 ثانية) لكي لا ينقطع الكلام في آخر ثانية
+                # قص الفيديو عند نهاية جملة تامة داخل نطاق المدة المطلوب من صاحب الحملة
                 sentence_end_sec = None
                 for w_item in reversed(words_list):
-                    if 18.0 <= w_item["end"] <= 32.5 and w_item["word"].endswith((".", "!", "?")):
+                    if min_dur <= w_item["end"] <= max_dur and w_item["word"].endswith((".", "!", "?")):
                         sentence_end_sec = min(clip_len, w_item["end"] + 0.35)
                         break
                 if sentence_end_sec and sentence_end_sec < (clip_len - 0.4):
                     trimmed_mp4 = os.path.join(WORK_DIR, f"eval_trim_{idx:02d}.mp4")
                     run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}", "-c", "copy", trimmed_mp4], check=False, timeout=20)
-                    if get_duration(trimmed_mp4) >= 16.0:
+                    if get_duration(trimmed_mp4) >= (min_dur - 1.0):
                         sub_mp4 = trimmed_mp4
                         words_list = [w for w in words_list if w["start"] <= sentence_end_sec]
 
@@ -318,60 +318,43 @@ def build_continuous_full_screen_vertical_track(source_clip, target_duration):
 
 
 def call_llm_brain_multi_provider(prompt_text):
-    """
-    يتصل بـ GitHub Models أولاً، وإذا رفض التوكن يتصل فوراً بـ Pollinations OpenAI API المجاني (بدون توكن)
-    لضمان توليد العنوان والوصف والهاشتاغات بنسبة 100%!
-    """
     gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
-    if gh_token:
-        for ep, m_id in [
-            ("https://models.inference.ai.azure.com/chat/completions", "gpt-4o"),
-            ("https://models.github.ai/inference/chat/completions", "openai/gpt-4o")
-        ]:
-            try:
-                r = requests.post(
-                    ep,
-                    headers={"Authorization": f"Bearer {gh_token}", "Content-Type": "application/json"},
-                    json={"model": m_id, "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
-                    timeout=18
-                )
-                if r.status_code == 200:
-                    txt = r.json()["choices"][0]["message"]["content"]
-                    cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
-                    return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
-            except Exception:
-                pass
-
-    # البديل المجاني المفتوح (Pollinations AI Text API - لا يحتاج أي مفتاح)
-    try:
-        r_pol = requests.post(
-            "https://text.pollinations.ai/openai",
-            headers={"Content-Type": "application/json"},
-            json={
-                "model": "openai",
-                "messages": [{"role": "user", "content": prompt_text}],
-                "temperature": 0.3
-            },
-            timeout=20
-        )
-        if r_pol.status_code == 200:
-            txt = r_pol.json()["choices"][0]["message"]["content"]
-            cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
-            return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
-    except Exception:
-        pass
+    endpoints = [
+        ("https://" + "[models.inference.ai.azure.com/chat/completions](https://models.inference.ai.azure.com/chat/completions)", "gpt-4o", True),
+        ("https://" + "models.github.ai/inference/chat/completions", "openai/gpt-4o", True),
+        ("https://" + "text.pollinations.ai/openai", "openai", False)
+    ]
+    for raw_ep, m_id, needs_auth in endpoints:
+        ep = sanitize_url(raw_ep)
+        headers = {"Content-Type": "application/json"}
+        if needs_auth:
+            if not gh_token:
+                continue
+            headers["Authorization"] = f"Bearer {gh_token}"
+        try:
+            r = requests.post(
+                ep,
+                headers=headers,
+                json={"model": m_id, "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
+                timeout=20
+            )
+            if r.status_code == 200:
+                txt = r.json()["choices"][0]["message"]["content"]
+                cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
+                return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
+        except Exception:
+            pass
     return {}
 
 
 def build_smart_complete_hook_from_transcript(transcript_text, creator_brand, lang="fr"):
-    """توليد عنوان Hook كامل ومفهوم (غير مقطوع عند حرف جر) في حال الحاجة"""
     sentences = [s.strip() for s in re.split(r"[.!?]+", transcript_text) if len(s.strip()) > 12]
     for s in sentences:
         words = s.split()
         if 4 <= len(words) <= 7:
             return clean_and_fix_french_apostrophes(" ".join(words)).upper()
     if lang == "fr":
-        return f"LA VÉRITÉ SUR {creator_brand.upper()[:18]}"
+        return f"LE SECRET DE {creator_brand.upper()[:18]}"
     return f"THE TRUTH ABOUT {creator_brand.upper()[:18]}"
 
 
@@ -380,55 +363,61 @@ def generate_compliant_campaign_packaging(manifest, transcript_text):
     creator = manifest["creator_brand"] or c_name
     rules = manifest.get("rules_schema", {})
     lang = rules.get("language", "fr")
+    target_platforms = rules.get("target_platforms", ["tiktok", "instagram", "youtube"])
     mentions_str = " ".join(rules.get("required_mentions", [f"@{re.sub(r'[^a-zA-Z0-9]', '', creator).lower()}"]))
     hashtags_str = " ".join(rules.get("required_hashtags", ["#podcast", "#finance", "#investissement", "#business", "#viral"]))
     lang_name = "FRENCH (Français)" if lang == "fr" else "ENGLISH"
 
-    prompt = f"""You are a viral social media manager for campaign '{c_name}' by '{creator}'.
+    prompt = f"""You are an expert viral growth strategist for short-form video rewards ('{c_name}' by '{creator}').
 Language required: {lang_name}.
+Target Platforms allowed by campaign owner: {', '.join(target_platforms)}.
 Required Mentions: {mentions_str}
 Required Hashtags: {hashtags_str}
 Clip Transcript: "{transcript_text[:1200]}"
 
 Return ONLY valid JSON with these exact keys:
 {{
-  "hook_headline": "COMPLETE 4 TO 6 WORD VIRAL HEADLINE IN {lang_name} (NEVER END WITH A PREPOSITION LIKE 'DANS LE' OR 'DE LA')",
+  "hook_headline": "COMPLETE 4 TO 6 WORD CURIOSITY-GAP HEADLINE IN {lang_name} (NEVER END WITH A PREPOSITION LIKE 'DANS LE' OR 'DE LA')",
   "creator_pill": "{creator.upper()[:22]}",
-  "youtube_title": "Viral Shorts Title in {lang_name} {hashtags_str[:35]}",
-  "tiktok_caption": "Engaging 2-sentence summary of the clip in {lang_name} + {mentions_str} + {hashtags_str}",
-  "instagram_caption": "Engaging 2-sentence summary of the clip in {lang_name} + {mentions_str} + {hashtags_str}",
-  "youtube_description": "Full description of the episode clip in {lang_name} + {mentions_str} + {hashtags_str}"
+  "pinned_comment_bait": "Controversial 1-sentence question about the clip topic in {lang_name} to trigger 100+ comments",
+  "youtube_title": "High-CTR Shorts Title in {lang_name} {hashtags_str[:35]}",
+  "tiktok_caption": "2-sentence viral hook + summary in {lang_name} + {mentions_str} + {hashtags_str} #fyp #pourtoi",
+  "instagram_caption": "2-sentence viral hook + summary in {lang_name} + {mentions_str} + {hashtags_str} #reels",
+  "youtube_description": "Full SEO description of the clip in {lang_name} + {mentions_str} + {hashtags_str} #shorts"
 }}"""
 
     ai_plan = call_llm_brain_multi_provider(prompt) or {}
     hook = clean_and_fix_french_apostrophes(ai_plan.get("hook_headline", "")).upper()
 
-    # منع أي عنوان ينتهي بكلمات ناقصة مثل DANS LE أو DE LA أو SUR LE
     bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " SUR LE", " SUR LA", " AVEC", " POUR", " QU'ON")
     if not hook or len(hook) < 8 or any(hook.endswith(be) for be in bad_endings):
         hook = build_smart_complete_hook_from_transcript(transcript_text, creator, lang)
 
     summary_sentence = clean_and_fix_french_apostrophes(transcript_text[:180]).strip()
     if lang == "fr":
+        default_comment = "Êtes-vous d'accord avec cette stratégie ou pensez-vous que c'est trop risqué ? 👇"
         default_caption = (
-            f"💡 Extrait exclusif de {creator} ({c_name}) : « {summary_sentence}... »\n\n"
-            f"👇 Qu'en pensez-vous ? Dites-le nous en commentaire !\n"
+            f"🚨 Ce détail change tout sur le sujet ({creator}) : « {summary_sentence}... »\n\n"
+            f"💬 {default_comment}\n"
             f"📲 Crédit : {mentions_str}\n"
-            f"{hashtags_str} #shorts #reels #tiktokfrance"
+            f"{hashtags_str} #pourtoi #reelsfrance #shorts"
         )
-        default_title = f"{hook} | {creator} #shorts"
+        default_title = f"{hook} 😱 | {creator} #shorts"
     else:
+        default_comment = "Do you agree with this take, or is it too risky? Drop your honest thoughts below! 👇"
         default_caption = (
-            f"💡 Exclusive insight from {creator} ({c_name}): \"{summary_sentence}...\"\n\n"
-            f"👇 What are your thoughts? Drop a comment below!\n"
+            f"🚨 Most people miss this critical detail ({creator}): \"{summary_sentence}...\"\n\n"
+            f"💬 {default_comment}\n"
             f"📲 Credit: {mentions_str}\n"
-            f"{hashtags_str} #shorts #reels #viral"
+            f"{hashtags_str} #fyp #reels #shorts"
         )
-        default_title = f"{hook} | {creator} #shorts"
+        default_title = f"{hook} 😱 | {creator} #shorts"
 
     return {
         "hook_headline": hook,
         "creator_pill": f"{creator.upper()[:22]}",
+        "target_platforms": target_platforms,
+        "pinned_comment_bait": ai_plan.get("pinned_comment_bait") or default_comment,
         "youtube_title": ai_plan.get("youtube_title") or default_title,
         "tiktok_caption": ai_plan.get("tiktok_caption") or default_caption,
         "instagram_caption": ai_plan.get("instagram_caption") or default_caption,
@@ -469,10 +458,6 @@ def format_ass_time(seconds):
 
 
 def build_opusclip_active_word_ass(words, ass_path):
-    """
-    وضع الترجمة في منطقة آمنة ومثالية (MarginV=430) بحيث لا تتصادم مع أي شريط سفلي
-    ومع دمج كامل للفواصل الفرنسية.
-    """
     active_col = "&H00FFFF00&"
     header_lines = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
@@ -506,35 +491,64 @@ def build_opusclip_active_word_ass(words, ass_path):
 def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str):
     c_name = manifest["campaign_name"]
     creator = manifest["creator_brand"] or c_name
-    kit_content = f"""================================================================================
-💰 READY-TO-PUBLISH CAMPAIGN SUBMISSION KIT ({BRAND_HANDLE})
-================================================================================
-📌 CAMPAIGN NAME   : {c_name}
-👤 CREATOR / BRAND : {creator}
-⏱️ VIDEO DURATION  : {final_dur:.1f}s (1080x1920 Full-Screen HD - Zero Double Subtitles)
-🎯 HOOK HEADLINE   : {ai_plan['hook_headline']}
-🏷️ REQUIRED TAGS   : {ai_plan['mentions_str']} {ai_plan['hashtags_str']}
-================================================================================
+    payout = manifest.get("payout_rate", "$2.00 / 1K Views")
+    plats = [p.upper() for p in ai_plan["target_platforms"]]
 
-▶️ 1. YOUTUBE SHORTS TITLE (COPY & PASTE):
-{ai_plan['youtube_title']}
+    sections = [
+        "================================================================================",
+        f"💰 CAMPAIGN SUBMISSION & VIRAL BOOST KIT ({BRAND_HANDLE})",
+        "================================================================================",
+        f"📌 CAMPAIGN NAME      : {c_name}",
+        f"💵 PAYOUT RATE        : {payout}",
+        f"👤 CREATOR / BRAND    : {creator}",
+        f"📱 TARGET ACCOUNTS    : {', '.join(plats)} (Publish ONLY on these allowed platforms)",
+        f"⏱️ COMPLIANT DURATION : {final_dur:.1f}s (1080x1920 Full-Screen HD)",
+        f"🎯 ON-SCREEN HOOK     : {ai_plan['hook_headline']}",
+        f"🏷️ MANDATORY TAGS     : {ai_plan['mentions_str']} {ai_plan['hashtags_str']}",
+        "================================================================================",
+        "",
+        "🔥 VIRAL ALGORITHMIC HACK (POST THIS IMMEDIATELY AS FIRST PINNED COMMENT):",
+        f"💬 {ai_plan['pinned_comment_bait']}",
+        ""
+    ]
 
-▶️ 2. TIKTOK CAPTION & HASHTAGS (COPY & PASTE):
-{ai_plan['tiktok_caption']}
+    if "tiktok" in ai_plan["target_platforms"]:
+        sections.extend([
+            "--------------------------------------------------------------------------------",
+            "🎵 [ACCOUNT 1: TIKTOK] READY CAPTION & HASHTAGS (COPY & PASTE):",
+            "--------------------------------------------------------------------------------",
+            ai_plan["tiktok_caption"],
+            ""
+        ])
 
-▶️ 3. INSTAGRAM REELS CAPTION & HASHTAGS (COPY & PASTE):
-{ai_plan['instagram_caption']}
+    if "instagram" in ai_plan["target_platforms"]:
+        sections.extend([
+            "--------------------------------------------------------------------------------",
+            "📸 [ACCOUNT 2: INSTAGRAM REELS] READY CAPTION & HASHTAGS (COPY & PASTE):",
+            "--------------------------------------------------------------------------------",
+            ai_plan["instagram_caption"],
+            ""
+        ])
 
-▶️ 4. YOUTUBE SHORTS DESCRIPTION (COPY & PASTE):
-{ai_plan['youtube_description']}
+    if "youtube" in ai_plan["target_platforms"]:
+        sections.extend([
+            "--------------------------------------------------------------------------------",
+            "▶️ [ACCOUNT 3: YOUTUBE SHORTS] TITLE & DESCRIPTION (COPY & PASTE):",
+            "--------------------------------------------------------------------------------",
+            f"TITLE:\n{ai_plan['youtube_title']}\n",
+            f"DESCRIPTION:\n{ai_plan['youtube_description']}",
+            ""
+        ])
 
-================================================================================
-📝 VERIFIED TRANSCRIPT SUMMARY:
-{transcript_str}
-================================================================================
-"""
+    sections.extend([
+        "================================================================================",
+        "📝 VERIFIED CLIP TRANSCRIPT:",
+        transcript_str,
+        "================================================================================"
+    ])
+
     with open(promo_txt, "w", encoding="utf-8") as f:
-        f.write(kit_content)
+        f.write("\n".join(sections) + "\n")
 
 
 def main():
@@ -554,7 +568,13 @@ def main():
         sys.exit(1)
 
     c_name = manifest["campaign_name"]
-    rules_schema = manifest.get("rules_schema", {"language": "fr", "topic_keywords": []})
+    rules_schema = manifest.get("rules_schema", {
+        "language": "fr",
+        "target_platforms": ["tiktok", "instagram", "youtube"],
+        "min_duration_sec": 18.0,
+        "max_duration_sec": 36.0,
+        "topic_keywords": []
+    })
     whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
 
     best_clip, words_timed, transcript_str = evaluate_pool_and_select_best_window(pool_videos, rules_schema, whisper_model)
@@ -565,7 +585,10 @@ def main():
     ai_plan = generate_compliant_campaign_packaging(manifest, transcript_str)
     master_wav = os.path.join(WORK_DIR, "master.wav")
     run_cmd(["ffmpeg", "-y", "-i", best_clip, "-vn", "-ar", "44100", "-ac", "2", master_wav], check=True, timeout=60)
-    dur = min(34.0, max(15.0, get_duration(master_wav)))
+
+    min_d = float(rules_schema.get("min_duration_sec", 18.0))
+    max_d = float(rules_schema.get("max_duration_sec", 36.0))
+    dur = min(max_d, max(min_d, get_duration(master_wav)))
 
     framed_v, final_dur = build_continuous_full_screen_vertical_track(best_clip, dur)
     ov_png = render_themed_html5_overlay(ai_plan["hook_headline"], ai_plan["creator_pill"])
@@ -585,7 +608,7 @@ def main():
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", final_mp4
     ], check=True, timeout=240)
 
-    if not verify_video_not_frozen_qa_gate(final_mp4):
+    if not verify_video_not_frozen_qa_gate(final_mp4, min_dur=min_d, max_dur=max_d):
         os.remove(final_mp4)
         sys.exit(1)
 

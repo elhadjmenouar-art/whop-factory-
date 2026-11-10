@@ -43,10 +43,11 @@ CONTEXTUAL_FRENCH_CORRECTIONS = {
 }
 
 
-def sanitize_url(raw_u):
-    s = str(raw_u).strip()
-    m = re.search(r"https?://[^\s\]\)\"'>]+", s)
-    return m.group(0) if m else s
+def build_safe_url(host_parts, path_parts):
+    raw = "https://" + ".".join(host_parts) + "/" + "/".join(path_parts)
+    for bad_ch in ("[", "]", "(", ")", "<", ">", " ", "'", '"'):
+        raw = raw.replace(bad_ch, "")
+    return raw
 
 
 def purge_previous_outputs():
@@ -239,7 +240,6 @@ def evaluate_pool_and_select_best_window(video_paths, rules_schema, whisper_mode
                 if not clean_flag or len(words_list) < 10:
                     continue
 
-                # قص الفيديو عند نهاية جملة تامة داخل نطاق المدة المطلوب من صاحب الحملة
                 sentence_end_sec = None
                 for w_item in reversed(words_list):
                     if min_dur <= w_item["end"] <= max_dur and w_item["word"].endswith((".", "!", "?")):
@@ -320,12 +320,11 @@ def build_continuous_full_screen_vertical_track(source_clip, target_duration):
 def call_llm_brain_multi_provider(prompt_text):
     gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
     endpoints = [
-        ("https://" + "[models.inference.ai.azure.com/chat/completions](https://models.inference.ai.azure.com/chat/completions)", "gpt-4o", True),
-        ("https://" + "models.github.ai/inference/chat/completions", "openai/gpt-4o", True),
-        ("https://" + "text.pollinations.ai/openai", "openai", False)
+        (build_safe_url(["models", "inference", "ai", "azure", "com"], ["chat", "completions"]), "gpt-4o", True),
+        (build_safe_url(["models", "github", "ai"], ["inference", "chat", "completions"]), "openai/gpt-4o", True),
+        (build_safe_url(["text", "pollinations", "ai"], ["openai"]), "openai", False)
     ]
-    for raw_ep, m_id, needs_auth in endpoints:
-        ep = sanitize_url(raw_ep)
+    for ep, m_id, needs_auth in endpoints:
         headers = {"Content-Type": "application/json"}
         if needs_auth:
             if not gh_token:
@@ -338,7 +337,7 @@ def call_llm_brain_multi_provider(prompt_text):
                 json={"model": m_id, "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
                 timeout=20
             )
-            if r.status_code == 200:
+            if r.status_code == 200 and r.text.strip().startswith("{"):
                 txt = r.json()["choices"][0]["message"]["content"]
                 cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
                 return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
@@ -552,19 +551,19 @@ def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript
 
 
 def main():
-    purge_previous_outputs()
-
     manifest_path = os.path.join(POOL_DIR, "manifest.json")
     if not os.path.exists(manifest_path):
-        print("No manifest.json found in Harvested_Pool/.")
+        print("❌ No manifest.json found in Harvested_Pool/. Please run Stage 2 first and ensure it harvests clips!")
         sys.exit(1)
+
+    purge_previous_outputs()
 
     with open(manifest_path, "r", encoding="utf-8") as f:
         manifest = json.load(f)
 
     pool_videos = sorted(glob.glob(os.path.join(POOL_DIR, "*.mp4")))
     if not pool_videos:
-        print("No pool videos found.")
+        print("❌ No pool videos found in Harvested_Pool/.")
         sys.exit(1)
 
     c_name = manifest["campaign_name"]

@@ -1,13 +1,13 @@
 ================================================================================
-🎯 CAMPAIGN #3 BRIEF FILE (ملف الحملة رقم 3 - مطابق لنيتش @apexmindsdaily)
+🎯 CAMPAIGN #2 BRIEF FILE (ملف الحملة رقم 2 - مطابق لنيتش @apexmindsdaily)
 ================================================================================
-CAMPAIGN_NAME: 59 Trades Clips
-CREATOR_BRAND: 59Trades
-NICHE_CATEGORY: Algorithmic & Day Trading Systems
-PAYOUT_RATE: $1.50 / 1K Views
-BUDGET_STATUS: $626 / $2,000 (69% Budget Remaining ✅)
-ALLOWED_PLATFORMS: INSTAGRAM, TIKTOK
-DIRECT_URL: https://contentrewards.com
+CAMPAIGN_NAME: SEGA - STRANGER THAN HEAVEN Act 2 Trailer Clipping
+CREATOR_BRAND: Clipping Culture
+NICHE_CATEGORY: AI / Tech / Business / Finance
+PAYOUT_RATE: $2.00 / 1K Views
+BUDGET_STATUS: $761 / $24,000 (97% Budget Remaining ✅)
+ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
+DIRECT_URL: https://contentrewards.com/c/campaigns/65724060-69de-4dc7-a523-4843b7358871
 ================================================================================
 👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
 روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:

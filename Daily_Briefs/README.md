@@ -11,12 +11,12 @@
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_1_The_Iced_Coffee_Hour_Podcast.txt`
 - **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
 
-### 2. `La Martingale Podcast Clips` ($2.00 / 1K Views | المتبقي من الميزانية: 69%)
-- **التصنيف:** `Investment, FinTech & Wealth Podcast`
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_La_Martingale_Podcast_Clips.txt`
-- **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
+### 2. `SEGA - STRANGER THAN HEAVEN Act 2 Trailer Clipping` ($2.00 / 1K Views | المتبقي من الميزانية: 97%)
+- **التصنيف:** `AI / Tech / Business / Finance`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_SEGA_STRANGER_THAN_HEAVEN_Ac.txt`
+- **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`
 
-### 3. `59 Trades Clips` ($1.50 / 1K Views | المتبقي من الميزانية: 69%)
-- **التصنيف:** `Algorithmic & Day Trading Systems`
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_59_Trades_Clips.txt`
-- **المنصات المقبولة:** `INSTAGRAM, TIKTOK`
+### 3. `La Martingale Podcast Clips` ($2.00 / 1K Views | المتبقي من الميزانية: 69%)
+- **التصنيف:** `Investment, FinTech & Wealth Podcast`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_La_Martingale_Podcast_Clips.txt`
+- **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`

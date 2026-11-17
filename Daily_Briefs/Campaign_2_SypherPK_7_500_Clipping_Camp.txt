@@ -1,13 +1,13 @@
 ================================================================================
-🎯 CAMPAIGN #3 BRIEF FILE (ملف الحملة رقم 3 - مطابق لنيتش @apexmindsdaily)
+🎯 CAMPAIGN #2 BRIEF FILE (ملف الحملة رقم 2 - مطابق لنيتش @apexmindsdaily)
 ================================================================================
-CAMPAIGN_NAME: La Martingale Podcast Clips
-CREATOR_BRAND: La Martingale
-NICHE_CATEGORY: Investment, FinTech & Wealth Podcast
+CAMPAIGN_NAME: SypherPK $7,500 Clipping Campaign
+CREATOR_BRAND: Reach
+NICHE_CATEGORY: AI / Tech / Business / Finance
 PAYOUT_RATE: $2.00 / 1K Views
-BUDGET_STATUS: $309 / $1,000 (69% Budget Remaining ✅)
-ALLOWED_PLATFORMS: INSTAGRAM, TIKTOK, YOUTUBE
-DIRECT_URL: https://contentrewards.com
+BUDGET_STATUS: $0 / $7,500 (100% Budget Remaining ✅)
+ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
+DIRECT_URL: https://contentrewards.com/c/campaigns/f2c529a0-6777-4e8a-b50b-4c8bd4e4d90f
 ================================================================================
 👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
 روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:

@@ -11,12 +11,12 @@
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_1_The_Iced_Coffee_Hour_Podcast.txt`
 - **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
 
-### 2. `SEGA - STRANGER THAN HEAVEN Act 2 Trailer Clipping` ($2.00 / 1K Views | المتبقي من الميزانية: 97%)
+### 2. `SypherPK $7,500 Clipping Campaign` ($2.00 / 1K Views | المتبقي من الميزانية: 100%)
 - **التصنيف:** `AI / Tech / Business / Finance`
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_SEGA_STRANGER_THAN_HEAVEN_Ac.txt`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_SypherPK_7_500_Clipping_Camp.txt`
 - **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`
 
-### 3. `La Martingale Podcast Clips` ($2.00 / 1K Views | المتبقي من الميزانية: 69%)
-- **التصنيف:** `Investment, FinTech & Wealth Podcast`
-- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_La_Martingale_Podcast_Clips.txt`
-- **المنصات المقبولة:** `INSTAGRAM, TIKTOK, YOUTUBE`
+### 3. `$8,500 FaZe Tournament Clipping Campaign` ($2.00 / 1K Views | المتبقي من الميزانية: 99%)
+- **التصنيف:** `AI / Tech / Business / Finance`
+- **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_8_500_FaZe_Tournament_Clippi.txt`
+- **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`

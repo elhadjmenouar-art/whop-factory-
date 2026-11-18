@@ -16,7 +16,7 @@
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_2_SypherPK_7_500_Clipping_Camp.txt`
 - **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`
 
-### 3. `$8,500 FaZe Tournament Clipping Campaign` ($2.00 / 1K Views | المتبقي من الميزانية: 98%)
+### 3. `$8,500 FaZe Tournament Clipping Campaign` ($2.00 / 1K Views | المتبقي من الميزانية: 96%)
 - **التصنيف:** `AI / Tech / Business / Finance`
 - **الملف المخصص للصق الروابط والشروط:** `Daily_Briefs/Campaign_3_8_500_FaZe_Tournament_Clippi.txt`
 - **المنصات المقبولة:** `TIKTOK, INSTAGRAM, YOUTUBE`

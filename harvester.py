@@ -36,7 +36,6 @@ STRICT_BANNED_KEYWORDS = [
 
 
 def clean_and_normalize_url(raw_url):
-    """إزالة أي أقواس مربعة أو علامات Markdown قد تلتصق بالرابط"""
     u = str(raw_url).strip()
     u = u.replace("[", "").replace("]", "")
     if "](" in str(raw_url):
@@ -62,6 +61,14 @@ def extract_all_clean_urls(text):
         if cu and len(cu) > 12 and cu not in out:
             out.append(cu)
     return out
+
+
+def is_real_asset_url(u):
+    """يتحقق أن الرابط هو رابط أصول حقيقي وضعه المستخدم وليس رابط صفحة Whop الافتراضي"""
+    low = u.lower()
+    if any(p in low for p in ["[whop.com/](https://whop.com/)", "[contentrewards.com/](https://contentrewards.com/)"]):
+        return False
+    return True
 
 
 def is_content_ethically_clean(text_to_check):
@@ -193,42 +200,67 @@ def parse_brief_file(filepath):
 
     marker = "--- PASTE_OWNER_FILES_AND_RULES_BELOW ---"
     pasted = raw.split(marker, 1)[1].strip() if marker in raw else ""
-    # إذا كان المستخدم أو Stage 1 قد وضع الروابط في أي مكان في الملف نقرأ الملف بالكامل!
     full_content_for_links = pasted if len(pasted) >= 15 else raw.strip()
     meta["user_pasted_content"] = full_content_for_links
     meta["payout_numeric"] = parse_numeric_payout_value(meta["payout_rate"], raw)
-    # نستخرج كل الروابط من كامل الملف مع استبعاد روابط صفحة Whop العامة فقط
+
+    # استخراج الروابط الحقيقية التي أضافها المستخدم فقط (مع تجاهل رابط Whop الافتراضي الذي وضعه Stage 1)
     all_u = extract_all_clean_urls(raw)
-    usable_u = [u for u in all_u if "[whop.com/discover](https://whop.com/discover)" not in u.lower() and "contentrewards.com" not in u.lower()]
-    meta["extracted_urls"] = usable_u if usable_u else all_u
+    real_asset_urls = [u for u in all_u if is_real_asset_url(u)]
+    meta["extracted_urls"] = real_asset_urls
     return meta
 
 
-def select_best_daily_campaign_from_top_3():
+def get_ordered_campaigns_with_user_links():
+    """
+    يفحص مجلد Daily_Briefs/، ويتجاهل أي ملف لم يضع المستخدم فيه روابط حقيقية بعد (يحتوي فقط على رابط Whop)،
+    ويرتب الحملات التي تحتوي على روابطك الحقيقية لتنفيذها بالترتيب!
+    """
     candidate_files = sorted(glob.glob(os.path.join(BRIEFS_DIR, "*.txt")))
     if os.path.exists(LINKS_DIR):
         candidate_files += sorted(glob.glob(os.path.join(LINKS_DIR, "*.txt")))
 
-    print(f"📂 [Brief Scanner] Found {len(candidate_files)} text files in {BRIEFS_DIR}/ & {LINKS_DIR}/.")
-    populated_briefs = []
+    print(f"📂 [Brief Scanner] Scanning {len(candidate_files)} files in {BRIEFS_DIR}/...")
+    ready_briefs = []
     for fp in candidate_files:
         if os.path.basename(fp).lower() == "readme.txt":
             continue
         b_meta = parse_brief_file(fp)
-        print(f"   -> Inspecting '{os.path.basename(fp)}': Campaign='{b_meta['campaign_name']}' | Links={len(b_meta['extracted_urls'])} | Chars={len(b_meta['user_pasted_content'])}")
-        if len(b_meta["user_pasted_content"]) >= 10 and len(b_meta["extracted_urls"]) >= 1:
-            is_clean, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
-            if is_clean:
-                populated_briefs.append(b_meta)
-            else:
-                print(f"      🚫 Skipped due to ethical filter: {bad_w}")
+        real_links_count = len(b_meta["extracted_urls"])
+        if real_links_count == 0:
+            print(f"   ⏭️ Skipping '{os.path.basename(fp)}' (No user asset links pasted yet — only default Whop link).")
+            continue
 
-    if not populated_briefs:
-        return None
+        print(f"   ✅ Found READY brief '{os.path.basename(fp)}': Campaign='{b_meta['campaign_name']}' | UserLinks={real_links_count}")
+        is_clean, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
+        if is_clean:
+            ready_briefs.append(b_meta)
+        else:
+            print(f"      🚫 Rejected by ethical filter: {bad_w}")
 
-    populated_briefs.sort(key=lambda x: x["payout_numeric"], reverse=True)
-    top_3_daily = populated_briefs[:3]
+    if not ready_briefs:
+        return []
 
+    ready_briefs.sort(key=lambda x: x["payout_numeric"], reverse=True)
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    completed_today = []
+    if os.path.exists(LEDGER_FILE):
+        try:
+            with open(LEDGER_FILE, "r", encoding="utf-8") as f:
+                saved_l = json.load(f)
+            if saved_l.get("date") == today_str:
+                completed_today = saved_l.get("completed_today", [])
+        except Exception:
+            pass
+
+    # نضع الحملات الجاهزة التي لم تُنجز اليوم في المقدمة، وتليها البقية كاحتياط
+    uncompleted = [b for b in ready_briefs if b["campaign_name"] not in completed_today]
+    completed = [b for b in ready_briefs if b["campaign_name"] in completed_today]
+    return uncompleted + completed
+
+
+def mark_campaign_completed_today(campaign_name):
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     ledger = {"date": today_str, "completed_today": []}
     if os.path.exists(LEDGER_FILE):
@@ -239,23 +271,10 @@ def select_best_daily_campaign_from_top_3():
                 ledger = saved_l
         except Exception:
             pass
-
-    selected = None
-    for b in top_3_daily:
-        if b["campaign_name"] not in ledger["completed_today"]:
-            selected = b
-            break
-
-    if not selected:
-        selected = top_3_daily[0]
-        ledger["completed_today"] = []
-
-    ledger["completed_today"].append(selected["campaign_name"])
+    if campaign_name not in ledger["completed_today"]:
+        ledger["completed_today"].append(campaign_name)
     with open(LEDGER_FILE, "w", encoding="utf-8") as f:
         json.dump(ledger, f, ensure_ascii=False, indent=2)
-
-    print(f"🎯 [Selected Campaign] '{selected['campaign_name']}' ({selected['payout_rate']}) with {len(selected['extracted_urls'])} links!")
-    return selected
 
 
 def extract_campaign_rules_schema(full_text, campaign_name, creator_brand, explicit_platforms):
@@ -693,13 +712,9 @@ def normalize_clip_to_clean_segment(raw_path, dest_path, preferred_start=60.0, m
     return get_duration(dest_path) >= 12.0
 
 
-def main():
-    b_meta = select_best_daily_campaign_from_top_3()
-    if not b_meta:
-        print("❌ [Error] No campaign files with valid links found in Daily_Briefs/! Please check that your brief files contain links.")
-        sys.exit(1)
-
+def harvest_single_campaign_brief(b_meta):
     c_name = b_meta["campaign_name"]
+    print(f"\n🎯 [Processing Ready Brief] '{c_name}' ({b_meta['payout_rate']}) with {len(b_meta['extracted_urls'])} user links...")
     all_rules_docs = [b_meta["user_pasted_content"]]
     urls_to_process = list(b_meta["extracted_urls"])
     excel_and_channel_candidates = []
@@ -715,14 +730,14 @@ def main():
             if txt:
                 all_rules_docs.append(txt)
                 for cu in extract_all_clean_urls(txt):
-                    if cu not in urls_to_process:
+                    if is_real_asset_url(cu) and cu not in urls_to_process:
                         urls_to_process.append(cu)
         elif "[docs.google.com/spreadsheets](https://docs.google.com/spreadsheets)" in u_low:
             sh = fetch_google_sheet_plain_text(u)
             if sh:
                 all_rules_docs.append(sh[:4000])
                 for cu in extract_all_clean_urls(sh):
-                    if cu not in urls_to_process:
+                    if is_real_asset_url(cu) and cu not in urls_to_process:
                         urls_to_process.append(cu)
 
     full_docs_text = "\n\n".join(all_rules_docs)
@@ -781,10 +796,8 @@ def main():
                     raw_videos_with_start.append((pv, 30.0))
 
     if not raw_videos_with_start:
-        print("❌ Could not harvest any clean raw assets from provided campaign links.")
-        sys.exit(1)
+        return False
 
-    # الآن فقط (بعد التأكد من نجاح تحميل الفيديو الخام 100%) ننظف Harvested_Pool من المقاطع القديمة!
     for item in os.listdir(POOL_DIR):
         if item.endswith(".mp4") or item == "manifest.json":
             try:
@@ -802,7 +815,7 @@ def main():
             print(f"📦 Saved clean raw pool video #{i}: {dest} ({get_duration(dest):.1f}s)")
 
     if not saved_files:
-        sys.exit(1)
+        return False
 
     manifest = {
         "campaign_name": c_name,
@@ -817,8 +830,24 @@ def main():
     with open(os.path.join(POOL_DIR, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
-    shutil.rmtree(TEMP_DL, ignore_errors=True)
-    print(f"✅ STAGE 2 SUCCESS: Harvested {len(saved_files)} clean raw clips for '{c_name}' into '{POOL_DIR}/'!")
+    mark_campaign_completed_today(c_name)
+    return True
+
+
+def main():
+    ordered_briefs = get_ordered_campaigns_with_user_links()
+    if not ordered_briefs:
+        print("❌ [Waiting for User Links] None of the 3 campaign files in Daily_Briefs/ contain your asset links yet (only default Whop URLs found). Please paste your Drive/YouTube links inside the campaign file and save!")
+        sys.exit(1)
+
+    for b_meta in ordered_briefs:
+        if harvest_single_campaign_brief(b_meta):
+            shutil.rmtree(TEMP_DL, ignore_errors=True)
+            print(f"✅ STAGE 2 SUCCESS: Harvested clean raw clips for '{b_meta['campaign_name']}' into '{POOL_DIR}/'!")
+            sys.exit(0)
+
+    print("❌ Could not harvest any clean raw assets from any of the populated campaign files.")
+    sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -220,8 +220,7 @@ def evaluate_pool_and_select_best_window(video_paths, rules_schema, whisper_mode
             try:
                 audio_np = load_wav_as_float32(wav_16k)
                 segments, _ = whisper_model.transcribe(
-                    audio_np, language=lang_code, word_timestamps=True,
-                    initial_prompt="Investissement, bourse, SpaceX, Starlink, IPO, SPV, actions, dividendes, patrimoine."
+                    audio_np, language=lang_code, word_timestamps=True
                 )
                 raw_words = []
                 txt_parts = []
@@ -318,24 +317,18 @@ def build_continuous_full_screen_vertical_track(source_clip, target_duration):
 
 
 def call_llm_brain_multi_provider(prompt_text):
-    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
     endpoints = [
-        (build_safe_url(["models", "inference", "ai", "azure", "com"], ["chat", "completions"]), "gpt-4o", True),
-        (build_safe_url(["models", "github", "ai"], ["inference", "chat", "completions"]), "openai/gpt-4o", True),
-        (build_safe_url(["text", "pollinations", "ai"], ["openai"]), "openai", False)
+        (build_safe_url(["text", "pollinations", "ai"], ["openai"]), "openai"),
+        (build_safe_url(["api", "llm7", "io"], ["v1", "chat", "completions"]), "gpt-4o-mini")
     ]
-    for ep, m_id, needs_auth in endpoints:
-        headers = {"Content-Type": "application/json"}
-        if needs_auth:
-            if not gh_token:
-                continue
-            headers["Authorization"] = f"Bearer {gh_token}"
+    for ep, m_id in endpoints:
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer unused"}
         try:
             r = requests.post(
                 ep,
                 headers=headers,
                 json={"model": m_id, "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
-                timeout=20
+                timeout=22
             )
             if r.status_code == 200 and r.text.strip().startswith("{"):
                 txt = r.json()["choices"][0]["message"]["content"]
@@ -553,7 +546,7 @@ def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript
 def main():
     manifest_path = os.path.join(POOL_DIR, "manifest.json")
     if not os.path.exists(manifest_path):
-        print("❌ No manifest.json found in Harvested_Pool/. Please run Stage 2 first and ensure it harvests clips!")
+        print("❌ No manifest.json found in Harvested_Pool/.")
         sys.exit(1)
 
     purge_previous_outputs()

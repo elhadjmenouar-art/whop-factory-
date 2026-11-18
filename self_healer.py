@@ -8,7 +8,7 @@ MAESTRO_SYSTEM_CONSTITUTION = """
 [MAESTRO SYSTEM MISSION & UNBREAKABLE CONSTITUTION]
 أنت العقل الهندسي لنظام أتمتة المحتوى القصير المخصص للربح من المشاهدات (Pay-Per-View Content Rewards).
 الهدف التجاري والهندسي للنظام الذي لا يجوز تغييره أو نسيانه أبداً:
-1. العمل على الحملات الموجودة في Daily_Briefs/ بالترتيب حسب الأعلى سعراً (PAYOUT_RATE) لـ 3 حملات يومياً.
+1. العمل على 3 حملات يومياً: يختار Stage 1 أفضل 3 حملات، ويقوم المستخدم بلصق الروابط الحقيقية داخل الحملة، فيقوم Stage 2 بمعالجة الحملة التي تم حفظ الروابط الحقيقية بداخلها.
 2. الالتزام الحرفي بالروابط الموجودة داخل ملف الحملة فقط (Google Docs, Excel .xlsx, Google Drive, YouTube).
 3. منع سحب مقاطع YouTube Shorts (/shorts/) لتجنب الترجمة المزدوجة، وسحب الفيديوهات الخام فقط.
 4. ضبط مدة الفيديو حسب شروط صاحب الحملة (أو 20s-36s افتراضياً) بملء الشاشة 1080x1920 وبدون تجميد إطارات.
@@ -34,7 +34,6 @@ PACKAGE_IMPORT_MAP = {
 
 
 def build_safe_url(host_parts, path_parts):
-    """بناء الرابط بدون أي إمكانية لتدخل متصفح الهاتف أو إضافة أقواس Markdown"""
     raw = "https://" + ".".join(host_parts) + "/" + "/".join(path_parts)
     for bad_ch in ("[", "]", "(", ")", "<", ">", " ", "'", '"'):
         raw = raw.replace(bad_ch, "")
@@ -67,20 +66,14 @@ def heal_script_with_maestro_ai(script_name, error_log):
         f"=== RUNTIME ERROR LOG ===\n{error_log[-3500:]}"
     )
 
-    gh_token = os.environ.get("GITHUB_TOKEN", "").strip()
+    # استخدام أفضل السيرفرات المجانية المفتوحة على GitHub (بدون Azure المُلغى)
     endpoints = [
-        (build_safe_url(["models", "inference", "ai", "azure", "com"], ["chat", "completions"]), "gpt-4o", True),
-        (build_safe_url(["models", "github", "ai"], ["inference", "chat", "completions"]), "openai/gpt-4o", True),
-        (build_safe_url(["text", "pollinations", "ai"], ["openai"]), "openai", False)
+        (build_safe_url(["text", "pollinations", "ai"], ["openai"]), "openai"),
+        (build_safe_url(["api", "llm7", "io"], ["v1", "chat", "completions"]), "gpt-4o-mini")
     ]
 
-    for ep, model_name, needs_auth in endpoints:
-        headers = {"Content-Type": "application/json"}
-        if needs_auth:
-            if not gh_token:
-                continue
-            headers["Authorization"] = f"Bearer {gh_token}"
-
+    for ep, model_name in endpoints:
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer unused"}
         try:
             r = requests.post(
                 ep,

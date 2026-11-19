@@ -5,7 +5,7 @@ CAMPAIGN_NAME: $8,500 FaZe Tournament Clipping Campaign
 CREATOR_BRAND: ClippedIn
 NICHE_CATEGORY: AI / Tech / Business / Finance
 PAYOUT_RATE: $2.00 / 1K Views
-BUDGET_STATUS: $358 / $8,500 (96% Budget Remaining ✅)
+BUDGET_STATUS: $363 / $8,500 (96% Budget Remaining ✅)
 ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
 DIRECT_URL: https://contentrewards.com/c/campaigns/200ea21b-be80-4db8-b552-8e32b148604e
 ================================================================================

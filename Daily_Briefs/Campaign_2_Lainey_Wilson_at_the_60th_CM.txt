@@ -1,13 +1,13 @@
 ================================================================================
-🎯 CAMPAIGN #3 BRIEF FILE (ملف الحملة رقم 3 - مطابق لنيتش @apexmindsdaily)
+🎯 CAMPAIGN #2 BRIEF FILE (ملف الحملة رقم 2 - مطابق لنيتش @apexmindsdaily)
 ================================================================================
-CAMPAIGN_NAME: $8,500 FaZe Tournament Clipping Campaign
-CREATOR_BRAND: ClippedIn
+CAMPAIGN_NAME: Lainey Wilson at the 60th CMA Awards Performance
+CREATOR_BRAND: The Clip Ship
 NICHE_CATEGORY: AI / Tech / Business / Finance
 PAYOUT_RATE: $2.00 / 1K Views
-BUDGET_STATUS: $363 / $8,500 (96% Budget Remaining ✅)
+BUDGET_STATUS: $0 / $1,000 (100% Budget Remaining ✅)
 ALLOWED_PLATFORMS: TIKTOK, INSTAGRAM, YOUTUBE
-DIRECT_URL: https://contentrewards.com/c/campaigns/200ea21b-be80-4db8-b552-8e32b148604e
+DIRECT_URL: https://contentrewards.com/c/campaigns/3aa8e0cb-5d90-4ce2-87bc-c1dac93658f4
 ================================================================================
 👇 الصق بالأسفل كل ما نسخته من داخل الحملة بعد الانضمام إليها (روابط Google Drive،
 روابط Google Docs، روابط YouTube، وكود الفتح إن وجد) ثم اضغط Commit ليبدأ صنع الفيديو فوراً:

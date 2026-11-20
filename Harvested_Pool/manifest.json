@@ -1,0 +1,68 @@
+{
+  "campaign_name": "Lucky Latvian X GTA6",
+  "creator_brand": "Lucky Latvian X GTA6",
+  "payout_rate": "$2.00 / 1K Views",
+  "payout_numeric": 2.0,
+  "allowed_platforms": [
+    "tiktok",
+    "instagram",
+    "youtube"
+  ],
+  "pool_videos": [
+    "source_clip_01.mp4",
+    "source_clip_02.mp4",
+    "source_clip_03.mp4"
+  ],
+  "rules_schema": {
+    "language": "en",
+    "target_platforms": [
+      "tiktok",
+      "instagram",
+      "youtube"
+    ],
+    "min_duration_sec": 18.0,
+    "max_duration_sec": 36.0,
+    "required_mentions": [
+      "@luckylatvianxgta6"
+    ],
+    "required_hashtags": [
+      "#investing",
+      "#finance",
+      "#business",
+      "#podcast",
+      "#wealth"
+    ],
+    "topic_keywords": [
+      "gameplay",
+      "stream",
+      "moments",
+      "chaos",
+      "funny",
+      "fails",
+      "story",
+      "check",
+      "klipzyio",
+      "first",
+      "views",
+      "second",
+      "surprising",
+      "funniest",
+      "moment",
+      "intros",
+      "vertical",
+      "tiktok",
+      "instagram",
+      "reels",
+      "claims",
+      "about",
+      "lucky",
+      "latvian",
+      "provided",
+      "reuploads",
+      "someone",
+      "botted",
+      "bought"
+    ]
+  },
+  "full_instructions": "https://drive.google.com/drive/folders/1OS63funnUGmr4DGF6Tifx0gMYQ8l50oK\n\nClip GTA 6 only: gameplay, stream moments, NPC chaos, funny fails or big story moments. For more check - t.me/klipzyIO\n\nEU first views!\n\nHook in the first second: open on the most surprising or funniest moment, no slow intros.\n\nPost in 9:16 vertical on TikTok, Instagram Reels or YouTube Shorts.\n\nDon't add your own claims about Lucky Latvian; use the CTA as provided.\n\nNo reuploads of someone else's edit and no botted or bought views."
+}

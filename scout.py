@@ -1,9 +1,10 @@
+import glob
+import json
 import os
 import re
 import sys
-import glob
-import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+
 from playwright.sync_api import sync_playwright
 
 BRIEFS_DIR = "Daily_Briefs"
@@ -372,7 +373,7 @@ def write_campaign_brief_files(top_campaigns):
         except Exception:
             pass
 
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    today_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     readme_lines = [
         f"# Daily Top 3 Active High-RPM Campaigns ({today_str})",
         "",

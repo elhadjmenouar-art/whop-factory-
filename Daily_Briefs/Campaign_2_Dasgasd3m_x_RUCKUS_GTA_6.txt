@@ -1,0 +1,9 @@
+CAMPAIGN_NAME: Dasgasd3m x RUCKUS | GTA 6
+CREATOR_BRAND: Dasgasd3m
+STATUS: ACTIVE
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $846 left / $1,000 (85% remaining)
+ALLOWED_PLATFORMS: tiktok, youtube
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/051002dd-5c46-43d0-a446-43f2957ba3a9
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

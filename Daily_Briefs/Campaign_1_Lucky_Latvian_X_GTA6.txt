@@ -1,0 +1,9 @@
+CAMPAIGN_NAME: Lucky Latvian X GTA6
+CREATOR_BRAND: Lucky Latvian X GTA6
+STATUS: ACTIVE
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $982 left / $1,000 (98% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/168599e4-92fa-4e52-9ef6-2556a30381e7
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

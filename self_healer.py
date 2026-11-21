@@ -1,21 +1,6 @@
-import os
 import re
 import sys
 import subprocess
-import requests
-
-MAESTRO_SYSTEM_CONSTITUTION = """
-[MAESTRO SYSTEM MISSION & UNBREAKABLE CONSTITUTION]
-أنت العقل الهندسي لنظام أتمتة المحتوى القصير المخصص للربح من المشاهدات (Pay-Per-View Content Rewards).
-الهدف التجاري والهندسي للنظام الذي لا يجوز تغييره أو نسيانه أبداً:
-1. العمل على 3 حملات يومياً: يختار Stage 1 أفضل 3 حملات، ويقوم المستخدم بلصق الروابط الحقيقية داخل الحملة، فيقوم Stage 2 بمعالجة الحملة التي تم حفظ الروابط الحقيقية بداخلها.
-2. الالتزام الحرفي بالروابط الموجودة داخل ملف الحملة فقط (Google Docs, Excel .xlsx, Google Drive, YouTube).
-3. منع سحب مقاطع YouTube Shorts (/shorts/) لتجنب الترجمة المزدوجة، وسحب الفيديوهات الخام فقط.
-4. ضبط مدة الفيديو حسب شروط صاحب الحملة (أو 20s-36s افتراضياً) بملء الشاشة 1080x1920 وبدون تجميد إطارات.
-5. كتابة الوصف والهاشتاغات والمنشن الإجباري في Promo_Kit.txt للمنصات التي يطلبها صاحب الحملة (TikTok, Instagram, YouTube Shorts) مع سؤال تفاعلي لرفع المشاهدات.
-
-أصلح الخطأ البرمجي المرفق في السجل دون حذف أي ميزة. أعد كتابة الكود المصحح بالكامل داخل بلوك ```python فقط.
-"""
 
 PACKAGE_IMPORT_MAP = {
     "cv2": "opencv-python-headless",
@@ -27,17 +12,11 @@ PACKAGE_IMPORT_MAP = {
     "playwright": "playwright",
     "faster_whisper": "faster-whisper",
     "mediapipe": "mediapipe",
+    "scenedetect": "scenedetect[opencv]",
     "PIL": "Pillow",
     "numpy": "numpy",
     "requests": "requests[socks]"
 }
-
-
-def build_safe_url(host_parts, path_parts):
-    raw = "https://" + ".".join(host_parts) + "/" + "/".join(path_parts)
-    for bad_ch in ("[", "]", "(", ")", "<", ">", " ", "'", '"'):
-        raw = raw.replace(bad_ch, "")
-    return raw
 
 
 def run_ruff_linter(script_name):
@@ -51,58 +30,20 @@ def auto_install_missing_module_if_needed(error_log):
         return False
     missing_mod = m.group(1).split(".")[0]
     pkg_to_install = PACKAGE_IMPORT_MAP.get(missing_mod, missing_mod)
-    print(f"📦 [Maestro /fortify] Auto-installing missing package '{pkg_to_install}'...")
+    print(f"📦 [Maestro /fortify] Auto-installing missing package '{pkg_to_install}' for '{missing_mod}'...")
     res = subprocess.run(["pip", "install", "-U", pkg_to_install], check=False)
     return res.returncode == 0
 
 
-def heal_script_with_maestro_ai(script_name, error_log):
-    with open(script_name, "r", encoding="utf-8") as f:
-        current_code = f.read()
-
-    prompt = (
-        f"{MAESTRO_SYSTEM_CONSTITUTION}\n\n"
-        f"=== TARGET SCRIPT: {script_name} ===\n{current_code}\n\n"
-        f"=== RUNTIME ERROR LOG ===\n{error_log[-3500:]}"
-    )
-
-    # استخدام أفضل السيرفرات المجانية المفتوحة على GitHub (بدون Azure المُلغى)
-    endpoints = [
-        (build_safe_url(["text", "pollinations", "ai"], ["openai"]), "openai"),
-        (build_safe_url(["api", "llm7", "io"], ["v1", "chat", "completions"]), "gpt-4o-mini")
-    ]
-
-    for ep, model_name in endpoints:
-        headers = {"Content-Type": "application/json", "Authorization": "Bearer unused"}
-        try:
-            r = requests.post(
-                ep,
-                headers=headers,
-                json={"model": model_name, "messages": [{"role": "user", "content": prompt}], "temperature": 0.1},
-                timeout=50
-            )
-            if r.status_code == 200 and r.text.strip().startswith("{"):
-                reply = r.json()["choices"][0]["message"]["content"]
-                m_code = re.search(r"```(?:python)?\s*(.*?)```", reply, flags=re.DOTALL)
-                new_code = m_code.group(1).strip() if m_code else reply.strip()
-                if "def main(" in new_code and len(new_code) > 600:
-                    with open(script_name, "w", encoding="utf-8") as f:
-                        f.write(new_code + "\n")
-                    print(f"🛠️ [Maestro /refine] Auto-healed {script_name} via {model_name}!")
-                    return True
-        except Exception as e:
-            print(f"   -> Healer endpoint note ({model_name}): {e}")
-    return False
-
-
 def main():
     if len(sys.argv) < 2:
+        print("Usage: python3 self_healer.py <script.py>")
         sys.exit(1)
-    target_script = sys.argv[1]
 
-    for attempt in range(1, 4):
+    target_script = sys.argv[1]
+    for attempt in range(1, 3):
         run_ruff_linter(target_script)
-        print(f"🚀 [Maestro Runner] Executing {target_script} (Attempt {attempt}/3)...")
+        print(f"🚀 [Maestro Runner] Executing {target_script} (Attempt {attempt}/2)...")
         proc = subprocess.run(
             ["python3", "-u", target_script],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -115,10 +56,7 @@ def main():
         if auto_install_missing_module_if_needed(proc.stdout):
             print("🔄 Retrying immediately after installing missing package...")
             continue
-
-        if attempt < 3:
-            if not heal_script_with_maestro_ai(target_script, proc.stdout):
-                break
+        break
 
     sys.exit(1)
 

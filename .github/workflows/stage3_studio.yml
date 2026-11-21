@@ -1,45 +1,55 @@
-name: Stage 3 - AI Video Studio & QA Gate (Ruff + AI Self-Healing)
+name: Stage 3 - Dual-Mode AI Video Studio (Ollama + Whisper + PySceneDetect)
 
 on:
-  push:
-    paths:
-      - 'Harvested_Pool/**'
   workflow_dispatch:
 
 permissions:
   contents: write
-  models: read
 
 jobs:
   render_campaign_video:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PYTHONUNBUFFERED: "1"
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Install System Media Dependencies
+      - name: Start Local Ollama AI Brain
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          nohup ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 1
+          done
+          for m in qwen3.5:4b qwen3:4b qwen2.5:3b; do
+            if ollama pull "$m"; then
+              echo "OLLAMA_MODEL=$m" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+
+      - name: Install System Media Dependencies & Fonts
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true update
-          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg fonts-dejavu-core fonts-liberation libgl1 curl git
+          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg libgl1 fonts-liberation
 
-      - name: Install Studio AI Stack & Ruff Linter
+      - name: Install Studio AI Stack (Whisper + MediaPipe + PySceneDetect)
         run: |
           pip install --upgrade pip
-          pip install -U ruff faster-whisper mediapipe opencv-python-headless Pillow numpy requests playwright
+          pip install -U ruff requests opencv-python-headless numpy faster-whisper mediapipe "scenedetect[opencv]" playwright
           playwright install --with-deps chromium
 
-      - name: Run Studio with Ruff, AI Self-Healer & Video QA Gate
+      - name: Run Stage 3 Dual-Mode AI Video Studio
         run: python3 -u self_healer.py studio.py
 
-      - name: Commit Verified Video & Any Auto-Healed Code
+      - name: Commit Verified Video & Promo Kit
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 3 Studio Bot"
-          git add -A Ready_To_Publish/ studio.py
-          git diff --staged --quiet || git commit -m "Stage 3: Rendered QA-verified HD clip"
+          git add -A Ready_To_Publish/
+          git diff --staged --quiet || git commit -m "Stage 3: Rendered QA-verified vertical video & promo kit"
           git push

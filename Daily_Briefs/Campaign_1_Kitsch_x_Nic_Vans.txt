@@ -2,7 +2,7 @@ CAMPAIGN_NAME: Kitsch x Nic Vans
 CREATOR_BRAND: Kitsch
 STATUS: ACTIVE
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $39,970 left / $40,000 (100% remaining)
+REMAINING_BUDGET: $39,949 left / $40,000 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/2f4e4a26-0643-449f-80da-db22d0755d21
 

@@ -1,10 +1,10 @@
-# Daily Top 3 Active High-RPM Campaigns (2026-11-20 17:43 UTC)
+# Daily Top 3 Active High-RPM Campaigns (2026-11-21 08:00 UTC)
 
 | # | Campaign | Payout (RPM) | Remaining Budget | Allowed Platforms | Link |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| 1 | **Lucky Latvian X GTA6** | $2.00 / 1K Views | $982 left / $1,000 (98% remaining) | tiktok, instagram, youtube | [Open Campaign](https://contentrewards.com/c/campaigns/168599e4-92fa-4e52-9ef6-2556a30381e7) |
-| 2 | **Dasgasd3m x RUCKUS | GTA 6** | $2.00 / 1K Views | $846 left / $1,000 (85% remaining) | tiktok, youtube | [Open Campaign](https://contentrewards.com/c/campaigns/051002dd-5c46-43d0-a446-43f2957ba3a9) |
-| 3 | **Kitsch x Nic Vans** | $1.50 / 1K Views | $39,970 left / $40,000 (100% remaining) | tiktok, instagram, youtube | [Open Campaign](https://contentrewards.com/c/campaigns/2f4e4a26-0643-449f-80da-db22d0755d21) |
+| 1 | **Kitsch x Nic Vans** | $1.50 / 1K Views | $39,949 left / $40,000 (100% remaining) | tiktok, instagram, youtube | [Open Campaign](https://contentrewards.com/c/campaigns/2f4e4a26-0643-449f-80da-db22d0755d21) |
+| 2 | **$5,000 Lauren Hamden GTA 6 Clipping Campaign** | $1.50 / 1K Views | $3,895 left / $5,000 (78% remaining) | tiktok, instagram | [Open Campaign](https://contentrewards.com/c/campaigns/dd617572-f0f7-4754-8df5-4c0deb81763a) |
+| 3 | **ARCADE - AI VIDEO EDITING ASSISTANT** | $1.00 / 1K Views | $9,973 left / $10,000 (100% remaining) | tiktok, instagram, youtube | [Open Campaign](https://contentrewards.com/c/campaigns/bcd2f999-814a-4056-ae7e-c7c8012fab0b) |
 
 ### خطوتك التالية:
 1. افتح أي ملف حملة من الملفات الثلاثة أعلاه.

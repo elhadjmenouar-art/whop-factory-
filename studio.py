@@ -7,12 +7,12 @@ import wave
 import html
 import shutil
 import subprocess
-import requests
 import cv2
 import numpy as np
 from datetime import datetime, timezone
 from faster_whisper import WhisperModel
 from playwright.sync_api import sync_playwright
+import ai_brain
 
 BRAND_HANDLE = "@apexmindsdaily"
 POOL_DIR = "Harvested_Pool"
@@ -31,27 +31,14 @@ STRICT_BANNED_KEYWORDS = [
 ]
 
 CONTEXTUAL_FRENCH_CORRECTIONS = {
-    "CAHIMENT": "CAÏMANS",
-    "CAÏMAN": "CAÏMANS",
-    "CAYMAN": "CAÏMANS",
-    "SPACE X": "SPACEX",
-    "STAR LINK": "STARLINK",
-    "I P O": "IPO",
-    "S P V": "SPV",
-    "BLACK ROCK": "BLACKROCK",
-    "BIT COIN": "BITCOIN"
+    "CAHIMENT": "CAÏMANS", "CAÏMAN": "CAÏMANS", "CAYMAN": "CAÏMANS",
+    "SPACE X": "SPACEX", "STAR LINK": "STARLINK", "I P O": "IPO",
+    "S P V": "SPV", "BLACK ROCK": "BLACKROCK", "BIT COIN": "BITCOIN"
 }
 
 
-def build_safe_url(host_parts, path_parts):
-    raw = "https://" + ".".join(host_parts) + "/" + "/".join(path_parts)
-    for bad_ch in ("[", "]", "(", ")", "<", ">", " ", "'", '"'):
-        raw = raw.replace(bad_ch, "")
-    return raw
-
-
 def purge_previous_outputs():
-    print("🧹 [Studio Auto-Cleaner] Removing old outputs from Ready_To_Publish/...")
+    print("🧹 [Studio Auto-Cleaner] Cleaning previous outputs in Ready_To_Publish/...")
     for folder in [OUTPUT_DIR, WORK_DIR]:
         if os.path.exists(folder):
             for item in os.listdir(folder):
@@ -98,6 +85,14 @@ def get_duration(file_path):
         return 0.0
 
 
+def has_audio_stream(file_path):
+    res = run_cmd([
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_type", "-of", "default=noprint_wrappers=1:nokey=1", file_path
+    ], check=False, timeout=15)
+    return "audio" in (res.stdout or "").lower()
+
+
 def get_video_dimensions(file_path):
     try:
         res = run_cmd([
@@ -112,10 +107,10 @@ def get_video_dimensions(file_path):
     return 1920, 1080
 
 
-def verify_video_not_frozen_qa_gate(video_path, min_dur=14.0, max_dur=55.0):
+def verify_video_not_frozen_qa_gate(video_path, min_dur=10.0, max_dur=58.0):
     dur = get_duration(video_path)
-    if dur < (min_dur - 2.0) or dur > (max_dur + 3.0):
-        print(f"❌ [QA Gate Failed] Duration {dur:.1f}s outside allowed campaign window ({min_dur:.0f}s-{max_dur:.0f}s)")
+    if dur < max(8.0, min_dur - 3.0) or dur > (max_dur + 4.0):
+        print(f"❌ [QA Gate Failed] Duration {dur:.1f}s outside campaign window ({min_dur:.0f}s-{max_dur:.0f}s)")
         return False
 
     w, h = get_video_dimensions(video_path)
@@ -135,8 +130,7 @@ def verify_video_not_frozen_qa_gate(video_path, min_dur=14.0, max_dur=55.0):
         cap.set(cv2.CAP_PROP_POS_FRAMES, sp)
         ret, frm = cap.read()
         if ret and frm is not None:
-            crop_center = cv2.cvtColor(frm[400:1200, 150:930], cv2.COLOR_BGR2GRAY)
-            frames.append(crop_center)
+            frames.append(cv2.cvtColor(frm[400:1200, 150:930], cv2.COLOR_BGR2GRAY))
     cap.release()
 
     if len(frames) >= 3:
@@ -146,7 +140,7 @@ def verify_video_not_frozen_qa_gate(video_path, min_dur=14.0, max_dur=55.0):
             print(f"❌ [QA Gate Failed] Video frame freeze detected (diff={diff_1:.2f}, {diff_2:.2f})!")
             return False
 
-    print(f"✅ [QA Gate Passed] Video verified: {dur:.1f}s, 1080x1920, active motion confirmed!")
+    print(f"✅ [QA Gate Passed] Verified {dur:.1f}s, 1080x1920 Full-Screen HD, active motion confirmed!")
     return True
 
 
@@ -189,79 +183,174 @@ def merge_apostrophe_tokens_in_word_list(raw_words):
     return merged
 
 
-def evaluate_pool_and_select_best_window(video_paths, rules_schema, whisper_model):
-    best_clip = None
-    best_words = []
-    best_transcript = ""
-    best_score = -1
-    lang_code = rules_schema.get("language", "fr")
+def compute_video_motion_action_profile(video_path):
+    """تحليل كثافة الحركة عبر OpenCV + PySceneDetect لاقتناص أقوى لحظة أكشن في مقاطع الألعاب"""
+    scene_count = 0
+    try:
+        from scenedetect import detect, ContentDetector
+        scenes = detect(video_path, ContentDetector(threshold=28.0))
+        scene_count = len(scenes)
+    except Exception:
+        pass
+
+    cap = cv2.VideoCapture(video_path)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    if total_f < 30:
+        cap.release()
+        return 0.0, 0.0
+
+    sec_scores = []
+    prev_gray = None
+    step = max(1, int(fps / 2))  # عينتان في الثانية
+    for f_idx in range(0, total_f, step):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+        ret, frame = cap.read()
+        if not ret or frame is None:
+            continue
+        small_g = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90))
+        if prev_gray is not None:
+            diff_val = float(np.mean(cv2.absdiff(prev_gray, small_g)))
+            sec_scores.append((f_idx / fps, diff_val))
+        prev_gray = small_g
+    cap.release()
+
+    if not sec_scores:
+        return 0.0, 0.0
+
+    avg_motion = float(np.mean([s[1] for s in sec_scores]))
+    # اختيار نقطة بداية حماسية (تتجنب البدايات البطيئة وتحقق Hook in the first second)
+    best_start_sec = 0.0
+    best_burst = -1.0
+    for t_sec, m_val in sec_scores:
+        if t_sec <= max(0.0, (total_f / fps) - 16.0) and m_val > best_burst:
+            best_burst = m_val
+            best_start_sec = max(0.0, t_sec - 0.5)
+
+    total_score = avg_motion + (scene_count * 1.5)
+    return total_score, best_start_sec
+
+
+def evaluate_pool_dual_mode(video_paths, rules_schema, whisper_model):
+    """
+    محرك التقييم ثنائي الوضع:
+    1. يفحص الكلام بـ faster-whisper + Silero VAD المدمج (vad_filter=True).
+    2. يفحص الحركة والأكشن بـ PySceneDetect + OpenCV.
+    3. إذا كانت الحملة بودكاست ووجد كلاماً (>= 8 كلمات)، يختار أفضل نافذة حوارية.
+    4. إذا كانت الحملة ألعاباً (مثل GTA 6) أو بدون حوار طويل، ينتقل تلقائياً للوضع البصري ولا يرفض الفيديو أبداً!
+    """
+    lang_code = rules_schema.get("language", "en")
+    content_mode = rules_schema.get("content_mode", "podcast_speech")
     topic_kws = rules_schema.get("topic_keywords", [])
-    min_dur = float(rules_schema.get("min_duration_sec", 18.0))
+    min_dur = float(rules_schema.get("min_duration_sec", 16.0))
     max_dur = float(rules_schema.get("max_duration_sec", 36.0))
+
+    best_speech = None
+    best_visual = None
 
     for idx, vp in enumerate(video_paths, start=1):
         total_dur = get_duration(vp)
-        if total_dur < 12.0:
+        if total_dur < 8.0:
+            print(f"   ⏭️ Clip #{idx} too short ({total_dur:.1f}s).")
             continue
 
-        clip_len = min(max_dur, max(min_dur, total_dur - 0.2))
+        motion_score, action_start = compute_video_motion_action_profile(vp)
+        clip_start = action_start if (content_mode == "gaming_visual" and total_dur > (min_dur + 4.0)) else 0.0
+        clip_len = min(max_dur, max(min(min_dur, total_dur - 0.1), total_dur - clip_start - 0.1))
+
         sub_mp4 = os.path.join(WORK_DIR, f"eval_{idx:02d}.mp4")
         wav_16k = os.path.join(WORK_DIR, f"eval_{idx:02d}.wav")
 
         run_cmd([
-            "ffmpeg", "-y", "-i", vp, "-t", f"{clip_len:.2f}",
+            "ffmpeg", "-y", "-ss", f"{clip_start:.2f}", "-i", vp, "-t", f"{clip_len:.2f}",
             "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "aac", sub_mp4
         ], check=False, timeout=60)
-        run_cmd([
-            "ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k
-        ], check=False, timeout=30)
 
-        if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 10000:
-            try:
-                audio_np = load_wav_as_float32(wav_16k)
-                segments, _ = whisper_model.transcribe(
-                    audio_np, language=lang_code, word_timestamps=True
-                )
-                raw_words = []
-                txt_parts = []
-                for seg in segments:
-                    if seg.text.strip():
-                        txt_parts.append(clean_and_fix_french_apostrophes(seg.text.strip()))
-                    if seg.words:
-                        for w in seg.words:
-                            tok = clean_and_fix_french_apostrophes(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
-                            if tok:
-                                raw_words.append({"word": tok, "start": w.start, "end": w.end})
+        words_list = []
+        transcript_candidate = ""
 
-                words_list = merge_apostrophe_tokens_in_word_list(raw_words)
-                transcript_candidate = clean_and_fix_french_apostrophes(" ".join(txt_parts))
-                clean_flag, _ = is_content_ethically_clean(transcript_candidate)
-                if not clean_flag or len(words_list) < 10:
-                    continue
+        if has_audio_stream(sub_mp4):
+            run_cmd([
+                "ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k
+            ], check=False, timeout=30)
 
-                sentence_end_sec = None
-                for w_item in reversed(words_list):
-                    if min_dur <= w_item["end"] <= max_dur and w_item["word"].endswith((".", "!", "?")):
-                        sentence_end_sec = min(clip_len, w_item["end"] + 0.35)
-                        break
-                if sentence_end_sec and sentence_end_sec < (clip_len - 0.4):
-                    trimmed_mp4 = os.path.join(WORK_DIR, f"eval_trim_{idx:02d}.mp4")
-                    run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}", "-c", "copy", trimmed_mp4], check=False, timeout=20)
-                    if get_duration(trimmed_mp4) >= (min_dur - 1.0):
-                        sub_mp4 = trimmed_mp4
-                        words_list = [w for w in words_list if w["start"] <= sentence_end_sec]
+            if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 8000:
+                try:
+                    audio_np = load_wav_as_float32(wav_16k)
+                    segments, _ = whisper_model.transcribe(
+                        audio_np, language=lang_code, word_timestamps=True, vad_filter=True
+                    )
+                    raw_words, txt_parts = [], []
+                    for seg in segments:
+                        if seg.text.strip():
+                            txt_parts.append(clean_and_fix_french_apostrophes(seg.text.strip()))
+                        if seg.words:
+                            for w in seg.words:
+                                tok = clean_and_fix_french_apostrophes(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
+                                if tok:
+                                    raw_words.append({"word": tok, "start": w.start, "end": w.end})
+                    words_list = merge_apostrophe_tokens_in_word_list(raw_words)
+                    transcript_candidate = clean_and_fix_french_apostrophes(" ".join(txt_parts))
+                except Exception as e_w:
+                    print(f"   -> Whisper note on clip #{idx}: {e_w}")
 
-                kw_hits = sum(4 for kw in topic_kws if kw in transcript_candidate.lower())
-                cand_score = len(words_list) + kw_hits
-                if cand_score > best_score:
-                    best_score = cand_score
-                    best_clip = sub_mp4
-                    best_words = words_list
-                    best_transcript = transcript_candidate
-            except Exception:
-                pass
+        clean_flag, bad_w = is_content_ethically_clean(transcript_candidate)
+        if not clean_flag:
+            print(f"   🚫 Clip #{idx} rejected by ethical speech filter ('{bad_w}').")
+            continue
 
-    return best_clip, best_words, best_transcript
+        print(f"   🎬 Evaluated Clip #{idx}: dur={get_duration(sub_mp4):.1f}s | words={len(words_list)} | motion={motion_score:.1f}")
+
+        # مرشح الوضع البصري/الألعاب (متاح دائماً لأي فيديو متحرك ونظيف)
+        if best_visual is None or motion_score > best_visual["score"]:
+            best_visual = {
+                "score": motion_score,
+                "clip": sub_mp4,
+                "words": words_list if len(words_list) >= 4 else [],
+                "transcript": transcript_candidate,
+                "mode": "gaming_visual"
+            }
+
+        # مرشح وضع البودكاست/الحوار
+        if len(words_list) >= 8:
+            final_sub = sub_mp4
+            final_words = words_list
+            sentence_end_sec = None
+            for w_item in reversed(words_list):
+                if min_dur <= w_item["end"] <= max_dur and w_item["word"].endswith((".", "!", "?")):
+                    sentence_end_sec = min(clip_len, w_item["end"] + 0.35)
+                    break
+            if sentence_end_sec and sentence_end_sec < (clip_len - 0.4):
+                trimmed_mp4 = os.path.join(WORK_DIR, f"eval_trim_{idx:02d}.mp4")
+                run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end_sec:.2f}", "-c", "copy", trimmed_mp4], check=False, timeout=20)
+                if get_duration(trimmed_mp4) >= (min_dur - 1.5):
+                    final_sub = trimmed_mp4
+                    final_words = [w for w in words_list if w["start"] <= sentence_end_sec]
+
+            kw_hits = sum(4 for kw in topic_kws if kw in transcript_candidate.lower())
+            speech_score = len(final_words) + kw_hits
+            if best_speech is None or speech_score > best_speech["score"]:
+                best_speech = {
+                    "score": speech_score,
+                    "clip": final_sub,
+                    "words": final_words,
+                    "transcript": transcript_candidate,
+                    "mode": "podcast_speech"
+                }
+
+    if content_mode == "gaming_visual" and best_visual:
+        print("🎮 [Stage 3 Mode] Selected GAMING / HIGH-ACTION VISUAL MODE!")
+        return best_visual["clip"], best_visual["words"], best_visual["transcript"], "gaming_visual"
+
+    if best_speech:
+        print("🎙️ [Stage 3 Mode] Selected PODCAST / ACTIVE-SPEECH MODE!")
+        return best_speech["clip"], best_speech["words"], best_speech["transcript"], "podcast_speech"
+
+    if best_visual:
+        print("🎮 [Stage 3 Auto-Fallback] Low spoken dialogue detected — switched seamlessly to VISUAL/GAMING MODE!")
+        return best_visual["clip"], best_visual["words"], best_visual["transcript"], "gaming_visual"
+
+    return None, [], "", content_mode
 
 
 def detect_speaker_2d_face_center(video_path):
@@ -292,10 +381,10 @@ def detect_speaker_2d_face_center(video_path):
     return 0.5, 0.42
 
 
-def build_continuous_full_screen_vertical_track(source_clip, target_duration):
+def build_continuous_full_screen_vertical_track(source_clip, target_duration, active_mode):
     src_w, src_h = get_video_dimensions(source_clip)
-    face_x, _ = detect_speaker_2d_face_center(source_clip)
-    safe_dur = min(target_duration, max(14.0, get_duration(source_clip) - 0.1))
+    face_x = 0.5 if active_mode == "gaming_visual" else detect_speaker_2d_face_center(source_clip)[0]
+    safe_dur = min(target_duration, max(8.0, get_duration(source_clip) - 0.1))
 
     aspect = float(src_w) / float(max(1, src_h))
     if aspect >= 1.0:
@@ -316,98 +405,46 @@ def build_continuous_full_screen_vertical_track(source_clip, target_duration):
     return framed_visual, safe_dur
 
 
-def call_llm_brain_multi_provider(prompt_text):
-    endpoints = [
-        (build_safe_url(["text", "pollinations", "ai"], ["openai"]), "openai"),
-        (build_safe_url(["api", "llm7", "io"], ["v1", "chat", "completions"]), "gpt-4o-mini")
-    ]
-    for ep, m_id in endpoints:
-        headers = {"Content-Type": "application/json", "Authorization": "Bearer unused"}
-        try:
-            r = requests.post(
-                ep,
-                headers=headers,
-                json={"model": m_id, "messages": [{"role": "user", "content": prompt_text}], "temperature": 0.3},
-                timeout=22
-            )
-            if r.status_code == 200 and r.text.strip().startswith("{"):
-                txt = r.json()["choices"][0]["message"]["content"]
-                cleaned = re.sub(r"^```(?:json)?|```$", "", txt.strip(), flags=re.MULTILINE).strip()
-                return json.loads(cleaned[cleaned.find("{"):cleaned.rfind("}") + 1])
-        except Exception:
-            pass
-    return {}
-
-
-def build_smart_complete_hook_from_transcript(transcript_text, creator_brand, lang="fr"):
+def build_fallback_hook(manifest, transcript_text, active_mode):
+    lang = manifest.get("rules_schema", {}).get("language", "en")
+    c_name = manifest.get("campaign_name", "CLIP")
+    if active_mode == "gaming_visual":
+        return "WAIT FOR THIS INSANE MOMENT" if lang == "en" else "ATTENDEZ CE MOMENT INCROYABLE"
     sentences = [s.strip() for s in re.split(r"[.!?]+", transcript_text) if len(s.strip()) > 12]
     for s in sentences:
         words = s.split()
         if 4 <= len(words) <= 7:
             return clean_and_fix_french_apostrophes(" ".join(words)).upper()
-    if lang == "fr":
-        return f"LE SECRET DE {creator_brand.upper()[:18]}"
-    return f"THE TRUTH ABOUT {creator_brand.upper()[:18]}"
+    return f"THE TRUTH ABOUT {c_name.upper()[:18]}" if lang == "en" else f"LE SECRET DE {c_name.upper()[:18]}"
 
 
-def generate_compliant_campaign_packaging(manifest, transcript_text):
+def generate_compliant_campaign_packaging(manifest, transcript_text, active_mode):
     c_name = manifest["campaign_name"]
     creator = manifest["creator_brand"] or c_name
     rules = manifest.get("rules_schema", {})
-    lang = rules.get("language", "fr")
+    lang = rules.get("language", "en")
     target_platforms = rules.get("target_platforms", ["tiktok", "instagram", "youtube"])
-    mentions_str = " ".join(rules.get("required_mentions", [f"@{re.sub(r'[^a-zA-Z0-9]', '', creator).lower()}"]))
-    hashtags_str = " ".join(rules.get("required_hashtags", ["#podcast", "#finance", "#investissement", "#business", "#viral"]))
-    lang_name = "FRENCH (Français)" if lang == "fr" else "ENGLISH"
+    mentions_str = " ".join(rules.get("required_mentions", []))
+    hashtags_str = " ".join(rules.get("required_hashtags", ["#viral", "#shorts", "#fyp"]))
 
-    prompt = f"""You are an expert viral growth strategist for short-form video rewards ('{c_name}' by '{creator}').
-Language required: {lang_name}.
-Target Platforms allowed by campaign owner: {', '.join(target_platforms)}.
-Required Mentions: {mentions_str}
-Required Hashtags: {hashtags_str}
-Clip Transcript: "{transcript_text[:1200]}"
-
-Return ONLY valid JSON with these exact keys:
-{{
-  "hook_headline": "COMPLETE 4 TO 6 WORD CURIOSITY-GAP HEADLINE IN {lang_name} (NEVER END WITH A PREPOSITION LIKE 'DANS LE' OR 'DE LA')",
-  "creator_pill": "{creator.upper()[:22]}",
-  "pinned_comment_bait": "Controversial 1-sentence question about the clip topic in {lang_name} to trigger 100+ comments",
-  "youtube_title": "High-CTR Shorts Title in {lang_name} {hashtags_str[:35]}",
-  "tiktok_caption": "2-sentence viral hook + summary in {lang_name} + {mentions_str} + {hashtags_str} #fyp #pourtoi",
-  "instagram_caption": "2-sentence viral hook + summary in {lang_name} + {mentions_str} + {hashtags_str} #reels",
-  "youtube_description": "Full SEO description of the clip in {lang_name} + {mentions_str} + {hashtags_str} #shorts"
-}}"""
-
-    ai_plan = call_llm_brain_multi_provider(prompt) or {}
+    ai_plan = ai_brain.generate_packaging_stage3(manifest, transcript_text, active_mode) or {}
     hook = clean_and_fix_french_apostrophes(ai_plan.get("hook_headline", "")).upper()
+    bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " SUR LE", " AVEC", " POUR", " THE", " OF", " IN", " TO")
+    if not hook or len(hook) < 8 or len(hook.split()) > 9 or any(hook.endswith(be) for be in bad_endings):
+        hook = build_fallback_hook(manifest, transcript_text, active_mode)
 
-    bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " SUR LE", " SUR LA", " AVEC", " POUR", " QU'ON")
-    if not hook or len(hook) < 8 or any(hook.endswith(be) for be in bad_endings):
-        hook = build_smart_complete_hook_from_transcript(transcript_text, creator, lang)
-
-    summary_sentence = clean_and_fix_french_apostrophes(transcript_text[:180]).strip()
     if lang == "fr":
-        default_comment = "Êtes-vous d'accord avec cette stratégie ou pensez-vous que c'est trop risqué ? 👇"
-        default_caption = (
-            f"🚨 Ce détail change tout sur le sujet ({creator}) : « {summary_sentence}... »\n\n"
-            f"💬 {default_comment}\n"
-            f"📲 Crédit : {mentions_str}\n"
-            f"{hashtags_str} #pourtoi #reelsfrance #shorts"
-        )
+        default_comment = "Vous avez vu ça venir ? Dites-le en commentaire ! 👇"
+        default_caption = f"🔥 {hook}\n\n💬 {default_comment}\n{mentions_str} {hashtags_str} #pourtoi #shorts"
         default_title = f"{hook} 😱 | {creator} #shorts"
     else:
-        default_comment = "Do you agree with this take, or is it too risky? Drop your honest thoughts below! 👇"
-        default_caption = (
-            f"🚨 Most people miss this critical detail ({creator}): \"{summary_sentence}...\"\n\n"
-            f"💬 {default_comment}\n"
-            f"📲 Credit: {mentions_str}\n"
-            f"{hashtags_str} #fyp #reels #shorts"
-        )
+        default_comment = "Did you expect that to happen? Drop your reaction below! 👇"
+        default_caption = f"🔥 {hook}\n\n💬 {default_comment}\n{mentions_str} {hashtags_str} #fyp #shorts"
         default_title = f"{hook} 😱 | {creator} #shorts"
 
     return {
         "hook_headline": hook,
-        "creator_pill": f"{creator.upper()[:22]}",
+        "creator_pill": clean_and_fix_french_apostrophes(ai_plan.get("creator_pill") or creator.upper()[:22]).upper(),
         "target_platforms": target_platforms,
         "pinned_comment_bait": ai_plan.get("pinned_comment_bait") or default_comment,
         "youtube_title": ai_plan.get("youtube_title") or default_title,
@@ -425,7 +462,7 @@ def render_themed_html5_overlay(hook_headline, creator_pill):
     body {{ width: 1080px; height: 1920px; background: transparent; font-family: 'Liberation Sans', sans-serif; overflow: hidden; }}
     .box {{ position: absolute; top: 72px; left: 42px; right: 42px; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
     .badge {{ background: rgba(10, 20, 32, 0.92); border: 2.5px solid #00E5FF; color: #00E5FF; padding: 7px 26px; border-radius: 50px; font-size: 24px; font-weight: 900; }}
-    .card {{ background: rgba(255, 255, 255, 0.97); color: #070B12; padding: 18px 36px; border-radius: 24px; font-size: 38px; font-weight: 900; text-align: center; border: 3.5px solid #00E5FF; max-width: 980px; line-height: 1.25; }}
+    .card {{ background: rgba(255, 255, 255, 0.96); color: #070B12; padding: 18px 36px; border-radius: 24px; font-size: 38px; font-weight: 900; text-align: center; border: 3.5px solid #00E5FF; max-width: 980px; line-height: 1.25; }}
     </style></head><body><div class="box"><div class="badge">★ {html.escape(creator_pill)}</div><div class="card">{html.escape(hook_headline)}</div></div></body></html>"""
     hp = os.path.join(WORK_DIR, "ov.html")
     with open(hp, "w", encoding="utf-8") as f:
@@ -445,11 +482,13 @@ def format_ass_time(seconds):
     h = int(seconds // 3600)
     m = int((seconds % 3600) // 60)
     s = int(seconds % 60)
-    cs = min(99, int(round((seconds - int(seconds)) * 100)))
+    cs = min(99, round((seconds - int(seconds)) * 100))
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
 def build_opusclip_active_word_ass(words, ass_path):
+    if not words:
+        return None
     active_col = "&H00FFFF00&"
     header_lines = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
@@ -478,13 +517,15 @@ def build_opusclip_active_word_ass(words, ass_path):
             events.append(f"Dialogue: 1,{st},{et},OpusPop,,0,0,0,,{{\\fscx106\\fscy106\\t(0,80,\\fscx100\\fscy100)}}{' '.join(parts)}")
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write("\n".join(header_lines + events) + "\n")
+    return ass_path
 
 
-def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str):
+def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode):
     c_name = manifest["campaign_name"]
     creator = manifest["creator_brand"] or c_name
     payout = manifest.get("payout_rate", "$2.00 / 1K Views")
     plats = [p.upper() for p in ai_plan["target_platforms"]]
+    constraints = manifest.get("rules_schema", {}).get("owner_constraints", "")
 
     sections = [
         "================================================================================",
@@ -493,10 +534,12 @@ def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript
         f"📌 CAMPAIGN NAME      : {c_name}",
         f"💵 PAYOUT RATE        : {payout}",
         f"👤 CREATOR / BRAND    : {creator}",
+        f"🎬 EDITING MODE       : {active_mode.upper()}",
         f"📱 TARGET ACCOUNTS    : {', '.join(plats)} (Publish ONLY on these allowed platforms)",
         f"⏱️ COMPLIANT DURATION : {final_dur:.1f}s (1080x1920 Full-Screen HD)",
         f"🎯 ON-SCREEN HOOK     : {ai_plan['hook_headline']}",
         f"🏷️ MANDATORY TAGS     : {ai_plan['mentions_str']} {ai_plan['hashtags_str']}",
+        f"⚠️ OWNER CONSTRAINTS  : {constraints or 'Standard campaign compliance'}",
         "================================================================================",
         "",
         "🔥 VIRAL ALGORITHMIC HACK (POST THIS IMMEDIATELY AS FIRST PINNED COMMENT):",
@@ -507,35 +550,32 @@ def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript
     if "tiktok" in ai_plan["target_platforms"]:
         sections.extend([
             "--------------------------------------------------------------------------------",
-            "🎵 [ACCOUNT 1: TIKTOK] READY CAPTION & HASHTAGS (COPY & PASTE):",
+            "🎵 [ACCOUNT 1: TIKTOK] READY CAPTION & HASHTAGS:",
             "--------------------------------------------------------------------------------",
-            ai_plan["tiktok_caption"],
-            ""
+            ai_plan["tiktok_caption"], ""
         ])
 
     if "instagram" in ai_plan["target_platforms"]:
         sections.extend([
             "--------------------------------------------------------------------------------",
-            "📸 [ACCOUNT 2: INSTAGRAM REELS] READY CAPTION & HASHTAGS (COPY & PASTE):",
+            "📸 [ACCOUNT 2: INSTAGRAM REELS] READY CAPTION & HASHTAGS:",
             "--------------------------------------------------------------------------------",
-            ai_plan["instagram_caption"],
-            ""
+            ai_plan["instagram_caption"], ""
         ])
 
     if "youtube" in ai_plan["target_platforms"]:
         sections.extend([
             "--------------------------------------------------------------------------------",
-            "▶️ [ACCOUNT 3: YOUTUBE SHORTS] TITLE & DESCRIPTION (COPY & PASTE):",
+            "▶️ [ACCOUNT 3: YOUTUBE SHORTS] TITLE & DESCRIPTION:",
             "--------------------------------------------------------------------------------",
             f"TITLE:\n{ai_plan['youtube_title']}\n",
-            f"DESCRIPTION:\n{ai_plan['youtube_description']}",
-            ""
+            f"DESCRIPTION:\n{ai_plan['youtube_description']}", ""
         ])
 
     sections.extend([
         "================================================================================",
         "📝 VERIFIED CLIP TRANSCRIPT:",
-        transcript_str,
+        transcript_str or "[Visual / Gaming Clip — No long spoken dialogue]",
         "================================================================================"
     ])
 
@@ -544,6 +584,7 @@ def write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript
 
 
 def main():
+    print(f"🚀 [Stage 3] Starting Dual-Mode AI Video Studio (Brain: {ai_brain.get_active_ollama_model()})...")
     manifest_path = os.path.join(POOL_DIR, "manifest.json")
     if not os.path.exists(manifest_path):
         print("❌ No manifest.json found in Harvested_Pool/.")
@@ -561,38 +602,46 @@ def main():
 
     c_name = manifest["campaign_name"]
     rules_schema = manifest.get("rules_schema", {
-        "language": "fr",
+        "language": "en",
+        "content_mode": "podcast_speech",
         "target_platforms": ["tiktok", "instagram", "youtube"],
-        "min_duration_sec": 18.0,
+        "min_duration_sec": 15.0,
         "max_duration_sec": 36.0,
         "topic_keywords": []
     })
-    whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
 
-    best_clip, words_timed, transcript_str = evaluate_pool_and_select_best_window(pool_videos, rules_schema, whisper_model)
+    whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+    best_clip, words_timed, transcript_str, active_mode = evaluate_pool_dual_mode(pool_videos, rules_schema, whisper_model)
     if not best_clip:
-        print("No valid clip found.")
+        print("❌ No usable clip found after scanning all harvested pool videos.")
         sys.exit(1)
 
-    ai_plan = generate_compliant_campaign_packaging(manifest, transcript_str)
-    master_wav = os.path.join(WORK_DIR, "master.wav")
-    run_cmd(["ffmpeg", "-y", "-i", best_clip, "-vn", "-ar", "44100", "-ac", "2", master_wav], check=True, timeout=60)
-
-    min_d = float(rules_schema.get("min_duration_sec", 18.0))
+    ai_plan = generate_compliant_campaign_packaging(manifest, transcript_str, active_mode)
+    clip_dur = get_duration(best_clip)
+    min_d = float(rules_schema.get("min_duration_sec", 15.0))
     max_d = float(rules_schema.get("max_duration_sec", 36.0))
-    dur = min(max_d, max(min_d, get_duration(master_wav)))
+    dur = min(max_d, max(min(min_d, clip_dur - 0.1), clip_dur - 0.1))
 
-    framed_v, final_dur = build_continuous_full_screen_vertical_track(best_clip, dur)
+    master_wav = os.path.join(WORK_DIR, "master.wav")
+    if has_audio_stream(best_clip):
+        run_cmd(["ffmpeg", "-y", "-i", best_clip, "-vn", "-t", f"{dur:.2f}", "-ar", "44100", "-ac", "2", master_wav], check=True, timeout=60)
+    else:
+        run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{dur:.2f}", master_wav], check=True, timeout=30)
+
+    framed_v, final_dur = build_continuous_full_screen_vertical_track(best_clip, dur, active_mode)
     ov_png = render_themed_html5_overlay(ai_plan["hook_headline"], ai_plan["creator_pill"])
-    ass_p = os.path.join(WORK_DIR, "subs.ass")
-    build_opusclip_active_word_ass(words_timed, ass_p)
+    ass_p = build_opusclip_active_word_ass(words_timed, os.path.join(WORK_DIR, "subs.ass")) if words_timed else None
 
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", c_name).strip("_").lower()[:28]
     base_out = f"Ready_{slug}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')}"
     final_mp4 = os.path.join(OUTPUT_DIR, f"{base_out}.mp4")
     promo_txt = os.path.join(OUTPUT_DIR, f"{base_out}_Promo_Kit.txt")
 
-    filter_c = f"[0:v][1:v]overlay=0:0,drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color=0x00E5FF@1.0:t=fill,ass={ass_p}[v]"
+    if ass_p and os.path.exists(ass_p):
+        filter_c = f"[0:v][1:v]overlay=0:0,drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color=0x00E5FF@1.0:t=fill,ass={ass_p}[v]"
+    else:
+        filter_c = f"[0:v][1:v]overlay=0:0,drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=10:color=0x00E5FF@1.0:t=fill[v]"
+
     run_cmd([
         "ffmpeg", "-y", "-i", framed_v, "-i", ov_png, "-i", master_wav,
         "-filter_complex", filter_c, "-map", "[v]", "-map", "2:a:0",
@@ -604,10 +653,9 @@ def main():
         os.remove(final_mp4)
         sys.exit(1)
 
-    write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str)
-
+    write_complete_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode)
     shutil.rmtree(WORK_DIR, ignore_errors=True)
-    print(f"✅ STAGE 3 COMPLETE & QA VERIFIED: {final_mp4}")
+    print(f"✅ STAGE 3 COMPLETE & QA VERIFIED ({active_mode}): {final_mp4}")
 
 
 if __name__ == "__main__":

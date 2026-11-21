@@ -1,22 +1,22 @@
-name: Stage 2 - Smart Asset Harvester (Ruff + AI Self-Healing)
+name: Stage 2 - AI Smart Asset Harvester (Ollama + Drive/YouTube)
 
 on:
   push:
     paths:
       - 'Daily_Briefs/**.txt'
+  schedule:
+    - cron: '0 9,14,19 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
-  models: read
 
 jobs:
   harvest_campaign_assets:
-    if: "!contains(github.event.head_commit.message, 'Stage 1:') && !contains(github.event.head_commit.message, 'Stage 2:') && !contains(github.event.head_commit.message, 'Stage 3:')"
+    if: "!contains(github.event.head_commit.message, 'Stage 1:') && !contains(github.event.head_commit.message, 'Stage 2:') && !contains(github.event.head_commit.message, 'Stage 3:') && !contains(github.event.head_commit.message, 'Delete ')"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       PYTHONUNBUFFERED: "1"
 
     steps:
@@ -25,10 +25,25 @@ jobs:
         with:
           fetch-depth: 2
 
+      - name: Start Local Ollama AI Brain
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          nohup ollama serve >/tmp/ollama.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
+            sleep 1
+          done
+          for m in qwen3.5:4b qwen3:4b qwen2.5:3b; do
+            if ollama pull "$m"; then
+              echo "OLLAMA_MODEL=$m" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+
       - name: Install System & Cloudflare WARP
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true update
-          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg curl git aria2 gpg
+          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg libgl1 curl git aria2 gpg
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || true
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list || true
           sudo apt-get update && sudo apt-get install -y cloudflare-warp || true
@@ -40,21 +55,21 @@ jobs:
             sleep 5
           fi
 
-      - name: Install Python Packages, Ruff Linter & PO-Token Server
+      - name: Install Python Packages, OpenCV & PO-Token Server
         run: |
           pip install --upgrade pip
-          pip install -U ruff gdown "yt-dlp[default,curl-cffi]" bgutil-ytdlp-pot-provider openpyxl requests "requests[socks]" beautifulsoup4 lxml playwright
+          pip install -U ruff opencv-python-headless numpy gdown "yt-dlp[default,curl-cffi]" bgutil-ytdlp-pot-provider openpyxl requests "requests[socks]" beautifulsoup4 lxml playwright
           playwright install --with-deps chromium
           docker run -d -p 4416:4416 --name bgutil-pot brainicism/bgutil-ytdlp-pot-provider:latest || true
           sleep 5
 
-      - name: Run Harvester with Ruff & AI Self-Healer
+      - name: Run Stage 2 AI Harvester
         run: python3 -u self_healer.py harvester.py
 
-      - name: Commit Harvested Pool & Any Auto-Healed Code
+      - name: Commit Harvested Pool
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 2 Harvester Bot"
-          git add -A Harvested_Pool/ harvester.py
-          git diff --staged --quiet || git commit -m "Stage 2: Harvested clean raw studio pool"
+          git add -A Harvested_Pool/
+          git diff --staged --quiet || git commit -m "Stage 2: Harvested clean raw pool with AI blueprint"
           git push

@@ -1,11 +1,11 @@
-import glob
-import json
 import os
 import re
 import sys
-from datetime import UTC, datetime
-
+import glob
+import json
+from datetime import datetime, timezone
 from playwright.sync_api import sync_playwright
+import ai_brain
 
 BRIEFS_DIR = "Daily_Briefs"
 os.makedirs(BRIEFS_DIR, exist_ok=True)
@@ -74,61 +74,33 @@ def parse_money_value(raw_str):
 
 
 def extract_budget_info(text):
-    """
-    يستخرج الميزانية المصروفة والكلية والمتبقية سواء بالإنجليزية أو الفرنسية
-    مثل: $8 941 / $9 000 أو $59 restant أو $2,500 / $10,000
-    """
-    spent = None
-    total = None
-    remaining = None
-
-    m_pair = re.search(
-        r"(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)\s*/\s*(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)",
-        text
-    )
+    spent, total, remaining = None, None, None
+    m_pair = re.search(r"(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)\s*/\s*(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)", text)
     if m_pair:
         v_spent = parse_money_value(m_pair.group(1))
         v_total = parse_money_value(m_pair.group(2))
         if v_spent is not None and v_total is not None and v_total > 0:
-            spent = v_spent
-            total = v_total
+            spent, total = v_spent, v_total
             remaining = max(0.0, total - spent)
 
-    m_left = re.search(
-        r"(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)\s*(?:restant|left|remaining|disponible)",
-        text,
-        flags=re.IGNORECASE
-    )
+    m_left = re.search(r"(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)\s*(?:restant|left|remaining|disponible)", text, flags=re.IGNORECASE)
     if m_left:
         v_rem = parse_money_value(m_left.group(1))
         if v_rem is not None:
             remaining = v_rem
 
     if total is None:
-        m_tot = re.search(
-            r"(?:budget|pool|prize|total)\s*[:\-]?\s*(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)",
-            text,
-            flags=re.IGNORECASE
-        )
+        m_tot = re.search(r"(?:budget|pool|prize|total)\s*[:\-]?\s*(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)", text, flags=re.IGNORECASE)
         if m_tot:
             v_tot = parse_money_value(m_tot.group(1))
             if v_tot is not None and v_tot >= 100.0:
                 total = v_tot
 
-    ratio = None
-    if total and total > 0 and remaining is not None:
-        ratio = remaining / total
-
-    return {
-        "spent_usd": spent,
-        "total_usd": total,
-        "remaining_usd": remaining,
-        "remaining_ratio": ratio
-    }
+    ratio = (remaining / total) if (total and total > 0 and remaining is not None) else None
+    return {"spent_usd": spent, "total_usd": total, "remaining_usd": remaining, "remaining_ratio": ratio}
 
 
 def extract_best_rpm_rate(text):
-    """استخراج أعلى سعر لكل 1000 مشاهدة (يدعم $2.50 و $2,50 و Par 1K vues و Per 1K views)"""
     rates = []
     patterns = [
         r"(?:par|per|/)\s*1\s*k\s*(?:vues|views)?[\s:\-\n]{0,20}(?:\$|€)\s*([\d\s\u00a0\u202f,.]+)",
@@ -156,7 +128,6 @@ def extract_allowed_platforms(text):
 
 
 def parse_json_campaigns_recursively(obj, found_list, base_host):
-    """استخراج بيانات الحملات إذا أرسل الموقع استجابة JSON مباشرة"""
     if isinstance(obj, list):
         for item in obj:
             parse_json_campaigns_recursively(item, found_list, base_host)
@@ -167,24 +138,9 @@ def parse_json_campaigns_recursively(obj, found_list, base_host):
         if has_title and has_money:
             title = str(obj.get("title") or obj.get("name") or obj.get("campaign_name") or "").strip()
             slug = str(obj.get("slug") or obj.get("id") or obj.get("route") or "").strip()
-            status = str(obj.get("status") or obj.get("state") or "active").strip().lower()
-            desc = str(obj.get("description") or obj.get("instructions") or "")
-            if title and len(title) >= 3:
-                url = ""
-                if slug:
-                    if slug.startswith("http"):
-                        url = slug
-                    elif "contentrewards" in base_host:
-                        url = build_safe_url(["contentrewards", "com"], ["c", slug])
-                    else:
-                        url = build_safe_url(["whop", "com"], ["discover", slug])
-                found_list.append({
-                    "title": title,
-                    "url": url,
-                    "status_raw": status,
-                    "raw_blob": json.dumps(obj, ensure_ascii=False)[:2500],
-                    "description": desc
-                })
+            if title and len(title) >= 3 and slug:
+                url = slug if slug.startswith("http") else build_safe_url(["contentrewards", "com"], ["c", slug])
+                found_list.append({"title": title, "url": url})
         for v in obj.values():
             if isinstance(v, (dict, list)):
                 parse_json_campaigns_recursively(v, found_list, base_host)
@@ -193,31 +149,27 @@ def parse_json_campaigns_recursively(obj, found_list, base_host):
 def evaluate_campaign_record(title, url, page_text, status_hint=""):
     combined_low = f"{status_hint} {page_text}".lower()
 
-    # 1. الفلتر الأخلاقي الصارم
     clean_ok, bad_word = is_ethically_clean(f"{title} {page_text[:2000]}")
     if not clean_ok:
-        print(f"   🚫 Rejected '{title[:40]}': banned topic ({bad_word})")
+        print(f"   🚫 Rejected '{title[:40]}': keyword filter ({bad_word})")
         return None
 
-    # 2. رفض الحملات المتوقفة أو المنتهية أو القريبة جداً من النفاد
     for marker in INACTIVE_OR_DEPLETED_MARKERS:
         if marker in combined_low:
-            print(f"   ⏸️ Rejected '{title[:40]}': inactive/depleted marker ('{marker}')")
+            print(f"   ⏸️ Rejected '{title[:40]}': inactive/depleted ('{marker}')")
             return None
 
-    # 3. فحص الميزانية المتبقية
     budget = extract_budget_info(page_text)
     rem_usd = budget["remaining_usd"]
     rem_ratio = budget["remaining_ratio"]
 
     if rem_usd is not None and rem_usd < MIN_REMAINING_BUDGET_USD:
-        print(f"   💸 Rejected '{title[:40]}': low remaining budget (${rem_usd:.0f} < ${MIN_REMAINING_BUDGET_USD:.0f})")
+        print(f"   💸 Rejected '{title[:40]}': low budget (${rem_usd:.0f} < ${MIN_REMAINING_BUDGET_USD:.0f})")
         return None
     if rem_ratio is not None and rem_ratio < MIN_REMAINING_BUDGET_RATIO:
         print(f"   📉 Rejected '{title[:40]}': budget almost gone ({rem_ratio * 100:.1f}% left)")
         return None
 
-    # 4. فحص المنصات المتوافقة مع حساباتك الثلاثة
     platforms = extract_allowed_platforms(page_text)
     if not platforms:
         if any(x in combined_low for x in ["twitter only", "x only", "facebook only"]):
@@ -225,13 +177,18 @@ def evaluate_campaign_record(title, url, page_text, status_hint=""):
             return None
         platforms = ["tiktok", "instagram", "youtube"]
 
-    # 5. استخراج السعر لكل 1000 مشاهدة (RPM)
     rpm = extract_best_rpm_rate(page_text)
-    niche_hits = sum(1 for kw in HIGH_VALUE_NICHES if kw in combined_low)
-    freshness_bonus = 0.4 if any(w in combined_low for w in ["hour", "heure", "today", "aujourd", "1 day", "2 days", "3 days", "jour", "new"]) else 0.0
 
-    # صيغة الترتيب: الأولوية القصوى لأعلى سعر لكل 1000 مشاهدة + وفرة الميزانية + التخصص
-    score = (rpm * 10.0) + (min(1.0, rem_ratio or 0.5) * 4.0) + (min(4, niche_hits) * 0.6) + freshness_bonus
+    # تقييم العقل المحلي للمرحلة الأولى (فحص أخلاقي سياقي + جودة الحملة)
+    rem_label = f"${rem_usd:,.0f}" if rem_usd is not None else "Open"
+    ai_verdict = ai_brain.evaluate_campaign_stage1(title, page_text, rpm, rem_label)
+    if not ai_verdict["is_ethically_safe"]:
+        print(f"   🧠🚫 AI Brain Rejected '{title[:40]}': {ai_verdict['rejection_reason']}")
+        return None
+
+    niche_hits = sum(1 for kw in HIGH_VALUE_NICHES if kw in combined_low)
+    freshness_bonus = 0.4 if any(w in combined_low for w in ["hour", "heure", "today", "1 day", "2 days", "3 days", "new"]) else 0.0
+    score = (rpm * 10.0) + (min(1.0, rem_ratio or 0.5) * 4.0) + (ai_verdict["quality_score"] * 0.8) + (min(4, niche_hits) * 0.5) + freshness_bonus
 
     return {
         "campaign_name": title.strip()[:80],
@@ -240,6 +197,8 @@ def evaluate_campaign_record(title, url, page_text, status_hint=""):
         "rpm_usd": rpm,
         "budget": budget,
         "allowed_platforms": platforms,
+        "niche": ai_verdict["niche"],
+        "ai_summary": ai_verdict["short_summary"],
         "score": round(score, 2)
     }
 
@@ -269,8 +228,7 @@ def scout_contentrewards_with_playwright():
             try:
                 ctype = (resp.headers.get("content-type") or "").lower()
                 if resp.status == 200 and "application/json" in ctype:
-                    data = resp.json()
-                    parse_json_campaigns_recursively(data, intercepted_json_items, "contentrewards.com")
+                    parse_json_campaigns_recursively(resp.json(), intercepted_json_items, "contentrewards.com")
             except Exception:
                 pass
 
@@ -306,20 +264,17 @@ def scout_contentrewards_with_playwright():
             except Exception as e:
                 print(f"   -> Page scan note: {e}")
 
-        # دمج الروابط المكتشفة من JSON إن وجدت
         for j_item in intercepted_json_items:
             if j_item.get("url") and j_item["url"] not in [d["href"] for d in discovered_urls]:
                 discovered_urls.append({"href": j_item["url"], "text": j_item.get("title", "")})
 
-        print(f"📋 [Stage 1 Scout] Discovered {len(discovered_urls)} candidate campaign pages. Deep-inspecting status, budget & RPM...")
+        print(f"📋 [Stage 1 Scout] Discovered {len(discovered_urls)} candidate pages. Deep-inspecting with AI Brain...")
 
         seen_names = set()
-        for cand in discovered_urls[:20]:
+        for cand in discovered_urls[:18]:
             c_url = cand["href"]
             card_hint = cand.get("text", "")
-            # تصفية سريعة من نص البطاقة قبل فتح الصفحة لتوفير الوقت
             if any(m in card_hint.lower() for m in INACTIVE_OR_DEPLETED_MARKERS):
-                print(f"   ⏭️ Fast-skipped paused/depleted card: {card_hint.splitlines()[0][:45] if card_hint else c_url}")
                 continue
 
             try:
@@ -343,7 +298,7 @@ def scout_contentrewards_with_playwright():
                     seen_names.add(clean_title.lower())
                     valid_campaigns.append(evaluated)
                     rem_s = f"${evaluated['budget']['remaining_usd']:.0f}" if evaluated["budget"]["remaining_usd"] is not None else "Available"
-                    print(f"   ✅ QUALIFIED ACTIVE: '{evaluated['campaign_name']}' | RPM=${evaluated['rpm_usd']:.2f}/1K | Remaining={rem_s} | Platforms={evaluated['allowed_platforms']}")
+                    print(f"   ✅ QUALIFIED: '{evaluated['campaign_name']}' | RPM=${evaluated['rpm_usd']:.2f} | Left={rem_s} | Niche={evaluated['niche']}")
             except Exception as e:
                 print(f"   -> Detail inspect note ({c_url}): {e}")
 
@@ -355,30 +310,25 @@ def scout_contentrewards_with_playwright():
 def select_top_3_campaigns(candidates):
     if not candidates:
         return []
-
-    # تفضيل الحملات ذات العائد >= $1.00 / 1K أولاً
     high_rpm = [c for c in candidates if c["rpm_usd"] >= PREFERRED_MIN_RPM_USD]
     pool = high_rpm if len(high_rpm) >= 3 else candidates
-
-    # الترتيب الصارم: أعلى سعر لكل 1000 مشاهدة ثم أعلى ميزانية متبقية وتقييم
     pool.sort(key=lambda c: (c["rpm_usd"], c["score"]), reverse=True)
     return pool[:3]
 
 
 def write_campaign_brief_files(top_campaigns):
-    # تنظيف ملفات الحملات القديمة فقط (مع الإبقاء على README.md)
     for old_txt in glob.glob(os.path.join(BRIEFS_DIR, "*.txt")):
         try:
             os.remove(old_txt)
         except Exception:
             pass
 
-    today_str = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     readme_lines = [
         f"# Daily Top 3 Active High-RPM Campaigns ({today_str})",
         "",
-        "| # | Campaign | Payout (RPM) | Remaining Budget | Allowed Platforms | Link |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- |"
+        "| # | Campaign | Payout (RPM) | Remaining Budget | Niche | Platforms | Link |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
     ]
 
     created_files = []
@@ -402,9 +352,11 @@ def write_campaign_brief_files(top_campaigns):
         content = f"""CAMPAIGN_NAME: {c['campaign_name']}
 CREATOR_BRAND: {c['creator_brand']}
 STATUS: ACTIVE
+NICHE: {c['niche']}
 PAYOUT_RATE: {rpm_str}
 REMAINING_BUDGET: {budget_str}
 ALLOWED_PLATFORMS: {plats_str}
+AI_SCOUT_NOTE: {c['ai_summary']}
 CAMPAIGN_PAGE_URL: {c['campaign_url']}
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
@@ -414,7 +366,7 @@ CAMPAIGN_PAGE_URL: {c['campaign_url']}
         created_files.append(fname)
 
         readme_lines.append(
-            f"| {idx} | **{c['campaign_name']}** | {rpm_str} | {budget_str} | {plats_str} | [Open Campaign]({c['campaign_url']}) |"
+            f"| {idx} | **{c['campaign_name']}** | {rpm_str} | {budget_str} | {c['niche']} | {plats_str} | [Open Campaign]({c['campaign_url']}) |"
         )
 
     readme_lines.extend([
@@ -422,7 +374,7 @@ CAMPAIGN_PAGE_URL: {c['campaign_url']}
         "### خطوتك التالية:",
         "1. افتح أي ملف حملة من الملفات الثلاثة أعلاه.",
         "2. الصق روابط Google Drive و YouTube وشروط صاحب الحملة أسفل سطر `--- PASTE_OWNER_FILES_AND_RULES_BELOW ---`.",
-        "3. اضغط **Commit changes** وسيتولى `Stage 2` و `Stage 3` إنتاج الفيديو النظيف وملف الوصف تلقائياً."
+        "3. اضغط **Commit changes** وسيتولى `Stage 2` و `Stage 3` استخراج الفيديوهات وإنتاج الفيديو النهائي تلقائياً."
     ])
 
     with open(os.path.join(BRIEFS_DIR, "README.md"), "w", encoding="utf-8") as f:
@@ -432,12 +384,12 @@ CAMPAIGN_PAGE_URL: {c['campaign_url']}
 
 
 def main():
-    print("🚀 [Stage 1] Starting Active High-RPM Campaign Scout...")
+    print(f"🚀 [Stage 1] Starting AI-Powered Campaign Scout (Brain: {ai_brain.get_active_ollama_model()})...")
     candidates = scout_contentrewards_with_playwright()
     top_3 = select_top_3_campaigns(candidates)
 
     if not top_3:
-        print("❌ [Stage 1] No active campaigns meeting budget (>=$300 & >=25% left) and ethical rules were found.")
+        print("❌ [Stage 1] No active campaigns meeting budget and ethical rules were found.")
         sys.exit(1)
 
     created = write_campaign_brief_files(top_3)

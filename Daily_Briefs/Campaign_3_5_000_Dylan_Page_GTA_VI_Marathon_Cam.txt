@@ -1,0 +1,11 @@
+CAMPAIGN_NAME: $5,000 Dylan Page GTA VI Marathon Campaign
+CREATOR_BRAND: $5,000 Dylan Page GTA VI Marathon C
+STATUS: ACTIVE
+NICHE: gaming|podcast|finance|tech
+PAYOUT_RATE: $1.20 / 1K Views
+REMAINING_BUDGET: $4,953 left / $5,000 (99% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+AI_SCOUT_NOTE: GTA 6 marathon campaign with $5,000 prize pool, $1.20 per 1K view, and $5,000 budget left.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/39753a1a-f1f3-491b-a8f6-0cfee0af0c97
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

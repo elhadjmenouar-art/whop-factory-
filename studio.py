@@ -37,6 +37,8 @@ CONTEXTUAL_FRENCH_CORRECTIONS = {
     "S P V": "SPV", "BLACK ROCK": "BLACKROCK", "BIT COIN": "BITCOIN",
 }
 
+ENGLISH_CONTRACTION_SUFFIXES = ("'S", "'T", "'RE", "'VE", "'LL", "'D", "'M", "N'T")
+
 
 def purge_previous_outputs():
     print("🧹 [Stage 3] Cleaning previous outputs...")
@@ -148,104 +150,215 @@ def load_wav_as_float32(wav_path):
         return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
 
-def clean_text_tokens(text):
+def clean_text_tokens(text, lang_code="en"):
     if not text:
         return ""
     cleaned = re.sub(r"[\U0001F1E0-\U0001FAFF\u2600-\u27BF\uFE0F]", " ", str(text))
     cleaned = re.sub(r"[★☆✔✅❌🔥🚨💰⏰🟪⬛🟥📌📝🏷️🔗🌐🏆🔍⭐📋]", " ", cleaned)
     cleaned = cleaned.replace("’", "'").replace("‘", "'")
-    cleaned = re.sub(r"\b([CDJLMNQRSTVcdjlmnqrstv]|QU|Qu|qu|JUSQU|Jusqu|PUISQU|Puisqu)\s*'\s*", r"\1'", cleaned)
-    for wrong_w, right_w in CONTEXTUAL_FRENCH_CORRECTIONS.items():
-        cleaned = re.sub(r"\b" + re.escape(wrong_w) + r"\b", right_w, cleaned, flags=re.IGNORECASE)
+    if lang_code == "fr":
+        cleaned = re.sub(r"\b([CDJLMNQRSTVcdjlmnqrstv]|QU|Qu|qu|JUSQU|Jusqu|PUISQU|Puisqu)\s*'\s*", r"\1'", cleaned)
+        for wrong_w, right_w in CONTEXTUAL_FRENCH_CORRECTIONS.items():
+            cleaned = re.sub(r"\b" + re.escape(wrong_w) + r"\b", right_w, cleaned, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def merge_apostrophe_words(raw_words):
+def merge_words_cleanly(raw_words, lang_code="en"):
+    """دمج سليم لعلامات الترقيم والاختصارات فقط — يمنع تماماً التصاق الكلمات مثل YOU'RELTOUCHING"""
     merged = []
     for item in raw_words:
-        tok = item["word"]
+        tok = clean_text_tokens(item["word"], lang_code).upper()
         if not tok:
             continue
-        if merged and (
-            tok.startswith(("'", ",", ".", "%", "!", "?", ":", ";", "$", "€"))
-            or merged[-1]["word"].endswith(("'", "$", "#"))
-            or re.match(r"^(?:[CDJLMNQRSTV]|QU|PUISQU|LORSQU)'$", merged[-1]["word"])
-        ):
-            merged[-1]["word"] = clean_text_tokens(merged[-1]["word"] + tok)
-            merged[-1]["end"] = item["end"]
+        attach_to_prev = False
+        if merged:
+            prev_w = merged[-1]["word"]
+            if tok in (",", ".", "!", "?", ":", ";", "%") or tok.startswith((",", ".", "!", "?", ":", ";")):
+                attach_to_prev = True
+            elif lang_code == "en" and (tok in ENGLISH_CONTRACTION_SUFFIXES or tok.startswith("'")):
+                attach_to_prev = True
+            elif lang_code == "fr" and (tok.startswith("'") or prev_w.endswith("'")):
+                attach_to_prev = True
+            elif prev_w in ("$", "€", "#"):
+                attach_to_prev = True
+
+        if attach_to_prev:
+            merged[-1]["word"] = merged[-1]["word"] + tok
+            merged[-1]["end"] = max(merged[-1]["end"], item["end"])
         else:
-            merged.append({"word": clean_text_tokens(tok), "start": item["start"], "end": item["end"]})
+            merged.append({"word": tok, "start": float(item["start"]), "end": float(item["end"])})
     return merged
 
 
-def compute_motion_profile(video_path):
-    scene_count = 0
-    try:
-        from scenedetect import ContentDetector, detect
+def find_excitement_window(video_path, target_len=30.0):
+    """يكتشف ذروة الانفعال الصوتي والحركي ليبدأ المقطع قبل أقوى لحظة بثانيتين (Instant Hook)"""
+    total_dur = get_duration(video_path)
+    if total_dur <= target_len + 2.0:
+        return 0.0, 5.0
 
-        scene_count = len(detect(video_path, ContentDetector(threshold=28.0)))
-    except Exception:
-        pass
+    # 1. تحليل الطاقة الصوتية لكل ثانية عبر NumPy
+    sec_energy = {}
+    tmp_wav = os.path.join(WORK_DIR, f"energy_{os.path.basename(video_path)}.wav")
+    if has_audio_stream(video_path):
+        run_cmd(["ffmpeg", "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", tmp_wav], timeout=25)
+        if os.path.exists(tmp_wav) and os.path.getsize(tmp_wav) > 16000:
+            try:
+                samples = load_wav_as_float32(tmp_wav)
+                n_secs = len(samples) // 16000
+                for s_i in range(n_secs):
+                    seg = samples[s_i * 16000 : (s_i + 1) * 16000]
+                    sec_energy[s_i] = float(np.sqrt(np.mean(seg * seg))) * 100.0
+            except Exception:
+                pass
+        if os.path.exists(tmp_wav):
+            try:
+                os.remove(tmp_wav)
+            except Exception:
+                pass
 
+    # 2. تحليل الحركة البصرية لكل ثانية
+    sec_motion = {}
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if total_f < 30:
-        cap.release()
-        return 0.0, 0.0
-
-    sec_scores = []
-    prev_gray = None
-    step = max(1, int(fps / 2))
+    prev_g = None
+    step = max(1, int(round(fps)))
     for f_idx in range(0, total_f, step):
         cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
         ret, frame = cap.read()
         if not ret or frame is None:
             continue
-        small_g = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90))
-        if prev_gray is not None:
-            sec_scores.append((f_idx / fps, float(np.mean(cv2.absdiff(prev_gray, small_g)))))
-        prev_gray = small_g
+        g = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (160, 90))
+        if prev_g is not None:
+            sec_motion[int(f_idx / fps)] = float(np.mean(cv2.absdiff(prev_g, g)))
+        prev_g = g
     cap.release()
 
-    if not sec_scores:
-        return 0.0, 0.0
+    max_start = int(max(0.0, total_dur - target_len))
+    best_start = 0.0
+    best_score = -1.0
+    for st in range(0, max_start + 1):
+        # نكافئ وجود ذروة صوتية/حماسية في أول 5 ثوانٍ من المقطع (Instant Hook) + طاقة عالية عموماً
+        hook_energy = max([sec_energy.get(st + k, 0.0) for k in range(0, 6)] or [0.0])
+        avg_energy = float(np.mean([sec_energy.get(st + k, 0.0) for k in range(0, int(target_len))] or [0.0]))
+        avg_motion = float(np.mean([sec_motion.get(st + k, 0.0) for k in range(0, int(target_len))] or [0.0]))
+        score = (hook_energy * 2.2) + (avg_energy * 1.5) + (avg_motion * 0.7)
+        if score > best_score:
+            best_score = score
+            best_start = float(st)
 
-    avg_motion = float(np.mean([s[1] for s in sec_scores]))
-    best_start, best_burst = 0.0, -1.0
-    max_allowed_start = max(0.0, (total_f / fps) - 18.0)
-    for t_sec, m_val in sec_scores:
-        if t_sec <= max_allowed_start and m_val > best_burst:
-            best_burst = m_val
-            best_start = max(0.0, t_sec - 0.5)
-    return avg_motion + (scene_count * 1.5), best_start
+    return best_start, best_score
 
 
-def evaluate_pool_dual_mode(video_paths, rules_schema, whisper_model):
+def detect_facecam_box(video_path):
+    """
+    يكتشف بدقة موقع وحجم وجه الستريمر/المتحدث عبر MediaPipe + OpenCV Haar Cascade
+    ليفرق بين كاميرا زاوية (Split-Screen) ومتحدث كامل الشاشة (Podcast).
+    """
+    cap = cv2.VideoCapture(video_path)
+    src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1920)
+    src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1080)
+    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    if total_f <= 0:
+        cap.release()
+        return None
+
+    detections = []
+    step = max(1, total_f // 14)
+    sampled_frames = []
+    for f_idx in range(0, total_f, step):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+        ret, frame = cap.read()
+        if ret and frame is not None:
+            sampled_frames.append(frame)
+    cap.release()
+
+    # 1. MediaPipe FaceDetection (نموذجا القريب والبعيد لاكتشاف كاميرات الزوايا الصغيرة أيضاً)
+    try:
+        import mediapipe as mp
+
+        for model_sel in (0, 1):
+            with mp.solutions.face_detection.FaceDetection(model_selection=model_sel, min_detection_confidence=0.45) as fd:
+                for frm in sampled_frames:
+                    res = fd.process(cv2.cvtColor(frm, cv2.COLOR_BGR2RGB))
+                    if res.detections:
+                        for d in res.detections:
+                            b = d.location_data.relative_bounding_box
+                            if 0.025 <= b.width <= 0.70 and 0.04 <= b.height <= 0.85:
+                                cx = float(np.clip(b.xmin + b.width * 0.5, 0.02, 0.98))
+                                cy = float(np.clip(b.ymin + b.height * 0.5, 0.02, 0.98))
+                                detections.append((cx, cy, float(b.width), float(b.height)))
+            if len(detections) >= 4:
+                break
+    except Exception:
+        pass
+
+    # 2. OpenCV Haar Cascade كبديل احتياطي إذا لم يلتقط MediaPipe كاميرا الزاوية
+    if len(detections) < 3:
+        try:
+            cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+            if os.path.exists(cascade_path):
+                clf = cv2.CascadeClassifier(cascade_path)
+                for frm in sampled_frames:
+                    gray = cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY)
+                    faces = clf.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(40, 40))
+                    for (x, y, w, h) in faces:
+                        detections.append(((x + w * 0.5) / src_w, (y + h * 0.5) / src_h, w / src_w, h / src_h))
+        except Exception:
+            pass
+
+    if len(detections) < 2:
+        return None
+
+    # تجميع الوجه الأكثر تكراراً في نفس المنطقة (كاميرا الستريمر ثابتة في نفس المكان طوال البث)
+    best_cluster = []
+    for cand in detections:
+        cluster = [d for d in detections if abs(d[0] - cand[0]) < 0.14 and abs(d[1] - cand[1]) < 0.16]
+        if len(cluster) > len(best_cluster):
+            best_cluster = cluster
+
+    if len(best_cluster) < 2:
+        return None
+
+    cx = float(np.median([d[0] for d in best_cluster]))
+    cy = float(np.median([d[1] for d in best_cluster]))
+    bw = float(np.median([d[2] for d in best_cluster]))
+    bh = float(np.median([d[3] for d in best_cluster]))
+
+    # هل هو في زاوية/طرف الشاشة أو بحجم كاميرا ستريمر؟
+    is_corner_or_cam = (cx < 0.34 or cx > 0.66 or cy < 0.32 or cy > 0.68 or bw < 0.22)
+    print(f"👤 [Facecam Detector] Found stable face at ({cx:.2f}, {cy:.2f}) size=({bw:.2f}x{bh:.2f}) | CornerCam={is_corner_or_cam}")
+    return {"cx": cx, "cy": cy, "bw": bw, "bh": bh, "is_corner_cam": is_corner_or_cam}
+
+
+def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
+    rules_schema = manifest.get("rules_schema", {})
     lang_code = rules_schema.get("language", "en")
     content_mode = rules_schema.get("content_mode", "podcast_speech")
     topic_kws = rules_schema.get("topic_keywords", [])
-    min_dur = float(rules_schema.get("min_duration_sec", 16.0))
-    max_dur = float(rules_schema.get("max_duration_sec", 36.0))
+    min_dur = float(rules_schema.get("min_duration_sec", 20.0))
+    max_dur = float(rules_schema.get("max_duration_sec", 35.0))
+    target_len = min(max_dur, max(min_dur, 30.0))
+    creator_hint = manifest.get("creator_brand") or manifest.get("campaign_name", "")
+    init_prompt = f"{creator_hint}. Clear natural speech." if lang_code == "en" else f"{creator_hint}. Français naturel."
 
     best_speech = None
     best_visual = None
 
     for idx, vp in enumerate(video_paths, start=1):
         total_dur = get_duration(vp)
-        if total_dur < 8.0:
+        if total_dur < 10.0:
             continue
 
-        motion_score, action_start = compute_motion_profile(vp)
-        clip_start = action_start if (content_mode == "gaming_visual" and total_dur > (min_dur + 4.0)) else 0.0
-        clip_len = min(max_dur, max(min(min_dur, total_dur - 0.1), total_dur - clip_start - 0.1))
+        clip_start, excitement_score = find_excitement_window(vp, target_len=target_len)
+        clip_len = min(max_dur, max(min(min_dur, total_dur - 0.1), min(target_len, total_dur - clip_start - 0.1)))
 
         sub_mp4 = os.path.join(WORK_DIR, f"eval_{idx:02d}.mp4")
         wav_16k = os.path.join(WORK_DIR, f"eval_{idx:02d}.wav")
 
         run_cmd(
             ["ffmpeg", "-y", "-ss", f"{clip_start:.2f}", "-i", vp, "-t", f"{clip_len:.2f}", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "aac", sub_mp4],
-            timeout=60,
+            timeout=65,
         )
 
         words_list = []
@@ -256,20 +369,29 @@ def evaluate_pool_dual_mode(video_paths, rules_schema, whisper_model):
             if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 8000:
                 try:
                     audio_np = load_wav_as_float32(wav_16k)
-                    segments, _ = whisper_model.transcribe(
-                        audio_np, language=lang_code, beam_size=1, word_timestamps=True, vad_filter=True
-                    )
+                    transcribe_kwargs = {
+                        "beam_size": 3,
+                        "best_of": 3,
+                        "word_timestamps": True,
+                        "vad_filter": True,
+                        "vad_parameters": {"min_silence_duration_ms": 350},
+                        "condition_on_previous_text": False,
+                        "initial_prompt": init_prompt,
+                    }
+                    if lang_code != "en":
+                        transcribe_kwargs["language"] = lang_code
+                    segments, _ = whisper_model.transcribe(audio_np, **transcribe_kwargs)
                     raw_words, txt_parts = [], []
                     for seg in segments:
                         if seg.text.strip():
-                            txt_parts.append(clean_text_tokens(seg.text.strip()))
+                            txt_parts.append(clean_text_tokens(seg.text.strip(), lang_code))
                         if seg.words:
                             for w in seg.words:
-                                tok = clean_text_tokens(w.word).upper().replace("{", "").replace("}", "").replace("\\", "")
+                                tok = clean_text_tokens(w.word, lang_code).upper().replace("{", "").replace("}", "").replace("\\", "")
                                 if tok:
                                     raw_words.append({"word": tok, "start": w.start, "end": w.end})
-                    words_list = merge_apostrophe_words(raw_words)
-                    transcript = clean_text_tokens(" ".join(txt_parts))
+                    words_list = merge_words_cleanly(raw_words, lang_code)
+                    transcript = clean_text_tokens(" ".join(txt_parts), lang_code)
                 except Exception as exc:
                     print(f"   -> Whisper note on clip #{idx}: {exc}")
 
@@ -278,34 +400,35 @@ def evaluate_pool_dual_mode(video_paths, rules_schema, whisper_model):
             print(f"   🚫 Clip #{idx} rejected by ethical speech filter ('{bad_w}').")
             continue
 
-        print(f"   🎬 Clip #{idx}: dur={get_duration(sub_mp4):.1f}s | words={len(words_list)} | motion={motion_score:.1f}")
-
-        # مرشح الألعاب/الحركة (مع الحفاظ على الترجمة الصوتية إن كان الستريمر يتحدث!)
-        vis_score = motion_score + (min(25, len(words_list)) * 0.4)
-        if best_visual is None or vis_score > best_visual["score"]:
-            best_visual = {
-                "score": vis_score,
-                "clip": sub_mp4,
-                "words": words_list if len(words_list) >= 4 else [],
-                "transcript": transcript,
-            }
-
-        if len(words_list) >= 8:
-            final_sub, final_words = sub_mp4, words_list
+        # قص نهاية المقطع عند آخر جملة مكتملة داخل النطاق المسموح
+        final_sub, final_words = sub_mp4, words_list
+        if len(words_list) >= 6:
             sentence_end = None
             for w_item in reversed(words_list):
                 if min_dur <= w_item["end"] <= max_dur and w_item["word"].endswith((".", "!", "?")):
-                    sentence_end = min(clip_len, w_item["end"] + 0.35)
+                    sentence_end = min(clip_len, w_item["end"] + 0.30)
                     break
-            if sentence_end and sentence_end < (clip_len - 0.4):
+            if sentence_end and sentence_end < (clip_len - 0.5):
                 trimmed = os.path.join(WORK_DIR, f"eval_trim_{idx:02d}.mp4")
                 run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-t", f"{sentence_end:.2f}", "-c", "copy", trimmed], timeout=20)
                 if get_duration(trimmed) >= (min_dur - 1.5):
                     final_sub = trimmed
                     final_words = [w for w in words_list if w["start"] <= sentence_end]
 
+        print(f"   🎬 Clip #{idx} (start={clip_start:.0f}s): dur={get_duration(final_sub):.1f}s | words={len(final_words)} | excitement={excitement_score:.1f}")
+
+        vis_score = excitement_score + (min(40, len(final_words)) * 0.5)
+        if best_visual is None or vis_score > best_visual["score"]:
+            best_visual = {
+                "score": vis_score,
+                "clip": final_sub,
+                "words": final_words if len(final_words) >= 4 else [],
+                "transcript": transcript,
+            }
+
+        if len(final_words) >= 8:
             kw_hits = sum(4 for kw in topic_kws if kw in transcript.lower())
-            sp_score = len(final_words) + kw_hits + (motion_score * 0.5)
+            sp_score = len(final_words) + kw_hits + (excitement_score * 0.8)
             if best_speech is None or sp_score > best_speech["score"]:
                 best_speech = {
                     "score": sp_score,
@@ -315,7 +438,7 @@ def evaluate_pool_dual_mode(video_paths, rules_schema, whisper_model):
                 }
 
     if content_mode == "gaming_visual" and best_visual:
-        print("🎮 [Stage 3 Mode] GAMING / STREAM ACTION MODE selected.")
+        print("🎮 [Stage 3 Mode] GAMING / STREAMER SPLIT-SCREEN MODE selected.")
         return best_visual["clip"], best_visual["words"], best_visual["transcript"], "gaming_visual"
     if best_speech:
         print("🎙️ [Stage 3 Mode] PODCAST / ACTIVE-SPEECH MODE selected.")
@@ -326,53 +449,76 @@ def evaluate_pool_dual_mode(video_paths, rules_schema, whisper_model):
     return None, [], "", content_mode
 
 
-def detect_face_x_center(video_path):
-    cap = cv2.VideoCapture(video_path)
-    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if total_f <= 0:
-        cap.release()
-        return 0.5
-    x_list = []
-    step = max(1, total_f // 15)
-    try:
-        import mediapipe as mp
-
-        with mp.solutions.face_detection.FaceDetection(model_selection=1, min_detection_confidence=0.5) as fd:
-            for f_idx in range(0, total_f, step):
-                cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
-                ret, frame = cap.read()
-                if ret and frame is not None:
-                    res = fd.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-                    if res.detections:
-                        box = max(res.detections, key=lambda d: d.location_data.relative_bounding_box.width).location_data.relative_bounding_box
-                        x_list.append(box.xmin + box.width * 0.5)
-    except Exception:
-        pass
-    cap.release()
-    return float(np.clip(np.median(x_list), 0.15, 0.85)) if x_list else 0.5
-
-
-def build_vertical_track(source_clip, target_duration, active_mode):
+def build_vertical_track(source_clip, target_duration, active_mode, require_creator_focus=False):
+    """
+    يبني مسار الفيديو العمودي 1080x1920 بذكاء:
+    - إذا كان بث ألعاب وفيه كاميرا وجه في الزاوية -> شاشة مقسومة (الستريمر أعلى 1080x760 + اللعب أسفل 1080x1160)
+    - وإلا -> شاشة كاملة عمودية مع تتبع وجه المتحدث.
+    """
     src_w, src_h = get_video_dimensions(source_clip)
-    face_x = detect_face_x_center(source_clip)
     safe_dur = min(target_duration, max(8.0, get_duration(source_clip) - 0.1))
-
+    face_info = detect_facecam_box(source_clip)
     aspect = float(src_w) / float(max(1, src_h))
+
+    out_v = os.path.join(WORK_DIR, "vertical_hd.mp4")
+
+    use_split_screen = (
+        aspect >= 1.25
+        and face_info is not None
+        and (face_info["is_corner_cam"] or active_mode == "gaming_visual" or require_creator_focus)
+    )
+
+    if use_split_screen:
+        fx_px = face_info["cx"] * src_w
+        fy_px = face_info["cy"] * src_h
+        fw_px = face_info["bw"] * src_w
+
+        # نافذة الكاميرا العلوية بنسبة 1080:760 (~1.421)
+        cam_w = int(round(max(src_w * 0.24, min(src_w * 0.44, fw_px * 3.4))))
+        cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
+        cam_h = int(round(cam_w * 760.0 / 1080.0))
+        if cam_h > src_h:
+            cam_h = src_h - (src_h % 2)
+            cam_w = int(round(cam_h * 1080.0 / 760.0))
+            cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
+        cam_h = max(96, cam_h - (cam_h % 2))
+
+        x0 = int(round(max(0, min(src_w - cam_w, fx_px - (cam_w * 0.5)))))
+        y0 = int(round(max(0, min(src_h - cam_h, (fy_px + fw_px * 0.15) - (cam_h * 0.5)))))
+        x0 = max(0, min(src_w - cam_w, x0 - (x0 % 2)))
+        y0 = max(0, min(src_h - cam_h, y0 - (y0 % 2)))
+
+        print(f"✂️ [Split-Screen Layout] Top Cam crop={cam_w}x{cam_h}@{x0},{y0} -> 1080x760 | Bottom Gameplay -> 1080x1160")
+        fc = (
+            f"[0:v]crop={cam_w}:{cam_h}:{x0}:{y0},scale=1080:760:flags=lanczos[cam];"
+            f"[0:v]scale=1080:1160:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop=1080:1160:(iw-1080)/2:(ih-1160)/2[game];"
+            f"[cam][game]vstack=inputs=2,"
+            f"drawbox=x=0:y=758:w=1080:h=4:color=0x000000@0.9:t=fill,"
+            f"fps=30,format=yuv420p[vout]"
+        )
+        run_cmd(
+            ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", fc, "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
+            check=True,
+            timeout=140,
+        )
+        return out_v, safe_dur, "split_screen"
+
+    face_x = face_info["cx"] if face_info else 0.5
     if aspect >= 1.0:
         scaled_w = max(1080, int(round(1920 * aspect)))
         scaled_w += scaled_w % 2
         crop_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
-        vf = f"scale={scaled_w}:1920,crop=1080:1920:{crop_x}:0,fps=30,format=yuv420p"
+        vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{crop_x}:0,fps=30,format=yuv420p"
     else:
-        vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,fps=30,format=yuv420p"
+        vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=30,format=yuv420p"
 
-    out_v = os.path.join(WORK_DIR, "vertical_hd.mp4")
     run_cmd(
         ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
         check=True,
         timeout=120,
     )
-    return out_v, safe_dur
+    return out_v, safe_dur, "full_screen"
 
 
 def build_packaging(manifest, transcript_text, active_mode):
@@ -385,21 +531,24 @@ def build_packaging(manifest, transcript_text, active_mode):
     hashtags_str = " ".join(rules.get("required_hashtags", ["#viral", "#shorts"]))
 
     ai_plan = ai_brain.generate_packaging_stage3(manifest, transcript_text, active_mode) or {}
-    hook = clean_text_tokens(ai_plan.get("hook_headline", "")).upper()
+    hook = clean_text_tokens(ai_plan.get("hook_headline", ""), lang).upper()
     bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " THE", " OF", " IN", " TO", " FOR")
-    if not hook or len(hook) < 8 or len(hook.split()) > 9 or any(hook.endswith(be) for be in bad_endings):
-        hook = "WAIT FOR THIS WILD MOMENT" if lang == "en" else "ATTENDEZ CE MOMENT INCROYABLE"
+    if ai_brain.is_meta_placeholder(hook) or len(hook.split()) > 9 or any(hook.endswith(be) for be in bad_endings):
+        hook = f"{creator.upper()[:18]} DID NOT EXPECT THIS" if lang == "en" else f"{creator.upper()[:18]} NE S'Y ATTENDAIT PAS"
 
     if lang == "fr":
-        default_comment = "Vous en pensez quoi ? Donnez votre avis en commentaire ! 👇"
-        default_cap = f"🔥 {hook}\n\n{mentions_str} {hashtags_str} #pourtoi #shorts".strip()
+        default_comment = "Vous auriez réagi comment à sa place ? Dites-le en commentaire ! 👇"
+        default_cap = f"{hook}\n\n{mentions_str} {hashtags_str} #pourtoi #shorts".strip()
+        default_title = f"{creator} — {hook} #shorts"
     else:
-        default_comment = "What would you have done here? Drop your take below! 👇"
-        default_cap = f"🔥 {hook}\n\n{mentions_str} {hashtags_str} #fyp #shorts".strip()
+        default_comment = "How would you have reacted here? Drop your take below! 👇"
+        default_cap = f"{hook}\n\n{mentions_str} {hashtags_str} #fyp #shorts".strip()
+        default_title = f"{creator} — {hook} #shorts"
 
-    # التأكد من وجود كل الهاشتاغات الإجبارية في جميع الأوصاف
     def ensure_tags(text_val):
-        base = (text_val or default_cap).strip()
+        base = (text_val or "").strip()
+        if ai_brain.is_meta_placeholder(base):
+            base = default_cap
         for tag in rules.get("required_hashtags", []):
             if tag.lower() not in base.lower():
                 base += f" {tag}"
@@ -408,11 +557,19 @@ def build_packaging(manifest, transcript_text, active_mode):
                 base += f" {ment}"
         return base.strip()
 
+    yt_title = (ai_plan.get("youtube_title") or "").strip()
+    if ai_brain.is_meta_placeholder(yt_title):
+        yt_title = default_title
+
+    pinned = (ai_plan.get("pinned_comment_bait") or "").strip()
+    if ai_brain.is_meta_placeholder(pinned):
+        pinned = default_comment
+
     return {
         "hook_headline": hook,
         "target_platforms": target_platforms,
-        "pinned_comment_bait": ai_plan.get("pinned_comment_bait") or default_comment,
-        "youtube_title": (ai_plan.get("youtube_title") or f"{hook} | {creator} #shorts")[:95],
+        "pinned_comment_bait": pinned,
+        "youtube_title": yt_title[:95],
         "tiktok_caption": ensure_tags(ai_plan.get("tiktok_caption")),
         "instagram_caption": ensure_tags(ai_plan.get("instagram_caption")),
         "youtube_description": ensure_tags(ai_plan.get("youtube_description")),
@@ -421,7 +578,7 @@ def build_packaging(manifest, transcript_text, active_mode):
     }
 
 
-def render_hook_overlay(hook_headline, no_branding=False):
+def render_hook_overlay(hook_headline):
     overlay_png = os.path.join(WORK_DIR, "overlay.png")
     html_code = f"""<!DOCTYPE html><html><head><style>
     body {{ width: 1080px; height: 1920px; background: transparent; font-family: 'Liberation Sans', sans-serif; overflow: hidden; }}
@@ -450,21 +607,31 @@ def format_ass_time(seconds):
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def build_active_word_ass(words, ass_path):
+def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
+    """
+    توليد ترجمة نشطة كلمة بكلمة خالية من التجمد أثناء الصمت:
+    - تفصل السطر تلقائياً عند أي صمت يتجاوز 0.45 ثانية.
+    - في وضع Split-Screen توضع الترجمة في الوسط (MarginV=940) بعيداً عن وجه الستريمر ونصوص اللعبة.
+    """
     if not words:
         return None
-    active_col = "&H00FFFF00&"
+    active_col = "&H0000FFFF&"  # أصفر ساطع للكلمة النشطة
+    margin_v = 940 if layout_mode == "split_screen" else 460
+    font_size = 64 if layout_mode == "split_screen" else 68
+
     header = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: OpusPop,Liberation Sans,70,&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,9,4,2,70,70,430,1", "",
+        f"Style: OpusPop,Liberation Sans,{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,8,4,2,65,65,{margin_v},1", "",
         "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
+
     chunks, cur_chunk, cur_chars = [], [], 0
     for w in words:
         w_len = len(w["word"])
-        if cur_chunk and (cur_chars + 1 + w_len > 17 or len(cur_chunk) >= 3):
+        silence_gap = (w["start"] - cur_chunk[-1]["end"]) if cur_chunk else 0.0
+        if cur_chunk and (silence_gap > 0.45 or cur_chars + 1 + w_len > 17 or len(cur_chunk) >= 3):
             chunks.append(cur_chunk)
             cur_chunk, cur_chars = [w], w_len
         else:
@@ -476,23 +643,28 @@ def build_active_word_ass(words, ass_path):
     events = []
     for chunk in chunks:
         for active_idx, active_w in enumerate(chunk):
-            st = format_ass_time(active_w["start"])
-            et = format_ass_time(
-                max(active_w["end"], chunk[active_idx + 1]["start"])
-                if active_idx + 1 < len(chunk)
-                else active_w["end"] + 0.08
-            )
+            st_sec = active_w["start"]
+            if active_idx + 1 < len(chunk):
+                next_st = chunk[active_idx + 1]["start"]
+                et_sec = min(next_st, active_w["end"] + 0.16)
+                et_sec = max(st_sec + 0.08, et_sec)
+            else:
+                et_sec = max(st_sec + 0.15, active_w["end"] + 0.18)
+
+            st = format_ass_time(st_sec)
+            et = format_ass_time(et_sec)
             parts = [
                 f"{{\\c{active_col}}}{w_item['word']}{{\\c&H00FFFFFF&}}" if i == active_idx else w_item["word"]
                 for i, w_item in enumerate(chunk)
             ]
-            events.append(f"Dialogue: 1,{st},{et},OpusPop,,0,0,0,,{{\\fscx106\\fscy106\\t(0,80,\\fscx100\\fscy100)}}{' '.join(parts)}")
+            events.append(f"Dialogue: 1,{st},{et},OpusPop,,0,0,0,,{{\\fscx106\\fscy106\\t(0,75,\\fscx100\\fscy100)}}{' '.join(parts)}")
+
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write("\n".join(header + events) + "\n")
     return ass_path
 
 
-def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode):
+def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode, layout_mode):
     c_name = manifest["campaign_name"]
     creator = manifest["creator_brand"] or c_name
     payout = manifest.get("payout_rate", "$2.00 / 1K Views")
@@ -505,10 +677,10 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         "================================================================================",
         f"💵 PAYOUT RATE        : {payout}",
         f"👤 CREATOR / BRAND    : {creator}",
-        f"🎬 EDITING MODE       : {active_mode.upper()}",
+        f"🎬 MODE / LAYOUT      : {active_mode.upper()} ({layout_mode.upper()})",
         f"📱 ALLOWED PLATFORMS  : {', '.join(plats)}",
         f"⏱️ DURATION           : {final_dur:.1f}s (1080x1920 9:16 HD)",
-        f"🎯 HOOK               : {ai_plan['hook_headline']}",
+        f"🎯 HOOK / ANGLE       : {ai_plan['hook_headline']}",
         f"🏷️ MANDATORY TAGS     : {ai_plan['mentions_str']} {ai_plan['hashtags_str']}",
         f"⚠️ OWNER RULES        : {constraints or 'Standard compliance'}",
         "================================================================================",
@@ -559,9 +731,14 @@ def main():
 
     c_name = manifest["campaign_name"]
     rules_schema = manifest.get("rules_schema", {})
-    whisper_model = WhisperModel("small", device="cpu", compute_type="int8")
+    lang_code = rules_schema.get("language", "en")
 
-    best_clip, words_timed, transcript_str, active_mode = evaluate_pool_dual_mode(pool_videos, rules_schema, whisper_model)
+    # اختيار نموذج small.en المخصص للإنجليزية لرفع دقة التفريغ بشكل كبير
+    whisper_size = "small.en" if lang_code == "en" else "small"
+    print(f"🎙️ [Whisper] Loading '{whisper_size}' model for language='{lang_code}'...")
+    whisper_model = WhisperModel(whisper_size, device="cpu", compute_type="int8")
+
+    best_clip, words_timed, transcript_str, active_mode = evaluate_pool_dual_mode(pool_videos, manifest, whisper_model)
     if not best_clip:
         print("❌ No usable clip found after evaluating pool.")
         sys.exit(1)
@@ -578,11 +755,18 @@ def main():
     else:
         run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{dur:.2f}", master_wav], check=True, timeout=30)
 
-    framed_v, final_dur = build_vertical_track(best_clip, dur, active_mode)
-    ass_p = build_active_word_ass(words_timed, os.path.join(WORK_DIR, "subs.ass")) if words_timed else None
+    require_focus = bool(rules_schema.get("require_creator_focus", active_mode == "gaming_visual"))
+    framed_v, final_dur, layout_mode = build_vertical_track(best_clip, dur, active_mode, require_creator_focus=require_focus)
+    ass_p = build_active_word_ass(words_timed, os.path.join(WORK_DIR, "subs.ass"), layout_mode=layout_mode) if words_timed else None
 
-    use_hook = bool(rules_schema.get("allow_top_hook_overlay", True))
-    ov_png = render_hook_overlay(ai_plan["hook_headline"], rules_schema.get("no_third_party_branding", False)) if use_hook else None
+    # البطاقة العلوية للبودكاست فقط؛ لا توضع أبداً فوق كاميرا الستريمر في Split-Screen أو عند منع العلامات
+    use_hook = (
+        layout_mode == "full_screen"
+        and active_mode == "podcast_speech"
+        and bool(rules_schema.get("allow_top_hook_overlay", True))
+        and not bool(rules_schema.get("no_third_party_branding", False))
+    )
+    ov_png = render_hook_overlay(ai_plan["hook_headline"]) if use_hook else None
 
     cta_rel = manifest.get("cta_overlay", "")
     cta_path = os.path.join(POOL_DIR, cta_rel) if cta_rel else ""
@@ -617,15 +801,24 @@ def main():
     audio_idx = cur_idx
     cmd.extend(["-i", master_wav])
 
-    tail_ops = [f"drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=8:color=0x00E5FF@0.9:t=fill"]
+    tail_ops = []
     if ass_p and os.path.exists(ass_p):
         tail_ops.append(f"ass={ass_p}")
-    filter_parts.append(f"{cur_label}{','.join(tail_ops)}[v_out]")
+    if not bool(rules_schema.get("no_third_party_branding", False)):
+        tail_ops.append(f"drawbox=x=0:y=0:w='iw*(t/{final_dur:.2f})':h=6:color=0x00E5FF@0.85:t=fill")
+
+    if tail_ops:
+        filter_parts.append(f"{cur_label}{','.join(tail_ops)}[v_out]")
+        final_v_map = "[v_out]"
+    else:
+        final_v_map = cur_label
+
+    if filter_parts:
+        cmd.extend(["-filter_complex", ";".join(filter_parts)])
 
     cmd.extend(
         [
-            "-filter_complex", ";".join(filter_parts),
-            "-map", "[v_out]", "-map", f"{audio_idx}:a:0",
+            "-map", final_v_map, "-map", f"{audio_idx}:a:0",
             "-t", f"{final_dur:.2f}",
             "-c:v", "libx264", "-preset", "superfast", "-crf", "18",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
@@ -639,9 +832,9 @@ def main():
             os.remove(final_mp4)
         sys.exit(1)
 
-    write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode)
+    write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode, layout_mode)
     shutil.rmtree(WORK_DIR, ignore_errors=True)
-    print(f"✅ STAGE 3 COMPLETE ({active_mode}): {final_mp4}")
+    print(f"✅ STAGE 3 COMPLETE ({active_mode} / {layout_mode}): {final_mp4}")
 
 
 if __name__ == "__main__":

@@ -32,11 +32,13 @@
     ],
     "no_third_party_branding": true,
     "allow_top_hook_overlay": true,
-    "owner_constraints": "Must be a gaming, streamer, or entertainment page that fits the content.",
+    "owner_constraints": "Gaming content creator Dylan Page, no misleading edits, no false claims, no third-party branding, no artificial manipulation, no botting.",
     "topic_keywords": [
       "gta",
       "marathon",
-      "dylan page"
+      "dylan page",
+      "gaming",
+      "streaming"
     ],
     "ai_source_urls": [
       "https://www.youtube.com/@dylan.page./live"

@@ -556,7 +556,7 @@ def get_youtube_metadata(canonical_url):
             ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings"] + JS_RUNTIME_ARGS + [canonical_url],
             use_warp=use_warp,
         )
-        res = run_cmd(cmd, timeout=25)
+        res = run_cmd(cmd, timeout=30)
         if res.returncode == 0 and res.stdout.strip().startswith("{"):
             try:
                 data = json.loads(res.stdout)
@@ -564,10 +564,43 @@ def get_youtube_metadata(canonical_url):
                     "duration": float(data.get("duration") or 0),
                     "live_status": str(data.get("live_status") or "").lower(),
                     "title": str(data.get("title") or ""),
+                    "heatmap": data.get("heatmap") or [],
                 }
             except Exception:
                 pass
-    return {"duration": 0.0, "live_status": "", "title": ""}
+    return {"duration": 0.0, "live_status": "", "title": "", "heatmap": []}
+
+
+def select_viral_start_points(dur, heatmap, max_slices=3):
+    """يستخدم خريطة الأكثر إعادة تشغيل في يوتيوب (Heatmap) لاقتناص اللحظات الفيروسية الحقيقية"""
+    if isinstance(heatmap, list) and len(heatmap) >= 5 and dur >= 120:
+        valid_bins = []
+        for entry in heatmap:
+            if not isinstance(entry, dict):
+                continue
+            st = float(entry.get("start_time") or 0.0)
+            val = float(entry.get("value") or 0.0)
+            if 35.0 <= st <= max(36.0, dur - 65.0) and val > 0.25:
+                valid_bins.append((val, st))
+        valid_bins.sort(key=lambda x: x[0], reverse=True)
+
+        picked = []
+        for val, st in valid_bins:
+            if all(abs(st - p) >= 120.0 for p in picked):
+                picked.append(max(0.0, st - 4.0))
+                if len(picked) >= max_slices:
+                    break
+        if picked:
+            print(f"   🔥 [Most-Replayed Heatmap] Locked onto top viewer replay peaks: {[int(p) for p in picked]}s")
+            return picked
+
+    if dur <= 0:
+        return [90.0, 300.0]
+    if dur < 95:
+        return [0.0]
+    if dur <= 480:
+        return [max(15.0, dur * 0.20), dur * 0.50, dur * 0.76][:max_slices]
+    return [dur * 0.16, dur * 0.44, dur * 0.72][:max_slices]
 
 
 def _find_downloaded_file(prefix_base):
@@ -589,7 +622,8 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     meta = get_youtube_metadata(canonical_url)
     dur = meta["duration"]
     live_st = meta["live_status"]
-    print(f"🎬 [YouTube Slicer] Video={vid_id} | Title='{meta['title'][:45]}' | Dur={dur:.0f}s | Status={live_st or 'vod'}")
+    heatmap = meta.get("heatmap", [])
+    print(f"🎬 [YouTube Slicer] Video={vid_id} | Title='{meta['title'][:45]}' | Dur={dur:.0f}s | Status={live_st or 'vod'} | HeatmapBins={len(heatmap)}")
 
     profiles = []
     if HAS_PROXYCHAINS:
@@ -598,43 +632,17 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     profiles.append(("direct+default", False, []))
     profiles.append(("direct+tv_mweb", False, ["--extractor-args", "youtube:player_client=tv,mweb,web_safari"]))
 
-    # حالة 1: بث مباشر جارٍ حالياً (is_live) -> تشغيل yt-dlp و ffmpeg معاً عبر proxychains4 بنفس الـ IP
     if live_st == "is_live":
-        for pname, use_warp, extra_args in profiles[:2]:
-            g_cmd = _wrap_net_cmd(
-                ["yt-dlp", "-f", "b[height<=720]/b", "-g", "--no-warnings"] + JS_RUNTIME_ARGS + extra_args + [canonical_url],
-                use_warp=use_warp,
-            )
-            g_res = run_cmd(g_cmd, timeout=25)
-            stream_lines = [ln.strip() for ln in (g_res.stdout or "").splitlines() if ln.strip().startswith("http")]
-            if not stream_lines:
-                print(f"   ⚠️ Live stream URL failed ({pname}): {_short_err(g_res.stderr)}")
-                continue
-            out_live = os.path.join(dl_dir, f"yt_live_{vid_id}.mp4")
-            ff_cmd = _wrap_net_cmd(
-                ["ffmpeg", "-y", "-i", stream_lines[0], "-t", "40", "-c:v", "libx264", "-preset", "superfast", "-crf", "19", "-c:a", "aac", out_live],
-                use_warp=use_warp,
-            )
-            ff_res = run_cmd(ff_cmd, timeout=85)
-            if get_duration(out_live) >= 12.0:
-                print(f"   ✅ Captured clean clip from LIVE stream ({pname}, {get_duration(out_live):.1f}s)!")
-                return [out_live]
-            print(f"   ⚠️ Live ffmpeg capture failed ({pname}): {_short_err(ff_res.stderr)}")
+        # تفضيل البثوث المسجلة (VODs) لأنها تحتوي على خريطة المشاهدة وجودة مستقرة
+        print("   ⏭️ Skipping active live stream to prioritize recorded VODs with replay heatmaps.")
         return []
 
-    if dur <= 0:
-        start_points = [60.0, 240.0]
-    elif dur < 90:
-        start_points = [0.0]
-    elif dur <= 400:
-        start_points = [max(15.0, dur * 0.15), dur * 0.45, dur * 0.72]
-    else:
-        start_points = [dur * 0.18, dur * 0.45, dur * 0.68]
+    start_points = select_viral_start_points(dur, heatmap, max_slices=max_slices)
 
     harvested = []
     for idx, st in enumerate(start_points[:max_slices], start=1):
         st_i = int(max(0, st))
-        end_i = int(st_i + 45)
+        end_i = int(st_i + 58)
         section_arg = f"*{st_i}-{end_i}"
         out_base = os.path.join(dl_dir, f"yt_{vid_id}_s{idx}")
 
@@ -671,7 +679,6 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
                 break
             print(f"   ⚠️ Slice #{idx} failed ({pname}): {_short_err(res.stderr)}")
         if not slice_ok and idx == 1:
-            # إذا فشل أول مقطع بكل البروفايلات لهذا الفيديو، ننتقل مباشرة للفيديو التالي في القناة
             break
 
     return harvested
@@ -679,7 +686,8 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
 
 def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit_platforms, all_user_urls):
     ai_res = ai_brain.analyze_brief_stage2(campaign_name, full_text, all_user_urls) or {}
-    low = full_text.lower()
+    low = f"{campaign_name} {full_text}".lower()
+    urls_low = " ".join(all_user_urls).lower()
 
     ai_lang = str(ai_res.get("language", "")).lower()
     if ai_lang in ("fr", "en"):
@@ -687,15 +695,22 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     else:
         is_fr = any(w in low for w in ["français", "french", "martingale", "investissement", "épisode"])
         language = "fr" if is_fr else "en"
-    if "must be in english" in low or "english captions" in low:
+    if "must be in english" in low or "english captions" in low or "subtitles must be in english" in low:
         language = "en"
 
-    gaming_hints = ["gta", "gameplay", "npc", "fortnite", "minecraft", "valorant", "gaming", "marathon", "stream moments"]
+    # تحديد وضع الألعاب/البثوث بدقة حتمية لعدم الخلط مع البودكاست
+    strong_gaming_signals = [
+        "gta", "gta 6", "gta vi", "gameplay", "fortnite", "minecraft", "valorant",
+        "gaming", "marathon", "streamer", "vods", "streams", "npc", "/live", "/streams",
+    ]
+    has_gaming_signal = any(sig in low or sig in urls_low for sig in strong_gaming_signals)
     ai_mode = str(ai_res.get("content_mode", "")).lower()
-    if ai_mode in ("gaming_visual", "podcast_speech"):
+    if has_gaming_signal:
+        content_mode = "gaming_visual"
+    elif ai_mode in ("gaming_visual", "podcast_speech"):
         content_mode = ai_mode
     else:
-        content_mode = "gaming_visual" if any(h in low or h in campaign_name.lower() for h in gaming_hints) else "podcast_speech"
+        content_mode = "podcast_speech"
 
     ai_plats = [str(p).lower().strip() for p in ai_res.get("target_platforms", []) if str(p).lower().strip() in ("tiktok", "instagram", "youtube")]
     det_plats = []
@@ -707,11 +722,11 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         det_plats.append("youtube")
     final_platforms = ai_plats or det_plats or explicit_platforms or ["tiktok", "instagram", "youtube"]
 
-    min_dur, max_dur = 18.0, 36.0
+    min_dur, max_dur = 20.0, 35.0
     try:
         a_min, a_max = float(ai_res.get("min_duration_sec", 0)), float(ai_res.get("max_duration_sec", 0))
-        if 12.0 <= a_min < a_max <= 58.0:
-            min_dur, max_dur = a_min, min(52.0, a_max)
+        if 12.0 <= a_min < a_max <= 55.0:
+            min_dur, max_dur = a_min, min(48.0, a_max)
     except Exception:
         pass
 
@@ -721,6 +736,9 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
             + re.findall(r"@[a-zA-Z0-9_.-]{3,30}", full_text)
         )
     )
+    # إزالة handle القناة لو كان موجوداً فقط داخل رابط youtube.com/@...
+    mentions = [m for m in mentions if f"youtube.com/{m}".lower() not in urls_low]
+
     hashtags = list(
         dict.fromkeys(
             [h for h in ai_res.get("required_hashtags", []) if isinstance(h, str) and h.startswith("#")]
@@ -731,7 +749,9 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         hashtags = ["#gaming", "#clips", "#viral", "#shorts"] if content_mode == "gaming_visual" else ["#podcast", "#clips", "#viral", "#shorts"]
 
     no_branding = any(k in low for k in ("no added watermarks", "third-party branding", "no watermark"))
-    allow_hook = bool(ai_res.get("allow_top_hook_overlay", True))
+    require_creator_focus = content_mode == "gaming_visual" or any(k in low for k in ("main focus", "must appear", "streamer"))
+    # في مقاطع الألعاب/البثوث أو عند منع الإضافات: لا نضع بطاقة بيضاء فوق وجه الستريمر
+    allow_hook = False if (content_mode == "gaming_visual" or no_branding) else bool(ai_res.get("allow_top_hook_overlay", True))
     constraints = str(ai_res.get("owner_constraints", "")).strip()
 
     ai_source_urls = [clean_and_normalize_url(u) for u in ai_res.get("source_video_urls", []) if isinstance(u, str) and is_real_asset_url(u)]
@@ -740,12 +760,13 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
 
     print(
         f"🧠 [Stage 2 Blueprint] Mode={content_mode} | Lang={language.upper()} | "
-        f"Platforms={final_platforms} | SourceURLs={len(ai_source_urls)} | IgnoredExamples={len(ai_ignore)}"
+        f"SplitFocus={require_creator_focus} | TopCard={allow_hook} | Platforms={final_platforms}"
     )
 
     return {
         "language": language,
         "content_mode": content_mode,
+        "require_creator_focus": require_creator_focus,
         "target_platforms": final_platforms,
         "min_duration_sec": min_dur,
         "max_duration_sec": max_dur,
@@ -761,7 +782,7 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     }
 
 
-def normalize_to_pool_clip(raw_path, dest_path, max_len=45.0):
+def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
     dur = get_duration(raw_path)
     if dur < 8.0:
         return False
@@ -773,7 +794,7 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=45.0):
             "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", dest_path,
         ],
-        timeout=70,
+        timeout=75,
     )
     return get_duration(dest_path) >= 8.0
 
@@ -863,10 +884,9 @@ def harvest_single_brief(b_meta):
                 pass
 
     saved_files = []
-    max_len = max(42.0, float(rules.get("max_duration_sec", 36.0)) + 8.0)
     for idx, rv in enumerate(real_raw_videos[:3], start=1):
         dest = os.path.join(POOL_DIR, f"source_clip_{idx:02d}.mp4")
-        if normalize_to_pool_clip(rv, dest, max_len=max_len):
+        if normalize_to_pool_clip(rv, dest, max_len=56.0):
             saved_files.append(os.path.basename(dest))
             print(f"📦 Saved clean raw pool clip #{idx}: {dest} ({get_duration(dest):.1f}s)")
 

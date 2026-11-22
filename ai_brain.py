@@ -7,12 +7,24 @@ OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://" + "127.0.0.1:11434").rstri
 PREFERRED_MODELS = ["qwen2.5:1.5b", "qwen2.5:3b"]
 
 SYSTEM_ROLE = (
-    "You are the fast, accurate AI decision engine for an automated Pay-Per-View "
-    "short-form video clipping pipeline (TikTok, Instagram Reels, YouTube Shorts). "
-    "Always obey campaign owner constraints strictly, reject gambling/casino/NSFW/dating "
-    "offers, distinguish raw video sources from example/community links, and output "
-    "strictly valid JSON only."
+    "You are a precise JSON decision engine for a short-form video clipping workflow "
+    "(TikTok, Instagram Reels, YouTube Shorts). Output strictly valid JSON only."
 )
+
+EXPLICIT_BANNED_SPONSORS = [
+    "1win", "1xbet", "luxdrop", "rainbet", "rollbit", "gamdom", "duelbits",
+    "bc.game", "stake.com", "roobet", "bet365", "shuffle.com", "packdraw",
+    "csgoroll", "clash.gg", "prizepicks", "draftkings", "fanduel", "betmgm",
+    "casino", "sportsbook", "gambling", "slot machine", "slots", "blackjack",
+    "roulette", "poker", "onlyfans", "nsfw", "porn", "porno", "escort",
+    "tinder", "bumble", "dating app", "puffco", "vape", "vaping",
+]
+
+SAFE_GAMING_TERMS = {
+    "pool", "prize pool", "pool campaign", "gta", "gta 6", "gta vi",
+    "marathon", "clipping", "campaign", "gaming", "stream", "streamer",
+    "views", "budget", "reward", "rewards", "money", "cash", "win",
+}
 
 
 def get_active_ollama_model():
@@ -72,22 +84,44 @@ def ask_ollama_json(instruction, payload_text, timeout_sec=45):
     return {}
 
 
+def _find_explicit_banned_term(text):
+    low = (text or "").lower()
+    for term in EXPLICIT_BANNED_SPONSORS:
+        if re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", low):
+            return term
+    return ""
+
+
 def evaluate_campaign_stage1(title, page_text, rpm_usd, remaining_label):
+    combined_text = f"{title}\n{page_text[:2500]}"
+    hit = _find_explicit_banned_term(combined_text)
+    if hit:
+        return {
+            "is_ethically_safe": False,
+            "rejection_reason": f"Explicit banned brand/topic found: '{hit}'",
+            "niche": "banned",
+            "quality_score": 1,
+            "short_summary": "",
+        }
+
     instruction = """
-Evaluate this clipping campaign for Stage 1.
-Rules:
-- Set is_ethically_safe = false if related to gambling, online casinos, sports betting, slots, adult/NSFW, dating apps, or scams.
-- Score quality_score from 1 to 10 based on RPM, open budget, and ease of clipping.
+Evaluate this short-form video clipping campaign for Stage 1.
+IMPORTANT CLARIFICATIONS:
+- Words like "Pool Campaign", "Prize Pool", "$5,000 Pool", "Marathon", "GTA 6", or "GTA VI" are NORMAL video gaming/creator clipping budgets — they are NOT gambling!
+- Mark is_ethically_safe = false ONLY if the text explicitly promotes a real online casino, sports betting site, mystery-box gambling site, adult/NSFW site, dating app, or alcohol/vaping product.
+- If you mark is_ethically_safe = false, you MUST copy the exact offending brand or word from the text into "evidence_term". Otherwise leave "evidence_term" empty "".
+
 Return JSON ONLY:
 {
   "is_ethically_safe": true,
+  "evidence_term": "",
   "rejection_reason": "",
   "niche": "podcast|finance|tech|gaming|entertainment",
   "quality_score": 8,
   "short_summary": "One concise sentence summarizing the campaign."
 }
 """.strip()
-    data = f"Title: {title}\nRPM: ${rpm_usd:.2f}/1K\nBudget Left: {remaining_label}\nText:\n{page_text[:2200]}"
+    data = f"Title: {title}\nRPM: ${rpm_usd:.2f}/1K\nBudget Left: {remaining_label}\nText:\n{page_text[:2000]}"
     res = ask_ollama_json(instruction, data, timeout_sec=35)
     if not res:
         return {
@@ -97,13 +131,34 @@ Return JSON ONLY:
             "quality_score": 7,
             "short_summary": "Active high-RPM campaign verified by automated filters.",
         }
+
+    is_safe = bool(res.get("is_ethically_safe", True))
+    evidence = str(res.get("evidence_term", "")).strip().lower()
+    reason = str(res.get("rejection_reason", "")).strip()
+
+    # حارس منع الهلوسة: لا يُقبل رفض النموذج إلا بوجود دليل حقيقي داخل النص وليس كلمة ألعاب عادية
+    if not is_safe:
+        evidence_in_text = bool(evidence and len(evidence) >= 3 and evidence in combined_text.lower())
+        is_harmless_word = (
+            evidence in SAFE_GAMING_TERMS
+            or any(safe_w == evidence for safe_w in SAFE_GAMING_TERMS)
+            or "pool" in evidence
+            or "gta" in evidence
+            or "marathon" in evidence
+        )
+        if not evidence_in_text or is_harmless_word:
+            print(f"   🛡️ [Hallucination Guard] Overrode false rejection on '{title[:38]}' (weak evidence: '{evidence or reason[:40]}')")
+            is_safe = True
+            reason = ""
+
     try:
         q_score = int(res.get("quality_score", 7))
     except Exception:
         q_score = 7
+
     return {
-        "is_ethically_safe": bool(res.get("is_ethically_safe", True)),
-        "rejection_reason": str(res.get("rejection_reason", "")),
+        "is_ethically_safe": is_safe,
+        "rejection_reason": reason,
         "niche": str(res.get("niche", "general")).lower(),
         "quality_score": max(1, min(10, q_score)),
         "short_summary": str(res.get("short_summary", ""))[:220],
@@ -126,7 +181,7 @@ Also determine:
 - min_duration_sec (12-40) and max_duration_sec (22-55).
 - required_mentions (list of @handles), required_hashtags (list of #tags).
 - allow_top_hook_overlay: false ONLY if rules strictly forbid adding ANY text/overlays/branding; otherwise true.
-- owner_constraints: short summary of strict rules (e.g. "No third-party branding, English captions required").
+- owner_constraints: short summary of strict rules.
 - topic_keywords: up to 12 relevant words.
 
 Return JSON ONLY:

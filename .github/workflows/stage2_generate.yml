@@ -50,10 +50,10 @@ jobs:
             fi
           done
 
-      - name: Install System & Cloudflare WARP
+      - name: Install System, Cloudflare WARP & ProxyChains4 Bridge
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true update
-          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg libgl1 curl git gpg
+          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg libgl1 curl git gpg proxychains4
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || true
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list || true
           sudo apt-get update && sudo apt-get install -y cloudflare-warp || true
@@ -64,13 +64,21 @@ jobs:
             sudo warp-cli --accept-tos connect || true
             sleep 4
           fi
+          sudo tee /etc/proxychains4.conf >/dev/null <<'EOF'
+          strict_chain
+          quiet_mode
+          proxy_dns
+          localnet 127.0.0.0/255.0.0.0
+          [ProxyList]
+          socks5 127.0.0.1 40000
+          EOF
 
       - name: Install Python Packages & PO-Token Server
         run: |
           pip install --upgrade pip
           pip install -U ruff opencv-python-headless numpy gdown "yt-dlp[default,curl-cffi]" bgutil-ytdlp-pot-provider openpyxl requests "requests[socks]" playwright
           playwright install --with-deps chromium
-          docker run -d -p 4416:4416 --name bgutil-pot brainicism/bgutil-ytdlp-pot-provider:latest || true
+          docker run -d --init -p 127.0.0.1:4416:4416 --name bgutil-pot brainicism/bgutil-ytdlp-pot-provider:latest || true
           sleep 4
 
       - name: Run Stage 2 Smart Harvester

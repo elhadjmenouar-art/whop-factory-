@@ -97,7 +97,7 @@ def run_cmd(cmd, check=False, timeout=90):
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check, timeout=timeout
         )
     except subprocess.TimeoutExpired:
-        print(f"⏱️ [Timeout] Command exceeded {timeout}s: {' '.join(cmd[:3])}")
+        print(f"⏱️ [Timeout] Command exceeded {timeout}s: {' '.join(cmd[:4])}")
         return subprocess.CompletedProcess(cmd, returncode=124, stdout="", stderr="Timeout")
     except Exception as exc:
         return subprocess.CompletedProcess(cmd, returncode=1, stdout="", stderr=str(exc))
@@ -134,10 +134,13 @@ def check_warp_proxy_alive():
 
 
 WARP_PROXY_URL = check_warp_proxy_alive()
+HAS_PROXYCHAINS = bool(WARP_PROXY_URL and shutil.which("proxychains4"))
+JS_RUNTIME_ARGS = ["--js-runtimes", "node"] if shutil.which("node") else []
+if HAS_PROXYCHAINS:
+    print("🔗 [ProxyChains4] Routing both yt-dlp and ffmpeg transparently through WARP.")
 
 
 def is_black_screen_cta_overlay(video_path):
-    """يكتشف ما إذا كان الفيديو عبارة عن لافتة إعلانية بشاشة سوداء (CTA Overlay) وليس فيديو خام"""
     cap = cv2.VideoCapture(video_path)
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
@@ -152,9 +155,7 @@ def is_black_screen_cta_overlay(video_path):
         ret, frame = cap.read()
         if ret and frame is not None:
             top_gray = cv2.cvtColor(frame[: int(h * 0.65), :], cv2.COLOR_BGR2GRAY)
-            black_ratio = float(np.mean(top_gray < 18))
-            mean_luma = float(np.mean(top_gray))
-            if black_ratio > 0.85 and mean_luma < 12.0:
+            if float(np.mean(top_gray < 18)) > 0.85 and float(np.mean(top_gray)) < 12.0:
                 black_top_hits += 1
     cap.release()
     return black_top_hits >= 3
@@ -246,13 +247,9 @@ def parse_brief_file(filepath):
 
 
 def select_target_briefs():
-    """
-    1. إذا عدّل المستخدم ملف حملة معين الآن (TARGET_BRIEF_FILE)، نعالجه هو وحده فوراً!
-    2. وإلا نرتب الملفات التي تحتوي على روابط حقيقية حسب الأحدث تعديلاً ثم الأعلى سعراً.
-    """
     target_fp = os.environ.get("TARGET_BRIEF_FILE", "").strip()
     if target_fp and os.path.exists(target_fp):
-        print(f"🎯 [Direct Target] Processing the exact brief you just edited: {target_fp}")
+        print(f"🎯 [Direct Target] Processing edited brief: {target_fp}")
         b_meta = parse_brief_file(target_fp)
         if not b_meta["asset_urls"]:
             print(f"❌ No downloadable source links (YouTube/Drive/Docs) found under marker in '{target_fp}'.")
@@ -281,8 +278,6 @@ def select_target_briefs():
 
     if not ready:
         return []
-
-    # الأحدث تعديلاً من المستخدم يأتي أولاً دائماً
     ready.sort(key=lambda x: (x["commit_ts"], x["payout_numeric"]), reverse=True)
     return ready
 
@@ -452,7 +447,7 @@ def harvest_gdrive_folder(folder_url, gdrive_dir, depth=0):
             pv = download_gdrive_file(fid, label, gdrive_dir)
             if pv and get_duration(pv) >= 8.0:
                 if is_black_screen_cta_overlay(pv):
-                    print(f"   🏷️ Detected CTA Overlay Banner (black-screen overlay): '{label}'")
+                    print(f"   🏷️ Detected CTA Overlay Banner (black-screen): '{label}'")
                     overlay_banners.append(pv)
                 elif not has_burned_in_center_subtitles(pv):
                     print(f"   ✅ Clean raw Drive video: '{label}' ({get_duration(pv):.1f}s)")
@@ -484,8 +479,21 @@ def is_youtube_channel_or_tab_url(url):
     return any(k in low for k in ("/@", "/channel/", "/c/", "/user/", "/live", "/streams", "/videos"))
 
 
+def _wrap_net_cmd(base_cmd, use_warp=True):
+    if use_warp and HAS_PROXYCHAINS:
+        return ["proxychains4", "-q"] + base_cmd
+    return base_cmd
+
+
+def _short_err(stderr_text):
+    lines = [ln.strip() for ln in (stderr_text or "").splitlines() if ln.strip() and ("ERROR" in ln or "403" in ln or "HTTP" in ln or "Sign in" in ln)]
+    if lines:
+        return " | ".join(lines[-2:])[:220]
+    tail = [ln.strip() for ln in (stderr_text or "").splitlines() if ln.strip()]
+    return tail[-1][:220] if tail else "unknown error"
+
+
 def resolve_youtube_channel_to_videos(channel_url):
-    """يفكك روابط القنوات والبثوث (@channel/live, /streams, /videos) بذكاء عبر yt-dlp ويجلب أحدث الفيديوهات/VODs"""
     clean_u = clean_and_normalize_url(channel_url)
     parsed = urlparse(clean_u)
     path = parsed.path.rstrip("/")
@@ -502,18 +510,16 @@ def resolve_youtube_channel_to_videos(channel_url):
         if wants_live_first
         else [base_url + "/videos", base_url + "/streams"]
     )
-    proxy_opts = [["--proxy", WARP_PROXY_URL], []] if WARP_PROXY_URL else [[]]
     found_videos = []
 
     for tab_u in tabs:
         print(f"🔎 [YouTube Resolver] Inspecting tab: {tab_u}")
-        for px in proxy_opts:
-            res = run_cmd(
-                ["yt-dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "6", "--no-warnings"]
-                + px
-                + [tab_u],
-                timeout=30,
+        for use_warp in ([True, False] if HAS_PROXYCHAINS else [False]):
+            cmd = _wrap_net_cmd(
+                ["yt-dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "6", "--no-warnings", tab_u],
+                use_warp=use_warp,
             )
+            res = run_cmd(cmd, timeout=30)
             if res.returncode == 0 and res.stdout.strip().startswith("{"):
                 try:
                     data = json.loads(res.stdout)
@@ -523,8 +529,7 @@ def resolve_youtube_channel_to_videos(channel_url):
                             if not isinstance(ent, dict):
                                 continue
                             vid = ent.get("id", "")
-                            live_st = str(ent.get("live_status") or "").lower()
-                            if live_st == "is_upcoming":
+                            if str(ent.get("live_status") or "").lower() == "is_upcoming":
                                 continue
                             if vid and len(vid) == 11:
                                 watch_u = build_safe_url(["www", "youtube", "com"], ["watch"]) + f"?v={vid}"
@@ -541,38 +546,17 @@ def resolve_youtube_channel_to_videos(channel_url):
         if len(found_videos) >= 3:
             break
 
-    # خطة بديلة عبر HTML مباشرة إذا فشل flat-playlist
-    if not found_videos:
-        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        px_dict = {"http": WARP_PROXY_URL, "https": WARP_PROXY_URL} if WARP_PROXY_URL else None
-        for tab_u in tabs:
-            try:
-                r = requests.get(tab_u, headers=headers, proxies=px_dict, timeout=12)
-                if r.status_code == 200:
-                    for vid in dict.fromkeys(re.findall(r'"videoId":"([a-zA-Z0-9_-]{11})"', r.text)):
-                        watch_u = build_safe_url(["www", "youtube", "com"], ["watch"]) + f"?v={vid}"
-                        if watch_u not in found_videos:
-                            found_videos.append(watch_u)
-                            if len(found_videos) >= 5:
-                                break
-            except Exception:
-                pass
-            if found_videos:
-                break
-
     print(f"   ✅ Resolved {len(found_videos)} YouTube videos/VODs from channel.")
     return found_videos[:5]
 
 
-def get_youtube_metadata(canonical_url, pot_arg):
-    proxy_opts = [["--proxy", WARP_PROXY_URL], []] if WARP_PROXY_URL else [[]]
-    for px in proxy_opts:
-        res = run_cmd(
-            ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", "--extractor-args", pot_arg]
-            + px
-            + [canonical_url],
-            timeout=25,
+def get_youtube_metadata(canonical_url):
+    for use_warp in ([True, False] if HAS_PROXYCHAINS else [False]):
+        cmd = _wrap_net_cmd(
+            ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings"] + JS_RUNTIME_ARGS + [canonical_url],
+            use_warp=use_warp,
         )
+        res = run_cmd(cmd, timeout=25)
         if res.returncode == 0 and res.stdout.strip().startswith("{"):
             try:
                 data = json.loads(res.stdout)
@@ -586,49 +570,58 @@ def get_youtube_metadata(canonical_url, pot_arg):
     return {"duration": 0.0, "live_status": "", "title": ""}
 
 
+def _find_downloaded_file(prefix_base):
+    for cand in sorted(glob.glob(f"{prefix_base}.*")):
+        if cand.endswith((".part", ".ytdl", ".tmp")):
+            continue
+        if get_duration(cand) >= 10.0:
+            return cand
+    return None
+
+
 def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
-    """
-    يسحب مقاطع ذكية (45 ثانية لكل مقطع) مباشرة من فيديوهات يوتيوب أو بثوث الماراثون الطويلة
-    باستخدام --download-sections أو البث المباشر بدون تحميل ملفات 5 ساعات بالكامل!
-    """
     m = re.search(r"(?:v=|youtu\.be/|/embed/|/live/)([a-zA-Z0-9_-]{11})", video_url)
     if not m:
         return []
     vid_id = m.group(1)
     canonical_url = build_safe_url(["www", "youtube", "com"], ["watch"]) + f"?v={vid_id}"
-    pot_clients = [
-        ("warp", "youtube:player_client=ios,android_vr,mediaconnect;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"),
-        ("direct", "youtube:player_client=ios,android_vr,tv_embedded;fetch_pot=always;youtubepot-bgutilhttp:base_url=http://127.0.0.1:4416"),
-    ]
 
-    meta = get_youtube_metadata(canonical_url, pot_clients[0][1])
+    meta = get_youtube_metadata(canonical_url)
     dur = meta["duration"]
     live_st = meta["live_status"]
     print(f"🎬 [YouTube Slicer] Video={vid_id} | Title='{meta['title'][:45]}' | Dur={dur:.0f}s | Status={live_st or 'vod'}")
 
-    harvested = []
+    profiles = []
+    if HAS_PROXYCHAINS:
+        profiles.append(("warp+default", True, []))
+        profiles.append(("warp+mweb_tv", True, ["--extractor-args", "youtube:player_client=mweb,tv,web_safari"]))
+    profiles.append(("direct+default", False, []))
+    profiles.append(("direct+tv_mweb", False, ["--extractor-args", "youtube:player_client=tv,mweb,web_safari"]))
 
-    # حالة 1: البث المباشر شغّال الآن (Live Now) -> نقتطع منه 42 ثانية مباشرة عبر FFmpeg
+    # حالة 1: بث مباشر جارٍ حالياً (is_live) -> تشغيل yt-dlp و ffmpeg معاً عبر proxychains4 بنفس الـ IP
     if live_st == "is_live":
-        for mode_name, ext_arg in pot_clients:
-            px = ["--proxy", WARP_PROXY_URL] if (mode_name == "warp" and WARP_PROXY_URL) else []
-            g_res = run_cmd(
-                ["yt-dlp", "-f", "b[height<=720]/b", "-g", "--no-warnings", "--extractor-args", ext_arg] + px + [canonical_url],
-                timeout=25,
+        for pname, use_warp, extra_args in profiles[:2]:
+            g_cmd = _wrap_net_cmd(
+                ["yt-dlp", "-f", "b[height<=720]/b", "-g", "--no-warnings"] + JS_RUNTIME_ARGS + extra_args + [canonical_url],
+                use_warp=use_warp,
             )
-            stream_u = (g_res.stdout or "").strip().splitlines()[0] if (g_res.stdout or "").strip() else ""
-            if stream_u.startswith("http"):
-                out_live = os.path.join(dl_dir, f"yt_live_{vid_id}.mp4")
-                run_cmd(
-                    ["ffmpeg", "-y", "-i", stream_u, "-t", "42", "-c:v", "libx264", "-preset", "superfast", "-crf", "19", "-c:a", "aac", out_live],
-                    timeout=85,
-                )
-                if get_duration(out_live) >= 12.0:
-                    print(f"   ✅ Captured 42s clip from LIVE stream ({get_duration(out_live):.1f}s)!")
-                    return [out_live]
+            g_res = run_cmd(g_cmd, timeout=25)
+            stream_lines = [ln.strip() for ln in (g_res.stdout or "").splitlines() if ln.strip().startswith("http")]
+            if not stream_lines:
+                print(f"   ⚠️ Live stream URL failed ({pname}): {_short_err(g_res.stderr)}")
+                continue
+            out_live = os.path.join(dl_dir, f"yt_live_{vid_id}.mp4")
+            ff_cmd = _wrap_net_cmd(
+                ["ffmpeg", "-y", "-i", stream_lines[0], "-t", "40", "-c:v", "libx264", "-preset", "superfast", "-crf", "19", "-c:a", "aac", out_live],
+                use_warp=use_warp,
+            )
+            ff_res = run_cmd(ff_cmd, timeout=85)
+            if get_duration(out_live) >= 12.0:
+                print(f"   ✅ Captured clean clip from LIVE stream ({pname}, {get_duration(out_live):.1f}s)!")
+                return [out_live]
+            print(f"   ⚠️ Live ffmpeg capture failed ({pname}): {_short_err(ff_res.stderr)}")
         return []
 
-    # حالة 2: فيديو عادي أو بث ماراثون مسجّل (VOD) -> نحدد 3 نقاط زمنية غنية بالحركة/الحوار
     if dur <= 0:
         start_points = [60.0, 240.0]
     elif dur < 90:
@@ -638,51 +631,47 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     else:
         start_points = [dur * 0.18, dur * 0.45, dur * 0.68]
 
+    harvested = []
     for idx, st in enumerate(start_points[:max_slices], start=1):
         st_i = int(max(0, st))
-        end_i = int(st_i + 48)
+        end_i = int(st_i + 45)
         section_arg = f"*{st_i}-{end_i}"
-        out_p = os.path.join(dl_dir, f"yt_{vid_id}_s{idx}.mp4")
+        out_base = os.path.join(dl_dir, f"yt_{vid_id}_s{idx}")
 
-        success = False
-        for mode_name, ext_arg in pot_clients:
-            px = ["--proxy", WARP_PROXY_URL] if (mode_name == "warp" and WARP_PROXY_URL) else []
-            cmd = (
+        slice_ok = False
+        for pname, use_warp, extra_args in profiles:
+            for old_f in glob.glob(f"{out_base}.*"):
+                try:
+                    os.remove(old_f)
+                except Exception:
+                    pass
+            base_cmd = (
                 [
                     "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
                     "--socket-timeout", "15", "--retries", "2",
                     "--download-sections", section_arg,
-                    "-f", "18/b[height<=720][ext=mp4]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b",
-                    "--merge-output-format", "mp4", "-o", out_p, "--extractor-args", ext_arg,
+                    "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[height<=720]/b",
+                    "--merge-output-format", "mp4",
+                    "-o", f"{out_base}.%(ext)s",
                 ]
-                + px
+                + JS_RUNTIME_ARGS
+                + extra_args
                 + [canonical_url]
             )
-            run_cmd(cmd, timeout=90)
-            if get_duration(out_p) >= 12.0:
-                if not has_burned_in_center_subtitles(out_p) and not is_black_screen_cta_overlay(out_p):
-                    print(f"   ✅ Sliced clean clip #{idx} ({section_arg}, {get_duration(out_p):.1f}s)!")
-                    harvested.append(out_p)
-                    success = True
+            res = run_cmd(_wrap_net_cmd(base_cmd, use_warp=use_warp), timeout=95)
+            dl_file = _find_downloaded_file(out_base)
+            if dl_file:
+                if not has_burned_in_center_subtitles(dl_file) and not is_black_screen_cta_overlay(dl_file):
+                    print(f"   ✅ Sliced clean clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s)!")
+                    harvested.append(dl_file)
+                    slice_ok = True
                     break
-        if not success and dur > 0 and dur <= 480 and idx == 1:
-            # خطة بديلة للفيديوهات المتوسطة فقط (<8 دقائق)
-            full_p = os.path.join(dl_dir, f"yt_full_{vid_id}.mp4")
-            for mode_name, ext_arg in pot_clients:
-                px = ["--proxy", WARP_PROXY_URL] if (mode_name == "warp" and WARP_PROXY_URL) else []
-                run_cmd(
-                    [
-                        "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
-                        "-f", "18/b[height<=480][ext=mp4]/b", "--merge-output-format", "mp4",
-                        "-o", full_p, "--extractor-args", ext_arg,
-                    ]
-                    + px
-                    + [canonical_url],
-                    timeout=90,
-                )
-                if get_duration(full_p) >= 12.0:
-                    harvested.append(full_p)
-                    break
+                print(f"   ⚠️ Skipped clip #{idx} (burned subtitles or black banner).")
+                slice_ok = True
+                break
+            print(f"   ⚠️ Slice #{idx} failed ({pname}): {_short_err(res.stderr)}")
+        if not slice_ok and idx == 1:
+            # إذا فشل أول مقطع بكل البروفايلات لهذا الفيديو، ننتقل مباشرة للفيديو التالي في القناة
             break
 
     return harvested
@@ -806,7 +795,6 @@ def harvest_single_brief(b_meta):
     work_urls = list(dict.fromkeys(rules["ai_doc_urls"] + rules["ai_source_urls"] + b_meta["asset_urls"]))
     work_urls = [u for u in work_urls if u not in ignore_set and is_real_asset_url(u)]
 
-    # 1. قراءة روابط Google Docs / Sheets أولاً لاستخراج أي روابط فيديوهات إضافية بداخلها
     extra_urls = []
     for u in list(work_urls):
         ul = u.lower()
@@ -826,7 +814,6 @@ def harvest_single_brief(b_meta):
     cta_overlays = []
     yt_video_queue = []
 
-    # 2. معالجة مجلدات Google Drive
     for u in list(work_urls):
         ul = u.lower()
         if "drive.google.com" in ul and ("/folders/" in ul or "drive/u/" in ul):
@@ -836,7 +823,6 @@ def harvest_single_brief(b_meta):
             all_docs.extend(tx)
             work_urls.extend([cu for cu in du if cu not in work_urls])
 
-    # 3. معالجة ملفات Drive المباشرة وروابط YouTube (قنوات + بثوث /live + فيديوهات)
     for u in list(work_urls):
         if len(real_raw_videos) >= 3:
             break
@@ -855,7 +841,6 @@ def harvest_single_brief(b_meta):
         elif "youtube.com/watch?v=" in ul or "youtu.be/" in ul:
             yt_video_queue.append(u)
 
-    # 4. اقتطاع المقاطع الخام من روابط YouTube المجمعة
     for yt_u in list(dict.fromkeys(yt_video_queue)):
         if len(real_raw_videos) >= 3:
             break
@@ -865,12 +850,11 @@ def harvest_single_brief(b_meta):
 
     if not real_raw_videos:
         if cta_overlays:
-            print("❌ [Banner-Only Warning] Drive folder contains ONLY black-screen CTA overlay banners and NO raw gameplay/footage! Paste a YouTube/Drive footage link too.")
+            print("❌ [Banner-Only Warning] Drive folder contains ONLY black-screen CTA overlay banners and NO raw footage.")
         else:
             print("❌ [Harvest Failed] Could not download any clean raw video clips from the provided links.")
         return False
 
-    # 5. تنظيف مجلد Harvested_Pool من أي حملة سابقة ثم حفظ المقاطع الجديدة فقط
     for item in os.listdir(POOL_DIR):
         if item.endswith(".mp4") or item == "manifest.json":
             try:

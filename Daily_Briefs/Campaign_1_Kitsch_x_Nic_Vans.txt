@@ -3,9 +3,9 @@ CREATOR_BRAND: Kitsch
 STATUS: ACTIVE
 NICHE: entertainment
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $39,677 left / $40,000 (99% remaining)
+REMAINING_BUDGET: $39,661 left / $40,000 (99% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: This campaign is highly profitable due to its high RPM ($1.50) and active status, featuring a viral clip of Nic Vans dressed as Santa that can be edited into fast-paced entertainment shorts.
+AI_SCOUT_NOTE: This campaign is highly profitable due to its high RPM ($1.50) and active status, featuring a viral 'Love Island' character in a holiday setting that allows for easy short-form clips of gift-giving interactions.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/2f4e4a26-0643-449f-80da-db22d0755d21
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

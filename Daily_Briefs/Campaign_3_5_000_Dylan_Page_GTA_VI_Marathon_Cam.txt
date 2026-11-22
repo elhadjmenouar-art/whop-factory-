@@ -3,9 +3,9 @@ CREATOR_BRAND: $5,000 Dylan Page GTA VI Marathon C
 STATUS: ACTIVE
 NICHE: gaming
 PAYOUT_RATE: $1.20 / 1K Views
-REMAINING_BUDGET: $4,964 left / $5,000 (99% remaining)
+REMAINING_BUDGET: $4,955 left / $5,000 (99% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: High RPM gaming marathon campaign with clear CTA to clip Dylan Page's GTA VI moments on TikTok/IG/Shorts.
+AI_SCOUT_NOTE: High RPM ($1.20) and generous budget ($4,955) for a viral GTA VI marathon make this an ideal active campaign for gaming clips.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/39753a1a-f1f3-491b-a8f6-0cfee0af0c97
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

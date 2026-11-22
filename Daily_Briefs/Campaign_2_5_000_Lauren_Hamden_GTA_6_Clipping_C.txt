@@ -3,9 +3,9 @@ CREATOR_BRAND: $5,000 Lauren Hamden GTA 6 Clipping
 STATUS: ACTIVE
 NICHE: gaming
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $3,261 left / $5,000 (65% remaining)
-ALLOWED_PLATFORMS: tiktok, instagram
-AI_SCOUT_NOTE: This campaign is profitable due to high RPM and active budget for gaming clips of Lauren Hamden on TikTok and Instagram.
+REMAINING_BUDGET: $4,421 left / $5,000 (88% remaining)
+ALLOWED_PLATFORMS: instagram
+AI_SCOUT_NOTE: This active campaign offers high RPM for GTA 6 gameplay clips from a top creator, requiring gaming_visual montages with strict adherence to the provided rules.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/dd617572-f0f7-4754-8df5-4c0deb81763a
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

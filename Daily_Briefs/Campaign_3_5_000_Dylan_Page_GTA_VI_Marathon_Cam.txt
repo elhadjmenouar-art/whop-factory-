@@ -8,13 +8,14 @@ ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: GTA 6 marathon campaign with $5,000 prize pool, $1.20 per 1K view, and $5,000 budget left.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/39753a1a-f1f3-491b-a8f6-0cfee0af0c97
 
---- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+--- PASTE_OWNER_FILES_AND_RULES_BELOW --- 
+
 
 https://www.youtube.com/@dylan.page./live
 https://vm.tiktok.com/ZGdXvcB9L/
 https://vm.tiktok.com/ZGdXvT1bC/
 
-Consignes
+Consignes:
 Only TikTok, Instagram Reels, Twitter(x) and YouTube Shorts are accepted.
 
 Use footage from Dylan Page’s GTA 6 marathon starting November 19, 2026. Streams, VODs and clips from the marathon are all accepted.

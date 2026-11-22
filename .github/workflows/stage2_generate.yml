@@ -1,4 +1,4 @@
-name: Stage 2 - AI Smart Asset Harvester (Ollama + Drive/YouTube)
+name: Stage 2 - AI Smart Asset Harvester
 
 on:
   push:
@@ -15,7 +15,7 @@ jobs:
   harvest_campaign_assets:
     if: "!contains(github.event.head_commit.message, 'Stage 1:') && !contains(github.event.head_commit.message, 'Stage 2:') && !contains(github.event.head_commit.message, 'Stage 3:') && !contains(github.event.head_commit.message, 'Delete ')"
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
     env:
       PYTHONUNBUFFERED: "1"
 
@@ -23,9 +23,19 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 5
 
-      - name: Start Local Ollama AI Brain
+      - name: Detect Exact Edited Brief File
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            CHANGED=$(git diff-tree --no-commit-id --name-only --diff-filter=AM -r HEAD -- 'Daily_Briefs/*.txt' | head -n 1 || true)
+            if [ -n "$CHANGED" ]; then
+              echo "TARGET_BRIEF_FILE=$CHANGED" >> "$GITHUB_ENV"
+              echo "🎯 Locked onto edited brief: $CHANGED"
+            fi
+          fi
+
+      - name: Start Fast Local Ollama Brain (Qwen 2.5 1.5B)
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           nohup ollama serve >/tmp/ollama.log 2>&1 &
@@ -33,7 +43,7 @@ jobs:
             curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 1
           done
-          for m in qwen3.5:4b qwen3:4b qwen2.5:3b; do
+          for m in qwen2.5:1.5b qwen2.5:3b; do
             if ollama pull "$m"; then
               echo "OLLAMA_MODEL=$m" >> "$GITHUB_ENV"
               break
@@ -43,7 +53,7 @@ jobs:
       - name: Install System & Cloudflare WARP
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true update
-          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg libgl1 curl git aria2 gpg
+          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg libgl1 curl git gpg
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || true
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list || true
           sudo apt-get update && sudo apt-get install -y cloudflare-warp || true
@@ -52,18 +62,18 @@ jobs:
             sudo warp-cli --accept-tos mode proxy || true
             sudo warp-cli --accept-tos proxy port 40000 || true
             sudo warp-cli --accept-tos connect || true
-            sleep 5
+            sleep 4
           fi
 
-      - name: Install Python Packages, OpenCV & PO-Token Server
+      - name: Install Python Packages & PO-Token Server
         run: |
           pip install --upgrade pip
-          pip install -U ruff opencv-python-headless numpy gdown "yt-dlp[default,curl-cffi]" bgutil-ytdlp-pot-provider openpyxl requests "requests[socks]" beautifulsoup4 lxml playwright
+          pip install -U ruff opencv-python-headless numpy gdown "yt-dlp[default,curl-cffi]" bgutil-ytdlp-pot-provider openpyxl requests "requests[socks]" playwright
           playwright install --with-deps chromium
           docker run -d -p 4416:4416 --name bgutil-pot brainicism/bgutil-ytdlp-pot-provider:latest || true
-          sleep 5
+          sleep 4
 
-      - name: Run Stage 2 AI Harvester
+      - name: Run Stage 2 Smart Harvester
         run: python3 -u self_healer.py harvester.py
 
       - name: Commit Harvested Pool

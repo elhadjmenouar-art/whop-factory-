@@ -4,10 +4,10 @@ import re
 import requests
 
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://" + "127.0.0.1:11434").rstrip("/")
-PREFERRED_MODELS = ["qwen2.5:3b", "qwen2.5:1.5b"]
+PREFERRED_MODELS = ["qwen2.5:1.5b", "qwen2.5:3b"]
 
 SYSTEM_ROLE = (
-    "You are a precise JSON decision engine for a short-form video clipping workflow "
+    "You are a fast, precise JSON decision engine for a short-form video clipping workflow "
     "(TikTok, Instagram Reels, YouTube Shorts). Never echo placeholder instructions; "
     "always return real, ready-to-use values in strictly valid JSON only."
 )
@@ -74,17 +74,17 @@ def _parse_json_reply(raw_text):
     return {}
 
 
-def ask_ollama_json(instruction, payload_text, timeout_sec=75):
+def ask_ollama_json(instruction, payload_text, timeout_sec=50):
     model_name = get_active_ollama_model()
     body = {
         "model": model_name,
         "messages": [
             {"role": "system", "content": SYSTEM_ROLE},
-            {"role": "user", "content": f"{instruction}\n\nINPUT:\n{payload_text[:3800]}"},
+            {"role": "user", "content": f"{instruction}\n\nINPUT:\n{payload_text[:2400]}"},
         ],
         "stream": False,
         "format": "json",
-        "options": {"temperature": 0.15, "num_ctx": 2560, "num_predict": 380},
+        "options": {"temperature": 0.15, "num_ctx": 2048, "num_predict": 320},
     }
     try:
         r = requests.post(f"{OLLAMA_HOST}/api/chat", json=body, timeout=timeout_sec)
@@ -125,7 +125,7 @@ CLARIFICATIONS:
 - Set is_ethically_safe = false ONLY if the text explicitly promotes a real online casino, sports betting, mystery-box gambling, adult/NSFW, dating app, or alcohol/vaping.
 - If false, copy the exact offending word from the text into "evidence_term".
 
-Return JSON ONLY matching this example format:
+Return JSON ONLY:
 {
   "is_ethically_safe": true,
   "evidence_term": "",
@@ -135,8 +135,8 @@ Return JSON ONLY matching this example format:
   "short_summary": "Active creator clipping campaign with strong payout."
 }
 """.strip()
-    data = f"Title: {title}\nRPM: ${rpm_usd:.2f}/1K\nBudget Left: {remaining_label}\nText:\n{page_text[:1800]}"
-    res = ask_ollama_json(instruction, data, timeout_sec=65)
+    data = f"Title: {title}\nRPM: ${rpm_usd:.2f}/1K\nBudget Left: {remaining_label}\nText:\n{page_text[:1500]}"
+    res = ask_ollama_json(instruction, data, timeout_sec=40)
     if not res:
         return {
             "is_ethically_safe": True,
@@ -180,17 +180,14 @@ Return JSON ONLY matching this example format:
 def analyze_brief_stage2(campaign_name, full_text, discovered_urls):
     instruction = """
 Analyze this campaign brief and classify EVERY URL and instruction accurately.
-URL Classification:
 - source_video_urls: Real footage sources (Dropbox folders/files, Google Drive folders/files, YouTube channels/live/streams/videos, Frame.io, Vimeo, Streamable, .mp4/.mov).
-- rule_doc_urls: Google Docs, Google Sheets, or Notion pages (notion.site, notion.so) containing guidelines or links.
-- example_urls: Links meant only as style examples (TikTok, Reels, Shorts example clips).
+- rule_doc_urls: Google Docs, Google Sheets, or Notion pages (notion.site, notion.so).
+- example_urls: Style example clips (TikTok, Reels, Shorts).
 - ignore_urls: Community/platform links (t.me, discord, whop, contentrewards).
-
-Platform & Editing Rules:
 - content_mode: "gaming_visual" for gaming/streams/VODs/marathons/GTA/Fortnite, OR "podcast_speech" for podcasts/interviews/lifestyle/brand clips.
 - platform_mentions: Map @handles per platform if rules specify different handles (e.g., {"tiktok": ["@kitsch"], "instagram": ["@mykitsch"], "youtube": ["@mykitsch"]}).
 - must_edit_cut: true if rules say "no raw clips", "must be edited", or "cut".
-- product_keywords: brand/product names that should appear or be highlighted (e.g., ["kitsch"]).
+- product_keywords: brand/product names to highlight (e.g., ["kitsch"]).
 - allow_top_hook_overlay: false for gaming streams or if rules forbid extra branding/watermarks; true otherwise.
 
 Return JSON ONLY:
@@ -217,9 +214,9 @@ Return JSON ONLY:
     payload = (
         f"Campaign: {campaign_name}\n"
         f"Discovered URLs: {json.dumps(discovered_urls)}\n\n"
-        f"Brief & Instructions:\n{full_text[:3000]}"
+        f"Brief & Instructions:\n{full_text[:1800]}"
     )
-    return ask_ollama_json(instruction, payload, timeout_sec=75)
+    return ask_ollama_json(instruction, payload, timeout_sec=45)
 
 
 def generate_packaging_stage3(manifest, transcript_text, active_mode):
@@ -261,10 +258,10 @@ Return JSON ONLY (values below are style examples only — replace with real cop
 }}
 """.strip()
     payload = (
-        f"Owner Rules:\n{manifest.get('full_instructions', '')[:1000]}\n\n"
-        f"Actual Clip Transcript:\n{transcript_text[:1200] or '(High-energy creator & brand highlight clip)'}"
+        f"Owner Rules:\n{manifest.get('full_instructions', '')[:700]}\n\n"
+        f"Actual Clip Transcript:\n{transcript_text[:900] or '(High-energy creator & brand highlight clip)'}"
     )
-    res = ask_ollama_json(instruction, payload, timeout_sec=75)
+    res = ask_ollama_json(instruction, payload, timeout_sec=45)
     if res and is_meta_placeholder(res.get("hook_headline", "")):
         res["hook_headline"] = ""
     return res

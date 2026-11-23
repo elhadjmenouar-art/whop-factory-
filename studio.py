@@ -39,6 +39,21 @@ CONTEXTUAL_FRENCH_CORRECTIONS = {
 
 ENGLISH_CONTRACTION_SUFFIXES = ("'S", "'T", "'RE", "'VE", "'LL", "'D", "'M", "N'T")
 
+INCOMPLETE_LEADIN_PHRASES = (
+    "show you", "look at this", "watch this", "check this out", "come see",
+    "come look", "come here", "wait until", "wait till", "wait for it",
+    "here is", "here's what", "let me", "i'll show", "gonna show",
+    "going to show", "about to", "listen to this", "tell you what",
+    "follow me", "open this", "open it", "guess what",
+    "laisse-moi", "laisse moi", "regarde ça", "attends de voir", "je vais te montrer",
+)
+
+TRAILING_INCOMPLETE_WORDS = {
+    "AND", "BUT", "SO", "BECAUSE", "THEN", "WHEN", "IF", "OR",
+    "TO", "FOR", "WITH", "THAT", "WHICH", "WHO", "WHERE",
+    "ET", "MAIS", "DONC", "PARCE", "QUAND", "SI", "OU", "POUR", "AVEC",
+}
+
 
 def purge_previous_outputs():
     print("🧹 [Stage 3] Cleaning previous outputs...")
@@ -109,10 +124,68 @@ def get_video_dimensions(file_path):
     return 1920, 1080
 
 
-def verify_video_qa_gate(video_path, min_dur=10.0, max_dur=58.0):
+def resolve_adaptive_duration_bounds(manifest):
+    """
+    يحدد حدود المدة بذكاء وفق شروط الحملة الحقيقية فقط بدون قصّ مصطنع:
+    - إذا ذكر صاحب الحملة مدة معينة صراحةً في التعليمات، يلتزم بها النظام بدقة.
+    - وإلا يترك المدة مرنة (12s إلى 57.5s) لتكتمل القصة وردة الفعل طبيعياً مع بقاء الفيديو ضمن حد Shorts (<60s).
+    """
+    full_inst = (manifest.get("full_instructions") or "").lower()
+    constraints = (manifest.get("rules_schema", {}).get("owner_constraints") or "").lower()
+    text = f"{full_inst}\n{constraints}"
+
+    explicit_min = None
+    explicit_max = None
+
+    # 1. نطاق صريح مثل: 15-30 seconds أو 20 to 45s
+    m_range = re.search(
+        r"\b(\d{1,2})\s*(?:-|–|to|à)\s*(\d{1,2})\s*(?:s|sec|secs|seconds?|secondes?)\b",
+        text,
+    )
+    if m_range:
+        v1, v2 = float(m_range.group(1)), float(m_range.group(2))
+        if 5.0 <= v1 < v2 <= 59.0:
+            explicit_min, explicit_max = v1, v2
+
+    # 2. حد أدنى صريح مثل: at least 15 seconds / min 20s
+    m_min = re.search(
+        r"\b(?:min(?:imum)?|at least|over|more than|au moins)\s*(\d{1,2})\s*(?:s|sec|secs|seconds?|secondes?)\b",
+        text,
+    )
+    if m_min:
+        v_min = float(m_min.group(1))
+        if 5.0 <= v_min <= 45.0:
+            explicit_min = v_min
+
+    # 3. حد أقصى صريح مثل: max 30 seconds / under 45s / up to 40 sec
+    m_max = re.search(
+        r"\b(?:max(?:imum)?|under|less than|up to|no longer than|moins de)\s*(\d{1,2})\s*(?:s|sec|secs|seconds?|secondes?)\b",
+        text,
+    )
+    if m_max:
+        v_max = float(m_max.group(1))
+        if 12.0 <= v_max <= 59.0:
+            explicit_max = v_max
+
+    min_dur = explicit_min if explicit_min is not None else 12.0
+    if explicit_max is not None:
+        max_dur = max(min_dur + 5.0, min(58.5, explicit_max))
+        is_explicit_max = True
+    else:
+        max_dur = 57.5
+        is_explicit_max = False
+
+    print(
+        f"⏱️ [Adaptive Duration] Bounds={min_dur:.0f}s..{max_dur:.1f}s "
+        f"({'Owner Explicit Limit' if is_explicit_max else 'Content-Driven Natural Story Arc'})"
+    )
+    return min_dur, max_dur, is_explicit_max
+
+
+def verify_video_qa_gate(video_path, min_dur=10.0, max_dur=59.5):
     dur = get_duration(video_path)
-    if dur < max(8.0, min_dur - 3.0) or dur > (max_dur + 4.0):
-        print(f"❌ [QA Gate] Duration {dur:.1f}s outside allowed window ({min_dur:.0f}s-{max_dur:.0f}s).")
+    if dur < max(8.0, min_dur - 3.0) or dur > max(59.8, max_dur + 2.0):
+        print(f"❌ [QA Gate] Duration {dur:.1f}s outside allowed window ({min_dur:.0f}s-{max_dur:.1f}s).")
         return False
 
     w, h = get_video_dimensions(video_path)
@@ -286,13 +359,7 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
 
 
 def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
-    """
-    يمنع البداية المبتورة بنصف جملة:
-    - إذا تم القص من منتصف فيديو طويل (clip_start_offset > 0.5) وكان الكلام يبدأ مباشرة في أول ثانية،
-      يتجاوز الجملة المقطوعة دائماً وينتقل لبداية الجملة الكاملة التي تليها.
-    - وإذا بدأ المقطع عند 0.0s لكن ببقايا كلمة مقصوصة قصيرة (مثل شريحة يوتيوب تبدأ وسط جملة)،
-      يتجاوز البقايا القصيرة فقط ويحافظ على الجمل الطبيعية الكاملة.
-    """
+    """يمنع البداية المبتورة بنصف جملة عند القص من وسط بث أو فيديو طويل."""
     if len(words_list) < 6:
         return 0.0
 
@@ -302,7 +369,6 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
     forced_mid_cut = clip_start_offset > 0.5 and first_w["start"] < 0.90
     obvious_fragment = (bool(first_orig) and first_orig[0].islower()) or first_orig.startswith(("...", "-", ","))
 
-    # فحص ما إذا كانت أول 1–4 كلمات عبارة عن بقايا جملة مبتورة تبدأ عند 0.00s بالضبط
     abrupt_short_fragment = False
     if first_w["start"] < 0.08:
         for i in range(min(4, len(words_list) - 1)):
@@ -329,6 +395,73 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
     return 0.0
 
 
+def is_incomplete_leadin_ending(words_list, end_idx):
+    """يكتشف ما إذا كانت الجملة المختارة للإنهاء جملة تمهيدية غير مكتملة (مثل 'Let me just show you')."""
+    if not words_list or end_idx < 0 or end_idx >= len(words_list):
+        return False
+
+    tail_slice = words_list[max(0, end_idx - 5) : end_idx + 1]
+    tail_text = " ".join(w["word"] for w in tail_slice).lower()
+    tail_clean = re.sub(r"[^a-z0-9éèêàùç'\s-]", " ", tail_text)
+    tail_clean = re.sub(r"\s+", " ", tail_clean).strip()
+
+    if any(phrase in tail_clean for phrase in INCOMPLETE_LEADIN_PHRASES):
+        return True
+
+    last_word = re.sub(r"[^A-ZÉÈÊÀÙÇ]", "", words_list[end_idx]["word"].upper())
+    return last_word in TRAILING_INCOMPLETE_WORDS
+
+
+def pick_natural_sentence_end(words_list, min_dur, max_dur, clip_len):
+    """
+    يختار نقطة نهاية طبيعية ومكتملة القصة ضمن حدود الحملة (بدون بتر مبكر عند 30 ثانية
+    وبدون التوقف عند جملة تمهيدية مثل 'Let me show you'):
+    يفضّل آخر جملة ختامية كاملة ومقنعة قبل السقف الأقصى ليظهر المشهد والردة كاملة.
+    """
+    if len(words_list) < 5:
+        return None
+
+    cap = min(max_dur, clip_len)
+
+    # 1. البحث عن آخر جملة مكتملة بعلامة ترقيم وغير تمهيدية ضمن [min_dur, cap]
+    strong_ends = []
+    fallback_punct_ends = []
+    for i, w_item in enumerate(words_list):
+        et = w_item["end"]
+        if min_dur <= et <= cap and w_item["word"].endswith((".", "!", "?")):
+            if not is_incomplete_leadin_ending(words_list, i):
+                strong_ends.append((et, i))
+            else:
+                fallback_punct_ends.append((et, i))
+
+    if strong_ends:
+        chosen_t, chosen_i = strong_ends[-1]
+        print(f"🎬 [Natural Ending] Completed story arc cleanly at {chosen_t:.1f}s ('...{words_list[chosen_i]['word']}').")
+        return min(clip_len, chosen_t + 0.45)
+
+    # 2. بديل: آخر وقفة صوتية واضحة غير تمهيدية
+    pause_ends = []
+    for i in range(len(words_list) - 1):
+        et = words_list[i]["end"]
+        gap = words_list[i + 1]["start"] - et
+        if min_dur <= et <= cap and gap >= 0.32 and not is_incomplete_leadin_ending(words_list, i):
+            pause_ends.append((et, i))
+
+    if pause_ends:
+        chosen_t, _ = pause_ends[-1]
+        return min(clip_len, chosen_t + 0.40)
+
+    if fallback_punct_ends:
+        chosen_t, _ = fallback_punct_ends[-1]
+        return min(clip_len, chosen_t + 0.40)
+
+    # 3. إذا كان كامل المقطع أصلاً ضمن السقف الأقصى، نتركه ينتهي بطبيعته بعد آخر كلمة
+    if clip_len <= max_dur:
+        return min(clip_len, words_list[-1]["end"] + 0.50)
+
+    return None
+
+
 def apply_jump_cut_editing(clip_path, words_timed, min_dur):
     """قصّ حقيقي للحظات الصمت الميتة (> 0.55s) لتسريع الإيقاع وتحقيق شرط MUST BE EDITED + CUT."""
     if not words_timed or len(words_timed) < 6 or not has_audio_stream(clip_path):
@@ -349,11 +482,11 @@ def apply_jump_cut_editing(clip_path, words_timed, min_dur):
                 raw_intervals.append((seg_start, seg_end))
             seg_start = max(seg_end, next_start - 0.12)
 
-    final_end = min(orig_dur, words_timed[-1]["end"] + 0.40)
+    final_end = min(orig_dur, words_timed[-1]["end"] + 0.45)
     if (final_end - seg_start) >= 0.25:
         raw_intervals.append((seg_start, final_end))
 
-    if not raw_intervals or len(raw_intervals) > 18:
+    if not raw_intervals or len(raw_intervals) > 22:
         return clip_path, words_timed
 
     kept_dur = sum(e - s for s, e in raw_intervals)
@@ -380,7 +513,7 @@ def apply_jump_cut_editing(clip_path, words_timed, min_dur):
             "-c:a", "aac", "-b:a", "192k",
             out_jc,
         ],
-        timeout=140,
+        timeout=160,
     )
 
     new_dur = get_duration(out_jc)
@@ -423,17 +556,17 @@ def measure_segment_sharpness(video_path, start_t, end_t):
     return float(np.median(scores)) if scores else 0.0
 
 
-def prepend_visual_hook_teaser(clip_path, words_timed, effective_max_d, prod_kws=None):
+def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws=None):
     """
-    يقتطع لقطة تشويقية حادة وواضحة (~2 ثانية) من ذروة المقطع (التركيز على آخر 30% حيث ردة الفعل والمنتجات)
-    مع استبعاد أي لقطة ضبابية عبر فحص الحدّة، ثم يضعها في أول الفيديو بانتقال Flash Cut سريع.
+    يقتطع لقطة تشويقية حادة وواضحة (~1.8–2.4 ثانية) من الذروة الختامية (آخر 35% وبعد الثانية 14)
+    لتجنب التكرار القريب وإبراز ردة الفعل أو المنتج، مع انتقال Flash Cut نظيف.
     """
     orig_dur = get_duration(clip_path)
-    if orig_dur < 15.0 or (orig_dur + 2.5) > effective_max_d or not has_audio_stream(clip_path):
+    if orig_dur < 18.0 or (orig_dur + 2.4) > max_allowed_dur or not has_audio_stream(clip_path):
         return clip_path, words_timed
 
     prod_kws = [p.lower() for p in (prod_kws or []) if p]
-    min_t = orig_dur * 0.58
+    min_t = max(14.0, orig_dur * 0.64)
     max_t = orig_dur * 0.99
     candidates = []
 
@@ -452,30 +585,28 @@ def prepend_visual_hook_teaser(clip_path, words_timed, effective_max_d, prod_kws
             s_st = sent[0]["start"]
             s_en = sent[-1]["end"]
             s_dur = s_en - s_st
-            if s_st >= min_t and s_en <= max_t and 1.2 <= s_dur <= 2.7:
+            if s_st >= min_t and s_en <= max_t and 1.2 <= s_dur <= 2.6:
                 ts = max(0.0, s_st - 0.10)
                 te = min(orig_dur - 0.05, s_en + 0.16)
                 sharpness = measure_segment_sharpness(clip_path, ts, te)
                 sent_text = " ".join(w["word"] for w in sent).lower()
-                punct_bonus = 3.2 if sent[-1]["word"].endswith(("?", "!")) else 1.0
-                climax_bonus = 4.5 if (s_st / orig_dur) >= 0.72 else ((s_st / orig_dur) * 2.5)
-                prod_bonus = 3.0 if any(pk in sent_text for pk in prod_kws) else 0.0
-                # مكافأة الحدّة العالية وعقوبة شديدة على اللقطات الضبابية
+                punct_bonus = 3.5 if sent[-1]["word"].endswith(("?", "!")) else 1.0
+                climax_bonus = 5.0 if (s_st / orig_dur) >= 0.78 else ((s_st / orig_dur) * 3.0)
+                prod_bonus = 2.5 if any(pk in sent_text for pk in prod_kws) else 0.0
                 sharp_score = min(6.0, sharpness / 35.0) if sharpness >= 45.0 else -6.0
                 total_sc = punct_bonus + climax_bonus + prod_bonus + sharp_score
                 candidates.append((total_sc, ts, te, sharpness))
 
-    # إضافة مرشح احتياطي للذروة الختامية (آخر 2.2 ثانية) دائماً للمقارنة بالحدّة
     climax_st = max(min_t, orig_dur - 2.35)
     climax_en = max(climax_st + 1.5, orig_dur - 0.15)
     c_sharp = measure_segment_sharpness(clip_path, climax_st, climax_en)
-    c_score = 4.0 + (min(6.0, c_sharp / 35.0) if c_sharp >= 45.0 else -6.0)
+    c_score = 4.5 + (min(6.0, c_sharp / 35.0) if c_sharp >= 45.0 else -6.0)
     candidates.append((c_score, climax_st, climax_en, c_sharp))
 
     candidates.sort(key=lambda x: x[0], reverse=True)
     _, ts, te, best_sharp = candidates[0]
     td = te - ts
-    if td < 1.2 or td > 3.0:
+    if td < 1.2 or td > 2.8:
         return clip_path, words_timed
 
     out_hooked = os.path.join(WORK_DIR, "teaser_hooked.mp4")
@@ -499,7 +630,7 @@ def prepend_visual_hook_teaser(clip_path, words_timed, effective_max_d, prod_kws
             "-c:a", "aac", "-b:a", "192k",
             out_hooked,
         ],
-        timeout=140,
+        timeout=160,
     )
 
     new_dur = get_duration(out_hooked)
@@ -531,7 +662,7 @@ def prepend_visual_hook_teaser(clip_path, words_timed, effective_max_d, prod_kws
     return out_hooked, shifted_words
 
 
-def find_excitement_window(video_path, target_len=36.0):
+def find_excitement_window(video_path, target_len=45.0):
     total_dur = get_duration(video_path)
     if total_dur <= target_len + 2.0:
         return 0.0, 5.0
@@ -661,8 +792,8 @@ def detect_facecam_box(video_path):
     return {"cx": cx, "cy": cy, "bw": bw, "bh": bh, "min_top_y": min_top_y, "is_corner_cam": is_corner_or_cam}
 
 
-def detect_opening_face_top_px(video_path, window_sec=3.0):
-    """يفحص موقع أعلى وجه خلال أول 3 ثوانٍ من الفيديو العمودي 1080x1920 لتحديد مكان العنوان دون تغطية أي وجه."""
+def detect_opening_head_top_px(video_path, window_sec=3.0):
+    """يفحص أعلى نقطة للرأس (شاملاً الجبهة والشعر والقبعة) خلال أول 3 ثوانٍ لحماية الوجه من التغطية."""
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -672,7 +803,7 @@ def detect_opening_face_top_px(video_path, window_sec=3.0):
         return None
 
     max_f = min(total_f - 1, int(window_sec * fps))
-    sample_indices = np.linspace(2, max(3, max_f), 8, dtype=int)
+    sample_indices = np.linspace(2, max(3, max_f), 10, dtype=int)
     frames = []
     for f_i in sample_indices:
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(f_i))
@@ -681,7 +812,7 @@ def detect_opening_face_top_px(video_path, window_sec=3.0):
             frames.append(frm)
     cap.release()
 
-    face_tops = []
+    head_tops = []
     try:
         import mediapipe as mp
 
@@ -691,12 +822,13 @@ def detect_opening_face_top_px(video_path, window_sec=3.0):
                 if res.detections:
                     for d in res.detections:
                         b = d.location_data.relative_bounding_box
-                        head_top_ratio = max(0.0, b.ymin - (b.height * 0.14))
-                        face_tops.append(int(round(head_top_ratio * h)))
+                        # هامش 45% فوق الوجه لتغطية الجبهة والشعر والقبعة بالكامل
+                        head_top_ratio = max(0.0, b.ymin - (b.height * 0.45))
+                        head_tops.append(int(round(head_top_ratio * h)))
     except Exception:
         pass
 
-    if not face_tops:
+    if not head_tops:
         try:
             cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
             if os.path.exists(cascade_path):
@@ -705,19 +837,19 @@ def detect_opening_face_top_px(video_path, window_sec=3.0):
                     gray = cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY)
                     faces = clf.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(60, 60))
                     for (_, y, _, fh) in faces:
-                        face_tops.append(max(0, int(y - fh * 0.14)))
+                        head_tops.append(max(0, int(y - fh * 0.45)))
         except Exception:
             pass
 
-    return min(face_tops) if face_tops else None
+    return min(head_tops) if head_tops else None
 
 
 def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_path):
     """
-    يحدد سياسة العنوان داخل الفيديو بذكاء حسب شروط صاحب الحملة + خلوّ أعلى الشاشة من الوجوه:
-    - إذا منع صاحب الحملة النصوص/الإضافات -> إلغاء 100%.
-    - إذا طلب صاحب الحملة عنواناً/هوك على الشاشة -> تفعيل إجباري.
-    - في الحالة العادية -> نص عصري شفاف يظهر لأول 2.8 ثانية فقط في المساحة الفارغة فوق الرأس.
+    سياسة عنوان ذكية تحترم شروط الحملة وتحمي الرأس والقبعة في أول 3 ثوانٍ:
+    - إلغاء كامل إذا منع صاحب الحملة النصوص.
+    - تفعيل إجباري إذا طلب صاحب الحملة عنواناً على الشاشة.
+    - في الحالة العادية: شريط شفاف رشيق لأول 2.8 ثانية فقط إذا توفرت مساحة فارغة حقيقية فوق الرأس/القبعة.
     """
     rules_schema = manifest.get("rules_schema", {})
     full_inst = (manifest.get("full_instructions") or "").lower()
@@ -743,77 +875,44 @@ def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_pa
 
     if explicit_forbid and not explicit_require:
         print("🧹 [Title Policy] Disabled per explicit campaign owner rule.")
-        return False, 170
+        return False, 165
 
     if layout_mode == "split_screen" and not explicit_require:
         print("🧹 [Title Policy] Disabled in Split-Screen mode to keep top facecam clear.")
-        return False, 170
+        return False, 165
 
     if bool(rules_schema.get("no_third_party_branding", False)) and active_mode == "gaming_visual" and not explicit_require:
         print("🧹 [Title Policy] Disabled per gaming/no-branding constraint.")
-        return False, 170
+        return False, 165
 
-    # فحص موقع الوجوه في أول 3 ثوانٍ تحديداً
-    min_face_top_px = detect_opening_face_top_px(framed_v_path, window_sec=3.0)
-    if min_face_top_px is None:
-        print("✨ [Title Policy] Opening 3s clear of faces -> sleek 2.8s intro title at y=185px.")
-        return True, 185
+    min_head_top_px = detect_opening_head_top_px(framed_v_path, window_sec=3.0)
+    if min_head_top_px is None:
+        print("✨ [Title Policy] Opening 3s clear of faces -> sleek 2.8s intro title at y=170px.")
+        return True, 170
 
-    if min_face_top_px >= 340:
-        print(f"✨ [Title Policy] Face starts at y={min_face_top_px}px -> sleek 2.8s intro title at y=175px (face-safe).")
-        return True, 175
+    if min_head_top_px >= 275:
+        print(f"✨ [Title Policy] Head/hat starts at y={min_head_top_px}px -> sleek 2.8s intro title at y=165px (100% clear).")
+        return True, 165
 
-    if min_face_top_px >= 245:
-        safe_y = max(135, min_face_top_px - 115)
-        print(f"✨ [Title Policy] Nudged sleek 2.8s intro title above face (face y={min_face_top_px}px -> title y={safe_y}px).")
+    if min_head_top_px >= 215:
+        safe_y = max(122, min_head_top_px - 92)
+        print(f"✨ [Title Policy] Positioned 2.8s title strictly above head/hat (head y={min_head_top_px}px -> title y={safe_y}px).")
         return True, safe_y
 
     if explicit_require:
-        print(f"✨ [Title Policy] Owner required title -> placing slim 2.8s title at top margin y=135px.")
-        return True, 135
+        print(f"✨ [Title Policy] Owner required title -> placing slim 2.8s title at top margin y=118px.")
+        return True, 118
 
-    print(f"🧹 [Title Policy] Face fills upper frame in opening 3s (y={min_face_top_px}px) -> skipped to protect face visibility.")
-    return False, 175
-
-
-def pick_natural_sentence_end(words_list, min_dur, ideal_dur, hard_cap, clip_len):
-    if len(words_list) < 5:
-        return None
-
-    punct_candidates = []
-    for w_item in words_list:
-        if min_dur <= w_item["end"] <= hard_cap and w_item["word"].endswith((".", "!", "?")):
-            punct_candidates.append(w_item["end"])
-
-    if punct_candidates:
-        best_t = min(punct_candidates, key=lambda t: abs(t - ideal_dur))
-        return min(clip_len, best_t + 0.40)
-
-    pause_candidates = []
-    for i in range(len(words_list) - 1):
-        end_t = words_list[i]["end"]
-        gap = words_list[i + 1]["start"] - end_t
-        if min_dur <= end_t <= hard_cap and gap >= 0.30:
-            pause_candidates.append(end_t)
-
-    if pause_candidates:
-        best_t = min(pause_candidates, key=lambda t: abs(t - ideal_dur))
-        return min(clip_len, best_t + 0.35)
-
-    return None
+    print(f"🧹 [Title Policy] Head/hat fills top margin in opening 3s (y={min_head_top_px}px) -> skipped to keep frame clean.")
+    return False, 165
 
 
-def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
+def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_dur):
     rules_schema = manifest.get("rules_schema", {})
     lang_code = rules_schema.get("language", "en")
     content_mode = rules_schema.get("content_mode", "podcast_speech")
     topic_kws = rules_schema.get("topic_keywords", [])
     prod_kws = rules_schema.get("product_keywords", [])
-    min_dur = float(rules_schema.get("min_duration_sec", 20.0))
-    max_dur = float(rules_schema.get("max_duration_sec", 35.0))
-    ideal_dur = min(max_dur, max(min_dur + 4.0, 31.0))
-    eval_window = min(44.0, max(max_dur + 7.0, 38.0))
-    hard_cap = min(44.0, max_dur + 4.0)
 
     creator_hint = manifest.get("creator_brand") or manifest.get("campaign_name", "")
     init_prompt = f"{creator_hint}. Clear natural speech." if lang_code == "en" else f"{creator_hint}. Français naturel."
@@ -826,28 +925,29 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
         if total_dur < 10.0:
             continue
 
-        # في الفيديوهات القصيرة/المتوسطة (<= 65s) خارج وضع الألعاب: نبدأ من 0.0s لعدم بتر الجملة الأولى
+        # في الفيديوهات القصصية التي تقع ضمن سقف المدة (<= 65s): نحلل المقطع كاملاً من 0.0s دون اقتطاع مبكر
         if total_dur <= 65.0 and content_mode != "gaming_visual":
-            _, excitement_score = find_excitement_window(vp, target_len=min(eval_window, total_dur))
+            _, excitement_score = find_excitement_window(vp, target_len=min(max_dur, total_dur))
             clip_start = 0.0
+            clip_len = min(max_dur, max(min(min_dur, total_dur - 0.05), total_dur - 0.05))
         else:
-            clip_start, excitement_score = find_excitement_window(vp, target_len=eval_window)
-
-        clip_len = min(eval_window, max(min(min_dur, total_dur - 0.1), total_dur - clip_start - 0.1))
+            eval_win = min(max_dur, max(35.0, min(52.0, total_dur)))
+            clip_start, excitement_score = find_excitement_window(vp, target_len=eval_win)
+            clip_len = min(max_dur, max(min(min_dur, total_dur - 0.05), total_dur - clip_start - 0.05))
 
         sub_mp4 = os.path.join(WORK_DIR, f"eval_{idx:02d}.mp4")
         wav_16k = os.path.join(WORK_DIR, f"eval_{idx:02d}.wav")
 
         run_cmd(
             ["ffmpeg", "-y", "-ss", f"{clip_start:.2f}", "-i", vp, "-t", f"{clip_len:.2f}", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "aac", sub_mp4],
-            timeout=70,
+            timeout=90,
         )
 
         words_list = []
         transcript = ""
 
         if has_audio_stream(sub_mp4):
-            run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k], timeout=30)
+            run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k], timeout=35)
             if os.path.exists(wav_16k) and os.path.getsize(wav_16k) > 8000:
                 try:
                     audio_np = load_wav_as_float32(wav_16k)
@@ -896,7 +996,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
                 )
         rem_len = max(8.0, clip_len - trim_start)
 
-        sentence_end = pick_natural_sentence_end(shifted_words, min_dur, ideal_dur, hard_cap, rem_len)
+        sentence_end = pick_natural_sentence_end(shifted_words, min_dur, max_dur, rem_len)
         trim_dur = sentence_end if sentence_end else min(rem_len, max_dur)
 
         final_sub, final_words = sub_mp4, shifted_words
@@ -907,7 +1007,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
                     "ffmpeg", "-y", "-ss", f"{trim_start:.2f}", "-i", sub_mp4, "-t", f"{trim_dur:.2f}",
                     "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "aac", trimmed,
                 ],
-                timeout=65,
+                timeout=85,
             )
             if get_duration(trimmed) >= (min_dur - 2.0):
                 final_sub = trimmed
@@ -917,7 +1017,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
         prod_bonus = sum(15 for pk in prod_kws if pk in transcript.lower())
         print(f"   🎬 Clip #{idx} (start={clip_start + trim_start:.1f}s): dur={get_duration(final_sub):.1f}s | words={len(final_words)} | excitement={excitement_score:.1f} | brandBonus={prod_bonus}")
 
-        vis_score = excitement_score + (min(40, len(final_words)) * 0.5) + prod_bonus
+        vis_score = excitement_score + (min(45, len(final_words)) * 0.5) + prod_bonus
         if best_visual is None or vis_score > best_visual["score"]:
             best_visual = {
                 "score": vis_score,
@@ -994,7 +1094,7 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
         run_cmd(
             ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", fc, "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
             check=True,
-            timeout=140,
+            timeout=160,
         )
         return out_v, safe_dur, "split_screen"
 
@@ -1022,9 +1122,24 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
     run_cmd(
         ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
         check=True,
-        timeout=130,
+        timeout=160,
     )
     return out_v, safe_dur, "full_screen"
+
+
+def _is_campaign_title_echo(hook, campaign_name, creator):
+    """يكشف إذا كان العنوان مجرد تكرار لاسم الحملة الحرفي (مثل KITSCH X NIC VANS)."""
+    h_norm = re.sub(r"[^a-z0-9\s]", " ", (hook or "").lower()).strip()
+    if not h_norm:
+        return True
+    if " x " in f" {h_norm} ":
+        return True
+    ref_words = set(re.findall(r"[a-z0-9]{2,}", f"{campaign_name} {creator}".lower()))
+    h_words = [w for w in re.findall(r"[a-z0-9]{2,}", h_norm) if w not in ("the", "of", "for", "and", "to", "a")]
+    if not h_words:
+        return True
+    overlap = sum(1 for w in h_words if w in ref_words) / float(len(h_words))
+    return overlap >= 0.65
 
 
 def build_packaging(manifest, transcript_text, active_mode):
@@ -1046,12 +1161,26 @@ def build_packaging(manifest, transcript_text, active_mode):
     hook = clean_text_tokens(ai_plan.get("hook_headline", ""), lang).upper()
     if ":" in hook:
         after_colon = hook.split(":", 1)[1].strip()
-        if len(after_colon.split()) >= 3:
+        if len(after_colon.split()) >= 2:
             hook = after_colon
 
     bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " THE", " OF", " IN", " TO", " FOR")
-    if ai_brain.is_meta_placeholder(hook) or len(hook.split()) > 8 or any(hook.endswith(be) for be in bad_endings):
-        hook = "WAIT UNTIL YOU SEE THIS" if lang == "en" else "ATTENDEZ DE VOIR LA SUITE"
+    invalid_hook = (
+        ai_brain.is_meta_placeholder(hook)
+        or _is_campaign_title_echo(hook, c_name, creator)
+        or len(hook.split()) > 6
+        or len(hook.split()) < 2
+        or any(hook.endswith(be) for be in bad_endings)
+    )
+    if invalid_hook:
+        low_tr = (transcript_text or "").lower()
+        if lang == "fr":
+            hook = "ATTENDEZ DE VOIR LA RÉACTION" if any(k in low_tr for k in ("cadeau", "surprise", "offrir")) else "ATTENDEZ LA FIN"
+        else:
+            if any(k in low_tr for k in ("gift", "surprise", "saint nic", "holiday", "box", "christmas")):
+                hook = "WAIT FOR HER REACTION"
+            else:
+                hook = "WAIT UNTIL THE END"
 
     if lang == "fr":
         default_comment = "Vous en pensez quoi ? Donnez votre avis en commentaire ! 👇"
@@ -1097,16 +1226,13 @@ def build_packaging(manifest, transcript_text, active_mode):
     }
 
 
-def render_hook_overlay(hook_headline, top_px=175):
-    """
-    تصميم عصري خفيف (بدون صندوق أبيض ضخم):
-    نص أبيض جريء بظل داكن ناعم وخلفية سوداء شبه شفافة خفيفة جداً يختفي بعد 2.8 ثانية.
-    """
+def render_hook_overlay(hook_headline, top_px=165):
+    """شريط عنوان رشيق وشفاف بسطر واحد (بدون صندوق أبيض ضخم) يختفي بنعومة بعد 2.8 ثانية."""
     overlay_png = os.path.join(WORK_DIR, "overlay.png")
     html_code = f"""<!DOCTYPE html><html><head><style>
     body {{ width: 1080px; height: 1920px; background: transparent; font-family: 'Liberation Sans', sans-serif; overflow: hidden; margin: 0; }}
     .box {{ position: absolute; top: {int(top_px)}px; left: 72px; right: 72px; display: flex; justify-content: center; }}
-    .title {{ background: rgba(10, 12, 18, 0.42); color: #FFFFFF; padding: 12px 28px; border-radius: 18px; font-size: 42px; font-weight: 900; text-align: center; max-width: 900px; line-height: 1.2; letter-spacing: 0.5px; text-shadow: 0 3px 10px rgba(0, 0, 0, 0.92), 0 0 22px rgba(0, 0, 0, 0.65); }}
+    .title {{ background: rgba(10, 12, 18, 0.42); color: #FFFFFF; padding: 10px 26px; border-radius: 16px; font-size: 38px; font-weight: 900; text-align: center; max-width: 900px; line-height: 1.18; letter-spacing: 0.5px; text-shadow: 0 3px 10px rgba(0, 0, 0, 0.92), 0 0 22px rgba(0, 0, 0, 0.65); }}
     </style></head><body><div class="box"><div class="title">{html.escape(hook_headline)}</div></div></body></html>"""
     hp = os.path.join(WORK_DIR, "ov.html")
     with open(hp, "w", encoding="utf-8") as f:
@@ -1256,27 +1382,28 @@ def main():
     lang_code = rules_schema.get("language", "en")
     prod_kws = rules_schema.get("product_keywords", [])
 
+    min_d, max_d, is_explicit_max = resolve_adaptive_duration_bounds(manifest)
+    hard_max_ceiling = max_d if is_explicit_max else 58.5
+
     whisper_size = "small.en" if lang_code == "en" else "small"
     print(f"🎙️ [Whisper] Loading '{whisper_size}' model for language='{lang_code}'...")
     whisper_model = WhisperModel(whisper_size, device="cpu", compute_type="int8")
 
-    best_clip, words_timed, transcript_str, active_mode = evaluate_pool_dual_mode(pool_videos, manifest, whisper_model)
+    best_clip, words_timed, transcript_str, active_mode = evaluate_pool_dual_mode(
+        pool_videos, manifest, whisper_model, min_dur=min_d, max_dur=max_d
+    )
     if not best_clip:
         print("❌ No usable clip found after evaluating pool.")
         sys.exit(1)
 
-    min_d = float(rules_schema.get("min_duration_sec", 15.0))
-    max_d = float(rules_schema.get("max_duration_sec", 36.0))
-    effective_max_d = min(48.0, max_d + 6.0)
     must_edit_cut = bool(rules_schema.get("must_edit_cut", False))
-
     if must_edit_cut:
         best_clip, words_timed = apply_jump_cut_editing(best_clip, words_timed, min_d)
-        best_clip, words_timed = prepend_visual_hook_teaser(best_clip, words_timed, effective_max_d, prod_kws=prod_kws)
+        best_clip, words_timed = prepend_visual_hook_teaser(best_clip, words_timed, hard_max_ceiling, prod_kws=prod_kws)
 
     ai_plan = build_packaging(manifest, transcript_str, active_mode)
     clip_dur = get_duration(best_clip)
-    dur = min(effective_max_d, max(min(min_d, clip_dur - 0.05), clip_dur - 0.05))
+    dur = min(hard_max_ceiling, max(min(min_d, clip_dur - 0.05), clip_dur - 0.05))
 
     master_wav = os.path.join(WORK_DIR, "master.wav")
     if has_audio_stream(best_clip):
@@ -1285,7 +1412,7 @@ def main():
         run_cmd(
             ["ffmpeg", "-y", "-i", best_clip, "-vn", "-t", f"{dur:.2f}", "-af", af_chain, "-ar", "44100", "-ac", "2", master_wav],
             check=True,
-            timeout=60,
+            timeout=65,
         )
     else:
         run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{dur:.2f}", master_wav], check=True, timeout=30)
@@ -1369,14 +1496,14 @@ def main():
     )
     run_cmd(cmd, check=True, timeout=240)
 
-    if not verify_video_qa_gate(final_mp4, min_dur=min_d, max_dur=effective_max_d):
+    if not verify_video_qa_gate(final_mp4, min_dur=min_d, max_dur=hard_max_ceiling):
         if os.path.exists(final_mp4):
             os.remove(final_mp4)
         sys.exit(1)
 
     write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode, layout_mode, has_native_subs, use_hook)
     shutil.rmtree(WORK_DIR, ignore_errors=True)
-    print(f"✅ STAGE 3 COMPLETE ({active_mode} / {layout_mode} / NativeSubs={has_native_subs} / IntroTitle={use_hook}): {final_mp4}")
+    print(f"✅ STAGE 3 COMPLETE ({active_mode} / {layout_mode} / NativeSubs={has_native_subs} / IntroTitle={use_hook} / Dur={final_dur:.1f}s): {final_mp4}")
 
 
 if __name__ == "__main__":

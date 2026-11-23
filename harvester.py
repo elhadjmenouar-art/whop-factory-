@@ -239,9 +239,10 @@ def parse_brief_file(filepath):
 
     marker = "--- PASTE_OWNER_FILES_AND_RULES_BELOW ---"
     pasted = raw.split(marker, 1)[1].strip() if marker in raw else raw.strip()
-    meta["user_pasted_content"] = pasted
+    meta["user_pasted_content"] = pasted if pasted else raw.strip()
     meta["payout_numeric"] = parse_numeric_payout(meta["payout_rate"], raw)
-    meta["all_user_urls"] = extract_all_clean_urls(pasted)
+    # فحص الملف كاملاً لاستخراج أي رابط أضافه المستخدم حتى لو وُضع فوق الخط الفاصل بالخطأ
+    meta["all_user_urls"] = extract_all_clean_urls(raw)
     meta["asset_urls"] = [u for u in meta["all_user_urls"] if is_real_asset_url(u)]
     return meta
 
@@ -252,7 +253,7 @@ def select_target_briefs():
         print(f"🎯 [Direct Target] Processing edited brief: {target_fp}")
         b_meta = parse_brief_file(target_fp)
         if not b_meta["asset_urls"]:
-            print(f"❌ No downloadable source links found under marker in '{target_fp}'.")
+            print(f"❌ No downloadable source links found in '{target_fp}'.")
             return []
         clean_ok, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
         if not clean_ok:
@@ -330,7 +331,6 @@ def fetch_google_sheet_text(sheet_url):
 
 
 def fetch_notion_page_text_and_links(notion_url):
-    """قراءة صفحات Notion العامة عبر Playwright واستخراج التعليمات والروابط المرفقة بداخلها"""
     print(f"📘 [Notion Reader] Rendering Notion page: {notion_url}")
     try:
         with sync_playwright() as p:
@@ -392,7 +392,6 @@ def parse_xlsx_links(xlsx_path):
 
 
 def _to_dropbox_direct_dl_url(raw_url):
-    """يحوّل أي رابط Dropbox (مجلد أو ملف) إلى رابط تنزيل مباشر مع الحفاظ على رموز rlkey و st"""
     clean_u = clean_and_normalize_url(raw_url)
     parsed = urlparse(clean_u)
     qs = parse_qs(parsed.query, keep_blank_values=True)
@@ -402,19 +401,48 @@ def _to_dropbox_direct_dl_url(raw_url):
     return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, new_query, ""))
 
 
+def _scan_extracted_dir_for_media(extract_dir, real_videos, overlay_banners, texts_out, discovered_urls):
+    for root_d, _, files in os.walk(extract_dir):
+        for fn in sorted(files):
+            if fn.startswith(".") or "__MACOSX" in root_d:
+                continue
+            fp = os.path.join(root_d, fn)
+            low_fn = fn.lower()
+            if low_fn.endswith((".xlsx", ".xls", ".csv")):
+                xt, xu = parse_xlsx_links(fp)
+                if xt:
+                    texts_out.append(xt)
+                discovered_urls.extend(xu)
+            elif low_fn.endswith((".txt", ".md")):
+                try:
+                    with open(fp, "r", encoding="utf-8", errors="ignore") as tf:
+                        t_content = tf.read()
+                    texts_out.append(t_content[:3000])
+                    discovered_urls.extend([u for u in extract_all_clean_urls(t_content) if is_real_asset_url(u)])
+                except Exception:
+                    pass
+            elif low_fn.endswith((".mp4", ".mov", ".mkv", ".webm")):
+                if len(real_videos) >= 3 and len(overlay_banners) >= 1:
+                    continue
+                if get_duration(fp) >= 8.0:
+                    if is_black_screen_cta_overlay(fp):
+                        print(f"   🏷️ Dropbox CTA Overlay Banner: '{fn}'")
+                        overlay_banners.append(fp)
+                    elif not has_burned_in_center_subtitles(fp):
+                        print(f"   ✅ Clean raw Dropbox video: '{fn}' ({get_duration(fp):.1f}s)")
+                        real_videos.append(fp)
+                    else:
+                        print(f"   ⚠️ Skipped '{fn}' (pre-burned subtitles detected).")
+
+
 def harvest_dropbox_url(dbx_url, dl_dir):
-    """
-    محرك تحميل مجلدات وملفات Dropbox:
-    1. يحمّل المجلد كملف ZIP عبر ?dl=1 (مع الحفاظ على rlkey/st) ويفك ضغطه لاستخراج الفيديوهات والجداول.
-    2. إذا كان الرابط ملف فيديو مفرد يحمّله مباشرة.
-    3. إذا أرجع Dropbox صفحة HTML، يستخدم Playwright لاستخراج روابط الملفات الفردية وتحميلها.
-    """
     dl_u = _to_dropbox_direct_dl_url(dbx_url)
-    print(f"📦 [Dropbox Harvester] Downloading from Dropbox: {dl_u[:85]}...")
+    print(f"📦 [Dropbox Harvester] Downloading from Dropbox: {dl_u[:90]}...")
     tmp_pkg = os.path.join(dl_dir, f"dbx_pkg_{int(time.time())}.bin")
 
     real_videos, overlay_banners, texts_out, discovered_urls = [], [], [], []
     got_binary = False
+    hit_size_cap = False
 
     try:
         with requests.get(
@@ -427,60 +455,33 @@ def harvest_dropbox_url(dbx_url, dl_dir):
             ctype = (r.headers.get("content-type") or "").lower()
             if r.status_code == 200 and "text/html" not in ctype:
                 total_bytes = 0
-                max_bytes = 480 * 1024 * 1024  # حد أمان 480 ميجابايت
+                max_bytes = 480 * 1024 * 1024
                 with open(tmp_pkg, "wb") as f:
                     for chunk in r.iter_content(chunk_size=524288):
                         if chunk:
                             f.write(chunk)
                             total_bytes += len(chunk)
                             if total_bytes >= max_bytes:
-                                print("   ⚠️ Reached 480MB safety cap on Dropbox archive stream.")
+                                hit_size_cap = True
+                                print("   ⚠️ Reached 480MB safety cap on Dropbox folder stream.")
                                 break
                 got_binary = os.path.exists(tmp_pkg) and os.path.getsize(tmp_pkg) > 15000
     except Exception as exc:
         print(f"   -> Dropbox HTTP stream note: {exc}")
 
-    if got_binary and zipfile.is_zipfile(tmp_pkg):
+    if got_binary and (zipfile.is_zipfile(tmp_pkg) or hit_size_cap):
         extract_dir = os.path.join(dl_dir, f"dbx_unzipped_{int(time.time())}")
         os.makedirs(extract_dir, exist_ok=True)
         try:
             with zipfile.ZipFile(tmp_pkg, "r") as zf:
                 zf.extractall(extract_dir)
-            print("   ✅ Extracted Dropbox folder ZIP archive successfully.")
-            for root_d, _, files in os.walk(extract_dir):
-                for fn in sorted(files):
-                    if fn.startswith(".") or "__MACOSX" in root_d:
-                        continue
-                    fp = os.path.join(root_d, fn)
-                    low_fn = fn.lower()
-                    if low_fn.endswith((".xlsx", ".xls", ".csv")):
-                        xt, xu = parse_xlsx_links(fp)
-                        if xt:
-                            texts_out.append(xt)
-                        discovered_urls.extend(xu)
-                    elif low_fn.endswith((".txt", ".md")):
-                        try:
-                            with open(fp, "r", encoding="utf-8", errors="ignore") as tf:
-                                t_content = tf.read()
-                            texts_out.append(t_content[:3000])
-                            discovered_urls.extend([u for u in extract_all_clean_urls(t_content) if is_real_asset_url(u)])
-                        except Exception:
-                            pass
-                    elif low_fn.endswith((".mp4", ".mov", ".mkv", ".webm")):
-                        if len(real_videos) >= 3 and len(overlay_banners) >= 1:
-                            continue
-                        if get_duration(fp) >= 8.0:
-                            if is_black_screen_cta_overlay(fp):
-                                print(f"   🏷️ Dropbox CTA Overlay Banner: '{fn}'")
-                                overlay_banners.append(fp)
-                            elif not has_burned_in_center_subtitles(fp):
-                                print(f"   ✅ Clean raw Dropbox video: '{fn}' ({get_duration(fp):.1f}s)")
-                                real_videos.append(fp)
-                            else:
-                                print(f"   ⚠️ Skipped '{fn}' (pre-burned subtitles detected).")
-        except Exception as exc:
-            print(f"   -> ZIP extraction note: {exc}")
-        return real_videos, overlay_banners, texts_out, discovered_urls
+            print("   ✅ Extracted Dropbox folder ZIP archive.")
+        except Exception:
+            # فك ضغط جزئي للأرشيفات الكبيرة المقتطعة عند 480MB
+            run_cmd(["unzip", "-q", "-o", tmp_pkg, "-d", extract_dir], timeout=45)
+        _scan_extracted_dir_for_media(extract_dir, real_videos, overlay_banners, texts_out, discovered_urls)
+        if real_videos or overlay_banners or texts_out or discovered_urls:
+            return real_videos, overlay_banners, texts_out, discovered_urls
 
     if got_binary and get_duration(tmp_pkg) >= 8.0:
         vid_path = tmp_pkg + ".mp4"
@@ -492,16 +493,15 @@ def harvest_dropbox_url(dbx_url, dl_dir):
             real_videos.append(vid_path)
         return real_videos, overlay_banners, texts_out, discovered_urls
 
-    # خطة بديلة عبر Playwright إذا أعاد Dropbox صفحة معاينة HTML
-    print("   🔎 Inspecting Dropbox folder via headless browser...")
+    print("   🔎 Inspecting Dropbox folder via headless browser for individual files...")
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page()
             page.goto(clean_and_normalize_url(dbx_url), timeout=25000, wait_until="domcontentloaded")
-            page.wait_for_timeout(4000)
+            page.wait_for_timeout(4500)
             for _ in range(3):
-                page.mouse.wheel(0, 1200)
+                page.mouse.wheel(0, 1400)
                 page.wait_for_timeout(900)
             file_links = page.evaluate("""() => {
                 const res = [];
@@ -517,6 +517,7 @@ def harvest_dropbox_url(dbx_url, dl_dir):
             }""")
             browser.close()
 
+        print(f"   -> Found {len(file_links)} individual Dropbox file links.")
         for fl in file_links[:6]:
             if len(real_videos) >= 3:
                 break
@@ -861,12 +862,10 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
 
 
 def download_universal_video_fallback(url, dl_dir, idx_tag=0):
-    """محرك شامل لأي رابط فيديو خارجي آخر (Frame.io, Vimeo, Streamable, Loom, Twitch, direct .mp4)"""
     clean_u = clean_and_normalize_url(url)
     print(f"🌐 [Universal Video Harvester] Trying URL: {clean_u[:80]}...")
     out_base = os.path.join(dl_dir, f"univ_{idx_tag}")
 
-    # 1. محاولة التحميل المباشر إذا كان رابط ملف فيديو مباشر
     if any(clean_u.lower().split("?")[0].endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".webm")):
         out_mp4 = f"{out_base}.mp4"
         try:
@@ -882,7 +881,6 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
         except Exception:
             pass
 
-    # 2. محاولة الاستخراج عبر yt-dlp (يدعم أكثر من 1000 موقع)
     for use_warp in ([False, True] if HAS_PROXYCHAINS else [False]):
         cmd = _wrap_net_cmd(
             [
@@ -904,7 +902,6 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
 
 
 def extract_platform_specific_mentions(full_text, ai_platform_mentions):
-    """يستخرج توزيع المنشن المخصص لكل منصة (مثل @kitsch لـ TikTok و @mykitsch لـ Instagram/YouTube)"""
     plat_map = {"tiktok": [], "instagram": [], "youtube": []}
 
     if isinstance(ai_platform_mentions, dict):
@@ -1065,11 +1062,11 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
 def harvest_single_brief(b_meta):
     c_name = b_meta["campaign_name"]
     print(f"\n🎯 [Stage 2] Processing '{c_name}' ({b_meta['payout_rate']})")
+    print(f"🔗 [Discovered URLs in Brief] {b_meta['asset_urls']}")
 
     all_docs = [b_meta["user_pasted_content"]]
     initial_urls = list(b_meta["asset_urls"])
 
-    # 1. قراءة روابط المستندات أولاً (Google Docs, Google Sheets, Notion) لاستخراج القواعد والروابط المخفية بداخلها
     expanded_urls = list(initial_urls)
     visited_docs = set()
     idx_d = 0
@@ -1115,13 +1112,13 @@ def harvest_single_brief(b_meta):
 
     ignore_set = set(rules["ai_ignore_urls"])
     work_urls = [u for u in list(dict.fromkeys(rules["ai_source_urls"] + expanded_urls)) if u not in ignore_set and u not in visited_docs and is_real_asset_url(u)]
+    print(f"🗂️ [Harvest Queue] Media URLs to process ({len(work_urls)}): {work_urls}")
 
     real_raw_videos = []
     cta_overlays = []
     yt_video_queue = []
     other_video_urls = []
 
-    # 2. معالجة روابط Dropbox و Google Drive و YouTube وأي منصة فيديو أخرى
     for u in list(work_urls):
         if len(real_raw_videos) >= 3:
             break
@@ -1158,7 +1155,6 @@ def harvest_single_brief(b_meta):
         else:
             other_video_urls.append(u)
 
-    # 3. معالجة روابط YouTube المجمعة
     for yt_u in list(dict.fromkeys(yt_video_queue)):
         if len(real_raw_videos) >= 3:
             break
@@ -1166,7 +1162,6 @@ def harvest_single_brief(b_meta):
         clips = download_youtube_smart_slices(yt_u, TEMP_DL, max_slices=needed)
         real_raw_videos.extend(clips)
 
-    # 4. معالجة أي روابط منصات فيديو أخرى (Frame.io, Vimeo, Streamable, direct .mp4...)
     for idx_o, oth_u in enumerate(list(dict.fromkeys(other_video_urls))):
         if len(real_raw_videos) >= 3:
             break

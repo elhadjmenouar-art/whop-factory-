@@ -1,11 +1,11 @@
 CAMPAIGN_NAME: $5,000 Lauren Hamden GTA 6 Clipping Campaign
 CREATOR_BRAND: $5,000 Lauren Hamden GTA 6 Clipping
 STATUS: ACTIVE
-NICHE: gaming|entertainment
+NICHE: gaming
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $4,419 left / $5,000 (88% remaining)
+REMAINING_BUDGET: $4,393 left / $5,000 (88% remaining)
 ALLOWED_PLATFORMS: instagram
-AI_SCOUT_NOTE: GTA 6 clip campaign with a $5,000 prize pool and $1.50 per 1K view.
+AI_SCOUT_NOTE: Active GTA 6 creator marathon clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/dd617572-f0f7-4754-8df5-4c0deb81763a
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

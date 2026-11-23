@@ -164,7 +164,6 @@ def clean_text_tokens(text, lang_code="en"):
 
 
 def merge_words_cleanly(raw_words, lang_code="en"):
-    """دمج سليم لعلامات الترقيم والاختصارات فقط — يمنع تماماً التصاق الكلمات مثل YOU'RELTOUCHING"""
     merged = []
     for item in raw_words:
         tok = clean_text_tokens(item["word"], lang_code).upper()
@@ -191,12 +190,10 @@ def merge_words_cleanly(raw_words, lang_code="en"):
 
 
 def find_excitement_window(video_path, target_len=30.0):
-    """يكتشف ذروة الانفعال الصوتي والحركي ليبدأ المقطع قبل أقوى لحظة بثانيتين (Instant Hook)"""
     total_dur = get_duration(video_path)
     if total_dur <= target_len + 2.0:
         return 0.0, 5.0
 
-    # 1. تحليل الطاقة الصوتية لكل ثانية عبر NumPy
     sec_energy = {}
     tmp_wav = os.path.join(WORK_DIR, f"energy_{os.path.basename(video_path)}.wav")
     if has_audio_stream(video_path):
@@ -216,7 +213,6 @@ def find_excitement_window(video_path, target_len=30.0):
             except Exception:
                 pass
 
-    # 2. تحليل الحركة البصرية لكل ثانية
     sec_motion = {}
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -238,7 +234,6 @@ def find_excitement_window(video_path, target_len=30.0):
     best_start = 0.0
     best_score = -1.0
     for st in range(0, max_start + 1):
-        # نكافئ وجود ذروة صوتية/حماسية في أول 5 ثوانٍ من المقطع (Instant Hook) + طاقة عالية عموماً
         hook_energy = max([sec_energy.get(st + k, 0.0) for k in range(0, 6)] or [0.0])
         avg_energy = float(np.mean([sec_energy.get(st + k, 0.0) for k in range(0, int(target_len))] or [0.0]))
         avg_motion = float(np.mean([sec_motion.get(st + k, 0.0) for k in range(0, int(target_len))] or [0.0]))
@@ -251,10 +246,6 @@ def find_excitement_window(video_path, target_len=30.0):
 
 
 def detect_facecam_box(video_path):
-    """
-    يكتشف بدقة موقع وحجم وجه الستريمر/المتحدث عبر MediaPipe + OpenCV Haar Cascade
-    ليفرق بين كاميرا زاوية (Split-Screen) ومتحدث كامل الشاشة (Podcast).
-    """
     cap = cv2.VideoCapture(video_path)
     src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1920)
     src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1080)
@@ -273,7 +264,6 @@ def detect_facecam_box(video_path):
             sampled_frames.append(frame)
     cap.release()
 
-    # 1. MediaPipe FaceDetection (نموذجا القريب والبعيد لاكتشاف كاميرات الزوايا الصغيرة أيضاً)
     try:
         import mediapipe as mp
 
@@ -293,7 +283,6 @@ def detect_facecam_box(video_path):
     except Exception:
         pass
 
-    # 2. OpenCV Haar Cascade كبديل احتياطي إذا لم يلتقط MediaPipe كاميرا الزاوية
     if len(detections) < 3:
         try:
             cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
@@ -310,7 +299,6 @@ def detect_facecam_box(video_path):
     if len(detections) < 2:
         return None
 
-    # تجميع الوجه الأكثر تكراراً في نفس المنطقة (كاميرا الستريمر ثابتة في نفس المكان طوال البث)
     best_cluster = []
     for cand in detections:
         cluster = [d for d in detections if abs(d[0] - cand[0]) < 0.14 and abs(d[1] - cand[1]) < 0.16]
@@ -325,9 +313,8 @@ def detect_facecam_box(video_path):
     bw = float(np.median([d[2] for d in best_cluster]))
     bh = float(np.median([d[3] for d in best_cluster]))
 
-    # هل هو في زاوية/طرف الشاشة أو بحجم كاميرا ستريمر؟
-    is_corner_or_cam = (cx < 0.34 or cx > 0.66 or cy < 0.32 or cy > 0.68 or bw < 0.22)
-    print(f"👤 [Facecam Detector] Found stable face at ({cx:.2f}, {cy:.2f}) size=({bw:.2f}x{bh:.2f}) | CornerCam={is_corner_or_cam}")
+    is_corner_or_cam = cx < 0.34 or cx > 0.66 or cy < 0.32 or cy > 0.68 or bw < 0.22
+    print(f"👤 [Face Detector] Stable face at ({cx:.2f}, {cy:.2f}) size=({bw:.2f}x{bh:.2f}) | CornerCam={is_corner_or_cam}")
     return {"cx": cx, "cy": cy, "bw": bw, "bh": bh, "is_corner_cam": is_corner_or_cam}
 
 
@@ -336,6 +323,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
     lang_code = rules_schema.get("language", "en")
     content_mode = rules_schema.get("content_mode", "podcast_speech")
     topic_kws = rules_schema.get("topic_keywords", [])
+    prod_kws = rules_schema.get("product_keywords", [])
     min_dur = float(rules_schema.get("min_duration_sec", 20.0))
     max_dur = float(rules_schema.get("max_duration_sec", 35.0))
     target_len = min(max_dur, max(min_dur, 30.0))
@@ -400,7 +388,6 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
             print(f"   🚫 Clip #{idx} rejected by ethical speech filter ('{bad_w}').")
             continue
 
-        # قص نهاية المقطع عند آخر جملة مكتملة داخل النطاق المسموح
         final_sub, final_words = sub_mp4, words_list
         if len(words_list) >= 6:
             sentence_end = None
@@ -415,9 +402,10 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
                     final_sub = trimmed
                     final_words = [w for w in words_list if w["start"] <= sentence_end]
 
-        print(f"   🎬 Clip #{idx} (start={clip_start:.0f}s): dur={get_duration(final_sub):.1f}s | words={len(final_words)} | excitement={excitement_score:.1f}")
+        prod_bonus = sum(15 for pk in prod_kws if pk in transcript.lower())
+        print(f"   🎬 Clip #{idx} (start={clip_start:.0f}s): dur={get_duration(final_sub):.1f}s | words={len(final_words)} | excitement={excitement_score:.1f} | brandBonus={prod_bonus}")
 
-        vis_score = excitement_score + (min(40, len(final_words)) * 0.5)
+        vis_score = excitement_score + (min(40, len(final_words)) * 0.5) + prod_bonus
         if best_visual is None or vis_score > best_visual["score"]:
             best_visual = {
                 "score": vis_score,
@@ -428,7 +416,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
 
         if len(final_words) >= 8:
             kw_hits = sum(4 for kw in topic_kws if kw in transcript.lower())
-            sp_score = len(final_words) + kw_hits + (excitement_score * 0.8)
+            sp_score = len(final_words) + kw_hits + (excitement_score * 0.8) + prod_bonus
             if best_speech is None or sp_score > best_speech["score"]:
                 best_speech = {
                     "score": sp_score,
@@ -441,7 +429,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
         print("🎮 [Stage 3 Mode] GAMING / STREAMER SPLIT-SCREEN MODE selected.")
         return best_visual["clip"], best_visual["words"], best_visual["transcript"], "gaming_visual"
     if best_speech:
-        print("🎙️ [Stage 3 Mode] PODCAST / ACTIVE-SPEECH MODE selected.")
+        print("🎙️ [Stage 3 Mode] PODCAST / CREATOR SPEECH MODE selected.")
         return best_speech["clip"], best_speech["words"], best_speech["transcript"], "podcast_speech"
     if best_visual:
         print("🎮 [Stage 3 Mode] Auto-switched to VISUAL ACTION MODE.")
@@ -449,12 +437,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model):
     return None, [], "", content_mode
 
 
-def build_vertical_track(source_clip, target_duration, active_mode, require_creator_focus=False):
-    """
-    يبني مسار الفيديو العمودي 1080x1920 بذكاء:
-    - إذا كان بث ألعاب وفيه كاميرا وجه في الزاوية -> شاشة مقسومة (الستريمر أعلى 1080x760 + اللعب أسفل 1080x1160)
-    - وإلا -> شاشة كاملة عمودية مع تتبع وجه المتحدث.
-    """
+def build_vertical_track(source_clip, target_duration, active_mode, require_creator_focus=False, must_edit_cut=False):
     src_w, src_h = get_video_dimensions(source_clip)
     safe_dur = min(target_duration, max(8.0, get_duration(source_clip) - 0.1))
     face_info = detect_facecam_box(source_clip)
@@ -473,7 +456,6 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
         fy_px = face_info["cy"] * src_h
         fw_px = face_info["bw"] * src_w
 
-        # نافذة الكاميرا العلوية بنسبة 1080:760 (~1.421)
         cam_w = int(round(max(src_w * 0.24, min(src_w * 0.44, fw_px * 3.4))))
         cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
         cam_h = int(round(cam_w * 760.0 / 1080.0))
@@ -509,14 +491,26 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
         scaled_w = max(1080, int(round(1920 * aspect)))
         scaled_w += scaled_w % 2
         crop_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
-        vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{crop_x}:0,fps=30,format=yuv420p"
+        base_vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{crop_x}:0"
     else:
-        vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=30,format=yuv420p"
+        base_vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"
+
+    # إذا اشترط صاحب الحملة مونتاجاً وقصاً ديناميكياً (NO RAW CLIPS, MUST BE EDITED + CUT)، نطبّق إيقاع Punch-In Cuts كل 4.5 ثوانٍ
+    if must_edit_cut:
+        print("🎞️ [Dynamic Editorial Cut] Applying punch-in zoom jump cuts every 4.5s per campaign rules.")
+        vf = (
+            f"{base_vf},"
+            f"scale=w='if(lt(mod(t,9),4.5),1080,1166)':h='if(lt(mod(t,9),4.5),1920,2074)':eval=frame:flags=lanczos,"
+            f"crop=1080:1920:(iw-1080)/2:(ih-1920)/2,"
+            f"fps=30,format=yuv420p"
+        )
+    else:
+        vf = f"{base_vf},fps=30,format=yuv420p"
 
     run_cmd(
         ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
         check=True,
-        timeout=120,
+        timeout=130,
     )
     return out_v, safe_dur, "full_screen"
 
@@ -527,35 +521,44 @@ def build_packaging(manifest, transcript_text, active_mode):
     rules = manifest.get("rules_schema", {})
     lang = rules.get("language", "en")
     target_platforms = rules.get("target_platforms", ["tiktok", "instagram", "youtube"])
-    mentions_str = " ".join(rules.get("required_mentions", []))
-    hashtags_str = " ".join(rules.get("required_hashtags", ["#viral", "#shorts"]))
+    plat_mentions = rules.get("platform_mentions", {})
+    default_mentions = rules.get("required_mentions", [])
+    hashtags_list = rules.get("required_hashtags", ["#viral", "#shorts"])
+    hashtags_str = " ".join(hashtags_list)
+
+    tt_mentions = plat_mentions.get("tiktok") or default_mentions
+    ig_mentions = plat_mentions.get("instagram") or default_mentions
+    yt_mentions = plat_mentions.get("youtube") or default_mentions
 
     ai_plan = ai_brain.generate_packaging_stage3(manifest, transcript_text, active_mode) or {}
     hook = clean_text_tokens(ai_plan.get("hook_headline", ""), lang).upper()
     bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " THE", " OF", " IN", " TO", " FOR")
     if ai_brain.is_meta_placeholder(hook) or len(hook.split()) > 9 or any(hook.endswith(be) for be in bad_endings):
-        hook = f"{creator.upper()[:18]} DID NOT EXPECT THIS" if lang == "en" else f"{creator.upper()[:18]} NE S'Y ATTENDAIT PAS"
+        hook = f"{creator.upper()[:18]} BEST MOMENT" if lang == "en" else f"LE MEILLEUR MOMENT DE {creator.upper()[:14]}"
 
     if lang == "fr":
-        default_comment = "Vous auriez réagi comment à sa place ? Dites-le en commentaire ! 👇"
-        default_cap = f"{hook}\n\n{mentions_str} {hashtags_str} #pourtoi #shorts".strip()
+        default_comment = "Vous en pensez quoi ? Donnez votre avis en commentaire ! 👇"
         default_title = f"{creator} — {hook} #shorts"
     else:
-        default_comment = "How would you have reacted here? Drop your take below! 👇"
-        default_cap = f"{hook}\n\n{mentions_str} {hashtags_str} #fyp #shorts".strip()
+        default_comment = "What do you think about this? Drop your take below! 👇"
         default_title = f"{creator} — {hook} #shorts"
 
-    def ensure_tags(text_val):
-        base = (text_val or "").strip()
+    def format_platform_caption(raw_cap, specific_mentions, extra_tag):
+        base = (raw_cap or "").strip()
         if ai_brain.is_meta_placeholder(base):
-            base = default_cap
-        for tag in rules.get("required_hashtags", []):
+            base = f"{hook}\n\n{' '.join(specific_mentions)} {hashtags_str} {extra_tag}".strip()
+        # إزالة أي منشن خاص بمنصة أخرى إذا لم يكن مطلوباً لهذه المنصة
+        all_known_m = set(tt_mentions + ig_mentions + yt_mentions)
+        for m_other in all_known_m:
+            if m_other not in specific_mentions:
+                base = re.sub(r"(?<!\w)" + re.escape(m_other) + r"(?!\w)", "", base, flags=re.IGNORECASE)
+        for m_req in specific_mentions:
+            if m_req.lower() not in base.lower():
+                base += f" {m_req}"
+        for tag in hashtags_list:
             if tag.lower() not in base.lower():
                 base += f" {tag}"
-        for ment in rules.get("required_mentions", []):
-            if ment.lower() not in base.lower():
-                base += f" {ment}"
-        return base.strip()
+        return re.sub(r"\s{2,}", " ", base).strip()
 
     yt_title = (ai_plan.get("youtube_title") or "").strip()
     if ai_brain.is_meta_placeholder(yt_title):
@@ -570,10 +573,10 @@ def build_packaging(manifest, transcript_text, active_mode):
         "target_platforms": target_platforms,
         "pinned_comment_bait": pinned,
         "youtube_title": yt_title[:95],
-        "tiktok_caption": ensure_tags(ai_plan.get("tiktok_caption")),
-        "instagram_caption": ensure_tags(ai_plan.get("instagram_caption")),
-        "youtube_description": ensure_tags(ai_plan.get("youtube_description")),
-        "mentions_str": mentions_str,
+        "tiktok_caption": format_platform_caption(ai_plan.get("tiktok_caption"), tt_mentions, "#fyp"),
+        "instagram_caption": format_platform_caption(ai_plan.get("instagram_caption"), ig_mentions, "#reels"),
+        "youtube_description": format_platform_caption(ai_plan.get("youtube_description"), yt_mentions, "#shorts"),
+        "mentions_summary": f"TikTok: {' '.join(tt_mentions)} | IG/YT: {' '.join(ig_mentions)}",
         "hashtags_str": hashtags_str,
     }
 
@@ -608,14 +611,9 @@ def format_ass_time(seconds):
 
 
 def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
-    """
-    توليد ترجمة نشطة كلمة بكلمة خالية من التجمد أثناء الصمت:
-    - تفصل السطر تلقائياً عند أي صمت يتجاوز 0.45 ثانية.
-    - في وضع Split-Screen توضع الترجمة في الوسط (MarginV=940) بعيداً عن وجه الستريمر ونصوص اللعبة.
-    """
     if not words:
         return None
-    active_col = "&H0000FFFF&"  # أصفر ساطع للكلمة النشطة
+    active_col = "&H0000FFFF&"
     margin_v = 940 if layout_mode == "split_screen" else 460
     font_size = 64 if layout_mode == "split_screen" else 68
 
@@ -681,7 +679,7 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         f"📱 ALLOWED PLATFORMS  : {', '.join(plats)}",
         f"⏱️ DURATION           : {final_dur:.1f}s (1080x1920 9:16 HD)",
         f"🎯 HOOK / ANGLE       : {ai_plan['hook_headline']}",
-        f"🏷️ MANDATORY TAGS     : {ai_plan['mentions_str']} {ai_plan['hashtags_str']}",
+        f"🏷️ PLATFORM MENTIONS  : {ai_plan['mentions_summary']} | {ai_plan['hashtags_str']}",
         f"⚠️ OWNER RULES        : {constraints or 'Standard compliance'}",
         "================================================================================",
         "",
@@ -690,16 +688,16 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         "",
     ]
     if "tiktok" in ai_plan["target_platforms"]:
-        sections.extend(["--- 🎵 TIKTOK CAPTION ---", ai_plan["tiktok_caption"], ""])
+        sections.extend(["--- 🎵 TIKTOK CAPTION (WITH @kitsch / TIKTOK HANDLE) ---", ai_plan["tiktok_caption"], ""])
     if "instagram" in ai_plan["target_platforms"]:
-        sections.extend(["--- 📸 INSTAGRAM REELS CAPTION ---", ai_plan["instagram_caption"], ""])
+        sections.extend(["--- 📸 INSTAGRAM REELS CAPTION (WITH @mykitsch / IG HANDLE) ---", ai_plan["instagram_caption"], ""])
     if "youtube" in ai_plan["target_platforms"]:
         sections.extend(
             [
                 "--- ▶️ YOUTUBE SHORTS TITLE ---",
                 ai_plan["youtube_title"],
                 "",
-                "--- ▶️ YOUTUBE SHORTS DESCRIPTION ---",
+                "--- ▶️ YOUTUBE SHORTS DESCRIPTION (WITH @mykitsch / YT HANDLE) ---",
                 ai_plan["youtube_description"],
                 "",
             ]
@@ -733,7 +731,6 @@ def main():
     rules_schema = manifest.get("rules_schema", {})
     lang_code = rules_schema.get("language", "en")
 
-    # اختيار نموذج small.en المخصص للإنجليزية لرفع دقة التفريغ بشكل كبير
     whisper_size = "small.en" if lang_code == "en" else "small"
     print(f"🎙️ [Whisper] Loading '{whisper_size}' model for language='{lang_code}'...")
     whisper_model = WhisperModel(whisper_size, device="cpu", compute_type="int8")
@@ -756,10 +753,12 @@ def main():
         run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{dur:.2f}", master_wav], check=True, timeout=30)
 
     require_focus = bool(rules_schema.get("require_creator_focus", active_mode == "gaming_visual"))
-    framed_v, final_dur, layout_mode = build_vertical_track(best_clip, dur, active_mode, require_creator_focus=require_focus)
+    must_edit_cut = bool(rules_schema.get("must_edit_cut", False))
+    framed_v, final_dur, layout_mode = build_vertical_track(
+        best_clip, dur, active_mode, require_creator_focus=require_focus, must_edit_cut=must_edit_cut
+    )
     ass_p = build_active_word_ass(words_timed, os.path.join(WORK_DIR, "subs.ass"), layout_mode=layout_mode) if words_timed else None
 
-    # البطاقة العلوية للبودكاست فقط؛ لا توضع أبداً فوق كاميرا الستريمر في Split-Screen أو عند منع العلامات
     use_hook = (
         layout_mode == "full_screen"
         and active_mode == "podcast_speech"

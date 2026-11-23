@@ -34,11 +34,17 @@ STRICT_BANNED_KEYWORDS = [
     "dating app", "tinder", "bumble", "hookup", "rencontre coquine",
 ]
 
-NON_ASSET_DOMAINS = [
-    "whop.com/", "contentrewards.com/", "t.me/", "telegram.me/", "discord.gg/",
-    "discord.com/", "twitter.com/", "x.com/", "tiktok.com/", "vt.tiktok.com/",
-    "vm.tiktok.com/", "instagram.com/", "facebook.com/",
-]
+NON_ASSET_HOSTS = {
+    "whop.com", "www.whop.com",
+    "contentrewards.com", "www.contentrewards.com",
+    "t.me", "telegram.me", "www.telegram.me",
+    "discord.gg", "discord.com", "www.discord.com",
+    "twitter.com", "www.twitter.com", "mobile.twitter.com",
+    "x.com", "www.x.com", "mobile.x.com",
+    "tiktok.com", "www.tiktok.com", "vt.tiktok.com", "vm.tiktok.com", "m.tiktok.com",
+    "instagram.com", "www.instagram.com",
+    "facebook.com", "www.facebook.com", "fb.watch",
+}
 
 
 def build_safe_url(host_parts, path_parts=None):
@@ -75,10 +81,15 @@ def extract_all_clean_urls(text):
 
 
 def is_real_asset_url(u):
-    low = u.lower()
-    if any(dom in low for dom in NON_ASSET_DOMAINS):
+    try:
+        parsed = urlparse(u.strip())
+        host = (parsed.netloc or "").lower().split(":")[0]
+        path = (parsed.path or "").lower()
+    except Exception:
         return False
-    return "/shorts/" not in low
+    if not host or host in NON_ASSET_HOSTS:
+        return False
+    return "/shorts/" not in path
 
 
 def is_content_ethically_clean(text):
@@ -241,7 +252,6 @@ def parse_brief_file(filepath):
     pasted = raw.split(marker, 1)[1].strip() if marker in raw else raw.strip()
     meta["user_pasted_content"] = pasted if pasted else raw.strip()
     meta["payout_numeric"] = parse_numeric_payout(meta["payout_rate"], raw)
-    # فحص الملف كاملاً لاستخراج أي رابط أضافه المستخدم حتى لو وُضع فوق الخط الفاصل بالخطأ
     meta["all_user_urls"] = extract_all_clean_urls(raw)
     meta["asset_urls"] = [u for u in meta["all_user_urls"] if is_real_asset_url(u)]
     return meta
@@ -477,7 +487,6 @@ def harvest_dropbox_url(dbx_url, dl_dir):
                 zf.extractall(extract_dir)
             print("   ✅ Extracted Dropbox folder ZIP archive.")
         except Exception:
-            # فك ضغط جزئي للأرشيفات الكبيرة المقتطعة عند 480MB
             run_cmd(["unzip", "-q", "-o", tmp_pkg, "-d", extract_dir], timeout=45)
         _scan_extracted_dir_for_media(extract_dir, real_videos, overlay_banners, texts_out, discovered_urls)
         if real_videos or overlay_banners or texts_out or discovered_urls:

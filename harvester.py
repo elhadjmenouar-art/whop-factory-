@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 import zipfile
 
 import cv2
@@ -137,7 +137,7 @@ WARP_PROXY_URL = check_warp_proxy_alive()
 HAS_PROXYCHAINS = bool(WARP_PROXY_URL and shutil.which("proxychains4"))
 JS_RUNTIME_ARGS = ["--js-runtimes", "node"] if shutil.which("node") else []
 if HAS_PROXYCHAINS:
-    print("🔗 [ProxyChains4] Routing both yt-dlp and ffmpeg transparently through WARP.")
+    print("🔗 [ProxyChains4] Routing yt-dlp and ffmpeg through WARP.")
 
 
 def is_black_screen_cta_overlay(video_path):
@@ -252,7 +252,7 @@ def select_target_briefs():
         print(f"🎯 [Direct Target] Processing edited brief: {target_fp}")
         b_meta = parse_brief_file(target_fp)
         if not b_meta["asset_urls"]:
-            print(f"❌ No downloadable source links (YouTube/Drive/Docs) found under marker in '{target_fp}'.")
+            print(f"❌ No downloadable source links found under marker in '{target_fp}'.")
             return []
         clean_ok, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
         if not clean_ok:
@@ -329,6 +329,34 @@ def fetch_google_sheet_text(sheet_url):
     return ""
 
 
+def fetch_notion_page_text_and_links(notion_url):
+    """قراءة صفحات Notion العامة عبر Playwright واستخراج التعليمات والروابط المرفقة بداخلها"""
+    print(f"📘 [Notion Reader] Rendering Notion page: {notion_url}")
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(clean_and_normalize_url(notion_url), timeout=25000, wait_until="domcontentloaded")
+            page.wait_for_timeout(4000)
+            data = page.evaluate("""() => {
+                const txt = document.body ? document.body.innerText : '';
+                const urls = [];
+                document.querySelectorAll('a[href]').forEach(a => {
+                    if (a.href && a.href.startsWith('http')) urls.push(a.href);
+                });
+                return {text: txt, urls: urls};
+            }""")
+            browser.close()
+            txt = (data.get("text") or "").strip()
+            links = [clean_and_normalize_url(u) for u in data.get("urls", []) if is_real_asset_url(u)]
+            if txt:
+                print(f"   ✅ Extracted {len(txt)} chars and {len(links)} links from Notion.")
+            return txt, list(dict.fromkeys(links))
+    except Exception as exc:
+        print(f"   -> Notion read note: {exc}")
+    return "", []
+
+
 def parse_xlsx_links(xlsx_path):
     chunks, urls = [], []
     try:
@@ -361,6 +389,155 @@ def parse_xlsx_links(xlsx_path):
         pass
     clean_urls = [u for u in dict.fromkeys(urls) if is_real_asset_url(u)]
     return "\n".join(chunks[:300]), clean_urls
+
+
+def _to_dropbox_direct_dl_url(raw_url):
+    """يحوّل أي رابط Dropbox (مجلد أو ملف) إلى رابط تنزيل مباشر مع الحفاظ على رموز rlkey و st"""
+    clean_u = clean_and_normalize_url(raw_url)
+    parsed = urlparse(clean_u)
+    qs = parse_qs(parsed.query, keep_blank_values=True)
+    qs.pop("e", None)
+    qs["dl"] = ["1"]
+    new_query = urlencode(qs, doseq=True)
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, new_query, ""))
+
+
+def harvest_dropbox_url(dbx_url, dl_dir):
+    """
+    محرك تحميل مجلدات وملفات Dropbox:
+    1. يحمّل المجلد كملف ZIP عبر ?dl=1 (مع الحفاظ على rlkey/st) ويفك ضغطه لاستخراج الفيديوهات والجداول.
+    2. إذا كان الرابط ملف فيديو مفرد يحمّله مباشرة.
+    3. إذا أرجع Dropbox صفحة HTML، يستخدم Playwright لاستخراج روابط الملفات الفردية وتحميلها.
+    """
+    dl_u = _to_dropbox_direct_dl_url(dbx_url)
+    print(f"📦 [Dropbox Harvester] Downloading from Dropbox: {dl_u[:85]}...")
+    tmp_pkg = os.path.join(dl_dir, f"dbx_pkg_{int(time.time())}.bin")
+
+    real_videos, overlay_banners, texts_out, discovered_urls = [], [], [], []
+    got_binary = False
+
+    try:
+        with requests.get(
+            dl_u,
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
+            stream=True,
+            allow_redirects=True,
+            timeout=60,
+        ) as r:
+            ctype = (r.headers.get("content-type") or "").lower()
+            if r.status_code == 200 and "text/html" not in ctype:
+                total_bytes = 0
+                max_bytes = 480 * 1024 * 1024  # حد أمان 480 ميجابايت
+                with open(tmp_pkg, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=524288):
+                        if chunk:
+                            f.write(chunk)
+                            total_bytes += len(chunk)
+                            if total_bytes >= max_bytes:
+                                print("   ⚠️ Reached 480MB safety cap on Dropbox archive stream.")
+                                break
+                got_binary = os.path.exists(tmp_pkg) and os.path.getsize(tmp_pkg) > 15000
+    except Exception as exc:
+        print(f"   -> Dropbox HTTP stream note: {exc}")
+
+    if got_binary and zipfile.is_zipfile(tmp_pkg):
+        extract_dir = os.path.join(dl_dir, f"dbx_unzipped_{int(time.time())}")
+        os.makedirs(extract_dir, exist_ok=True)
+        try:
+            with zipfile.ZipFile(tmp_pkg, "r") as zf:
+                zf.extractall(extract_dir)
+            print("   ✅ Extracted Dropbox folder ZIP archive successfully.")
+            for root_d, _, files in os.walk(extract_dir):
+                for fn in sorted(files):
+                    if fn.startswith(".") or "__MACOSX" in root_d:
+                        continue
+                    fp = os.path.join(root_d, fn)
+                    low_fn = fn.lower()
+                    if low_fn.endswith((".xlsx", ".xls", ".csv")):
+                        xt, xu = parse_xlsx_links(fp)
+                        if xt:
+                            texts_out.append(xt)
+                        discovered_urls.extend(xu)
+                    elif low_fn.endswith((".txt", ".md")):
+                        try:
+                            with open(fp, "r", encoding="utf-8", errors="ignore") as tf:
+                                t_content = tf.read()
+                            texts_out.append(t_content[:3000])
+                            discovered_urls.extend([u for u in extract_all_clean_urls(t_content) if is_real_asset_url(u)])
+                        except Exception:
+                            pass
+                    elif low_fn.endswith((".mp4", ".mov", ".mkv", ".webm")):
+                        if len(real_videos) >= 3 and len(overlay_banners) >= 1:
+                            continue
+                        if get_duration(fp) >= 8.0:
+                            if is_black_screen_cta_overlay(fp):
+                                print(f"   🏷️ Dropbox CTA Overlay Banner: '{fn}'")
+                                overlay_banners.append(fp)
+                            elif not has_burned_in_center_subtitles(fp):
+                                print(f"   ✅ Clean raw Dropbox video: '{fn}' ({get_duration(fp):.1f}s)")
+                                real_videos.append(fp)
+                            else:
+                                print(f"   ⚠️ Skipped '{fn}' (pre-burned subtitles detected).")
+        except Exception as exc:
+            print(f"   -> ZIP extraction note: {exc}")
+        return real_videos, overlay_banners, texts_out, discovered_urls
+
+    if got_binary and get_duration(tmp_pkg) >= 8.0:
+        vid_path = tmp_pkg + ".mp4"
+        os.rename(tmp_pkg, vid_path)
+        if is_black_screen_cta_overlay(vid_path):
+            overlay_banners.append(vid_path)
+        elif not has_burned_in_center_subtitles(vid_path):
+            print(f"   ✅ Clean raw Dropbox single video ({get_duration(vid_path):.1f}s)")
+            real_videos.append(vid_path)
+        return real_videos, overlay_banners, texts_out, discovered_urls
+
+    # خطة بديلة عبر Playwright إذا أعاد Dropbox صفحة معاينة HTML
+    print("   🔎 Inspecting Dropbox folder via headless browser...")
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            page.goto(clean_and_normalize_url(dbx_url), timeout=25000, wait_until="domcontentloaded")
+            page.wait_for_timeout(4000)
+            for _ in range(3):
+                page.mouse.wheel(0, 1200)
+                page.wait_for_timeout(900)
+            file_links = page.evaluate("""() => {
+                const res = [];
+                const seen = new Set();
+                document.querySelectorAll('a[href]').forEach(a => {
+                    const h = a.href || '';
+                    if ((h.includes('/scl/fi/') || h.includes('/s/')) && !seen.has(h)) {
+                        seen.add(h);
+                        res.push(h);
+                    }
+                });
+                return res;
+            }""")
+            browser.close()
+
+        for fl in file_links[:6]:
+            if len(real_videos) >= 3:
+                break
+            f_dl = _to_dropbox_direct_dl_url(fl)
+            out_f = os.path.join(dl_dir, f"dbx_item_{len(real_videos)}.mp4")
+            r = requests.get(f_dl, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=45)
+            if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower():
+                with open(out_f, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=524288):
+                        if chunk:
+                            f.write(chunk)
+                if get_duration(out_f) >= 8.0:
+                    if is_black_screen_cta_overlay(out_f):
+                        overlay_banners.append(out_f)
+                    elif not has_burned_in_center_subtitles(out_f):
+                        print(f"   ✅ Downloaded Dropbox file ({get_duration(out_f):.1f}s)")
+                        real_videos.append(out_f)
+    except Exception as exc:
+        print(f"   -> Dropbox browser fallback note: {exc}")
+
+    return real_videos, overlay_banners, texts_out, discovered_urls
 
 
 def download_gdrive_file(file_id, file_name, target_dir):
@@ -476,7 +653,7 @@ def is_youtube_channel_or_tab_url(url):
         return False
     if any(k in low for k in ("watch?v=", "/shorts/", "/embed/")):
         return False
-    return any(k in low for k in ("/@", "/channel/", "/c/", "/user/", "/live", "/streams", "/videos"))
+    return any(k in low for k in ("/@", "/channel/", "/c/", "/user/", "/live", "/streams", "/videos", "/playlist"))
 
 
 def _wrap_net_cmd(base_cmd, use_warp=True):
@@ -497,23 +674,24 @@ def resolve_youtube_channel_to_videos(channel_url):
     clean_u = clean_and_normalize_url(channel_url)
     parsed = urlparse(clean_u)
     path = parsed.path.rstrip("/")
-    wants_live_first = path.lower().endswith(("/live", "/streams"))
+    if "/playlist" in path.lower():
+        tabs = [clean_u]
+    else:
+        wants_live_first = path.lower().endswith(("/live", "/streams"))
+        base_path = path
+        for suf in ("/live", "/streams", "/videos", "/shorts", "/featured"):
+            if base_path.lower().endswith(suf):
+                base_path = base_path[: -len(suf)]
+        base_url = urlunparse((parsed.scheme, parsed.netloc, base_path, "", "", ""))
+        tabs = (
+            [base_url + "/streams", base_url + "/live", base_url + "/videos"]
+            if wants_live_first
+            else [base_url + "/videos", base_url + "/streams"]
+        )
 
-    base_path = path
-    for suf in ("/live", "/streams", "/videos", "/shorts", "/featured"):
-        if base_path.lower().endswith(suf):
-            base_path = base_path[: -len(suf)]
-    base_url = urlunparse((parsed.scheme, parsed.netloc, base_path, "", "", ""))
-
-    tabs = (
-        [base_url + "/streams", base_url + "/live", base_url + "/videos"]
-        if wants_live_first
-        else [base_url + "/videos", base_url + "/streams"]
-    )
     found_videos = []
-
     for tab_u in tabs:
-        print(f"🔎 [YouTube Resolver] Inspecting tab: {tab_u}")
+        print(f"🔎 [YouTube Resolver] Inspecting: {tab_u}")
         for use_warp in ([True, False] if HAS_PROXYCHAINS else [False]):
             cmd = _wrap_net_cmd(
                 ["yt-dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "6", "--no-warnings", tab_u],
@@ -546,7 +724,7 @@ def resolve_youtube_channel_to_videos(channel_url):
         if len(found_videos) >= 3:
             break
 
-    print(f"   ✅ Resolved {len(found_videos)} YouTube videos/VODs from channel.")
+    print(f"   ✅ Resolved {len(found_videos)} YouTube videos/VODs.")
     return found_videos[:5]
 
 
@@ -572,7 +750,6 @@ def get_youtube_metadata(canonical_url):
 
 
 def select_viral_start_points(dur, heatmap, max_slices=3):
-    """يستخدم خريطة الأكثر إعادة تشغيل في يوتيوب (Heatmap) لاقتناص اللحظات الفيروسية الحقيقية"""
     if isinstance(heatmap, list) and len(heatmap) >= 5 and dur >= 120:
         valid_bins = []
         for entry in heatmap:
@@ -585,7 +762,7 @@ def select_viral_start_points(dur, heatmap, max_slices=3):
         valid_bins.sort(key=lambda x: x[0], reverse=True)
 
         picked = []
-        for val, st in valid_bins:
+        for _, st in valid_bins:
             if all(abs(st - p) >= 120.0 for p in picked):
                 picked.append(max(0.0, st - 4.0))
                 if len(picked) >= max_slices:
@@ -623,7 +800,7 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     dur = meta["duration"]
     live_st = meta["live_status"]
     heatmap = meta.get("heatmap", [])
-    print(f"🎬 [YouTube Slicer] Video={vid_id} | Title='{meta['title'][:45]}' | Dur={dur:.0f}s | Status={live_st or 'vod'} | HeatmapBins={len(heatmap)}")
+    print(f"🎬 [YouTube Slicer] Video={vid_id} | Title='{meta['title'][:45]}' | Dur={dur:.0f}s | Status={live_st or 'vod'}")
 
     profiles = []
     if HAS_PROXYCHAINS:
@@ -633,13 +810,12 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     profiles.append(("direct+tv_mweb", False, ["--extractor-args", "youtube:player_client=tv,mweb,web_safari"]))
 
     if live_st == "is_live":
-        # تفضيل البثوث المسجلة (VODs) لأنها تحتوي على خريطة المشاهدة وجودة مستقرة
-        print("   ⏭️ Skipping active live stream to prioritize recorded VODs with replay heatmaps.")
+        print("   ⏭️ Skipping active live stream to prioritize recorded VODs.")
         return []
 
     start_points = select_viral_start_points(dur, heatmap, max_slices=max_slices)
-
     harvested = []
+
     for idx, st in enumerate(start_points[:max_slices], start=1):
         st_i = int(max(0, st))
         end_i = int(st_i + 58)
@@ -684,6 +860,81 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     return harvested
 
 
+def download_universal_video_fallback(url, dl_dir, idx_tag=0):
+    """محرك شامل لأي رابط فيديو خارجي آخر (Frame.io, Vimeo, Streamable, Loom, Twitch, direct .mp4)"""
+    clean_u = clean_and_normalize_url(url)
+    print(f"🌐 [Universal Video Harvester] Trying URL: {clean_u[:80]}...")
+    out_base = os.path.join(dl_dir, f"univ_{idx_tag}")
+
+    # 1. محاولة التحميل المباشر إذا كان رابط ملف فيديو مباشر
+    if any(clean_u.lower().split("?")[0].endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".webm")):
+        out_mp4 = f"{out_base}.mp4"
+        try:
+            r = requests.get(clean_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=45)
+            if r.status_code == 200:
+                with open(out_mp4, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=524288):
+                        if chunk:
+                            f.write(chunk)
+                if get_duration(out_mp4) >= 8.0 and not has_burned_in_center_subtitles(out_mp4):
+                    print(f"   ✅ Downloaded direct video ({get_duration(out_mp4):.1f}s)")
+                    return out_mp4
+        except Exception:
+            pass
+
+    # 2. محاولة الاستخراج عبر yt-dlp (يدعم أكثر من 1000 موقع)
+    for use_warp in ([False, True] if HAS_PROXYCHAINS else [False]):
+        cmd = _wrap_net_cmd(
+            [
+                "yt-dlp", "--no-playlist", "--no-check-certificates",
+                "-f", "b[height<=720][ext=mp4]/b[height<=720]/b",
+                "--merge-output-format", "mp4",
+                "-o", f"{out_base}.%(ext)s",
+                clean_u,
+            ],
+            use_warp=use_warp,
+        )
+        run_cmd(cmd, timeout=90)
+        dl_f = _find_downloaded_file(out_base)
+        if dl_f and not has_burned_in_center_subtitles(dl_f) and not is_black_screen_cta_overlay(dl_f):
+            print(f"   ✅ Extracted video via Universal Harvester ({get_duration(dl_f):.1f}s)")
+            return dl_f
+
+    return None
+
+
+def extract_platform_specific_mentions(full_text, ai_platform_mentions):
+    """يستخرج توزيع المنشن المخصص لكل منصة (مثل @kitsch لـ TikTok و @mykitsch لـ Instagram/YouTube)"""
+    plat_map = {"tiktok": [], "instagram": [], "youtube": []}
+
+    if isinstance(ai_platform_mentions, dict):
+        for p_key in ("tiktok", "instagram", "youtube"):
+            vals = ai_platform_mentions.get(p_key, [])
+            if isinstance(vals, list):
+                for v in vals:
+                    if isinstance(v, str) and v.startswith("@") and v not in plat_map[p_key]:
+                        plat_map[p_key].append(v)
+
+    for line in full_text.splitlines():
+        low_l = line.lower()
+        handles_in_line = re.findall(r"@[a-zA-Z0-9_.-]{2,30}", line)
+        if not handles_in_line:
+            continue
+        mentions_tiktok = "tiktok" in low_l or "tik tok" in low_l
+        mentions_ig = "instagram" in low_l or "reels" in low_l or "insta" in low_l
+        mentions_yt = "youtube" in low_l or "shorts" in low_l
+        if mentions_tiktok or mentions_ig or mentions_yt:
+            for h in handles_in_line:
+                if mentions_tiktok and h not in plat_map["tiktok"]:
+                    plat_map["tiktok"].append(h)
+                if mentions_ig and h not in plat_map["instagram"]:
+                    plat_map["instagram"].append(h)
+                if mentions_yt and h not in plat_map["youtube"]:
+                    plat_map["youtube"].append(h)
+
+    return plat_map
+
+
 def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit_platforms, all_user_urls):
     ai_res = ai_brain.analyze_brief_stage2(campaign_name, full_text, all_user_urls) or {}
     low = f"{campaign_name} {full_text}".lower()
@@ -698,7 +949,6 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     if "must be in english" in low or "english captions" in low or "subtitles must be in english" in low:
         language = "en"
 
-    # تحديد وضع الألعاب/البثوث بدقة حتمية لعدم الخلط مع البودكاست
     strong_gaming_signals = [
         "gta", "gta 6", "gta vi", "gameplay", "fortnite", "minecraft", "valorant",
         "gaming", "marathon", "streamer", "vods", "streams", "npc", "/live", "/streams",
@@ -730,14 +980,20 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     except Exception:
         pass
 
-    mentions = list(
+    plat_mentions = extract_platform_specific_mentions(full_text, ai_res.get("platform_mentions", {}))
+    all_mentions = list(
         dict.fromkeys(
-            [m for m in ai_res.get("required_mentions", []) if isinstance(m, str) and m.startswith("@")]
-            + re.findall(r"@[a-zA-Z0-9_.-]{3,30}", full_text)
+            plat_mentions["tiktok"]
+            + plat_mentions["instagram"]
+            + plat_mentions["youtube"]
+            + [m for m in ai_res.get("required_mentions", []) if isinstance(m, str) and m.startswith("@")]
+            + re.findall(r"@[a-zA-Z0-9_.-]{2,30}", full_text)
         )
     )
-    # إزالة handle القناة لو كان موجوداً فقط داخل رابط youtube.com/@...
-    mentions = [m for m in mentions if f"youtube.com/{m}".lower() not in urls_low]
+    all_mentions = [m for m in all_mentions if f"youtube.com/{m}".lower() not in urls_low]
+    for p_k in ("tiktok", "instagram", "youtube"):
+        if not plat_mentions[p_k]:
+            plat_mentions[p_k] = all_mentions[:4]
 
     hashtags = list(
         dict.fromkeys(
@@ -746,13 +1002,17 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         )
     )
     if not hashtags:
-        hashtags = ["#gaming", "#clips", "#viral", "#shorts"] if content_mode == "gaming_visual" else ["#podcast", "#clips", "#viral", "#shorts"]
+        hashtags = ["#gaming", "#clips", "#viral", "#shorts"] if content_mode == "gaming_visual" else ["#clips", "#viral", "#fyp", "#shorts"]
 
     no_branding = any(k in low for k in ("no added watermarks", "third-party branding", "no watermark"))
+    must_edit_cut = bool(ai_res.get("must_edit_cut", False)) or any(k in low for k in ("no raw clips", "must be edited", "edited + cut", "edited and cut"))
     require_creator_focus = content_mode == "gaming_visual" or any(k in low for k in ("main focus", "must appear", "streamer"))
-    # في مقاطع الألعاب/البثوث أو عند منع الإضافات: لا نضع بطاقة بيضاء فوق وجه الستريمر
     allow_hook = False if (content_mode == "gaming_visual" or no_branding) else bool(ai_res.get("allow_top_hook_overlay", True))
     constraints = str(ai_res.get("owner_constraints", "")).strip()
+
+    prod_kws = [str(k).lower().strip() for k in ai_res.get("product_keywords", []) if isinstance(k, str) and len(k.strip()) >= 3]
+    if "kitsch" in low and "kitsch" not in prod_kws:
+        prod_kws.append("kitsch")
 
     ai_source_urls = [clean_and_normalize_url(u) for u in ai_res.get("source_video_urls", []) if isinstance(u, str) and is_real_asset_url(u)]
     ai_doc_urls = [clean_and_normalize_url(u) for u in ai_res.get("rule_doc_urls", []) if isinstance(u, str)]
@@ -760,17 +1020,20 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
 
     print(
         f"🧠 [Stage 2 Blueprint] Mode={content_mode} | Lang={language.upper()} | "
-        f"SplitFocus={require_creator_focus} | TopCard={allow_hook} | Platforms={final_platforms}"
+        f"MustCut={must_edit_cut} | PlatformMentions={plat_mentions}"
     )
 
     return {
         "language": language,
         "content_mode": content_mode,
         "require_creator_focus": require_creator_focus,
+        "must_edit_cut": must_edit_cut,
+        "product_keywords": prod_kws,
         "target_platforms": final_platforms,
         "min_duration_sec": min_dur,
         "max_duration_sec": max_dur,
-        "required_mentions": mentions[:5],
+        "platform_mentions": plat_mentions,
+        "required_mentions": all_mentions[:5],
         "required_hashtags": hashtags[:8],
         "no_third_party_branding": no_branding,
         "allow_top_hook_overlay": allow_hook,
@@ -794,7 +1057,7 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
             "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", dest_path,
         ],
-        timeout=75,
+        timeout=85,
     )
     return get_duration(dest_path) >= 8.0
 
@@ -804,51 +1067,82 @@ def harvest_single_brief(b_meta):
     print(f"\n🎯 [Stage 2] Processing '{c_name}' ({b_meta['payout_rate']})")
 
     all_docs = [b_meta["user_pasted_content"]]
-    rules = build_rules_schema_with_ai(
-        b_meta["user_pasted_content"],
-        c_name,
-        b_meta["creator_brand"],
-        b_meta["allowed_platforms"],
-        b_meta["all_user_urls"],
-    )
+    initial_urls = list(b_meta["asset_urls"])
 
-    ignore_set = set(rules["ai_ignore_urls"])
-    work_urls = list(dict.fromkeys(rules["ai_doc_urls"] + rules["ai_source_urls"] + b_meta["asset_urls"]))
-    work_urls = [u for u in work_urls if u not in ignore_set and is_real_asset_url(u)]
-
-    extra_urls = []
-    for u in list(work_urls):
+    # 1. قراءة روابط المستندات أولاً (Google Docs, Google Sheets, Notion) لاستخراج القواعد والروابط المخفية بداخلها
+    expanded_urls = list(initial_urls)
+    visited_docs = set()
+    idx_d = 0
+    while idx_d < len(expanded_urls) and idx_d < 20:
+        u = expanded_urls[idx_d]
+        idx_d += 1
+        if u in visited_docs:
+            continue
         ul = u.lower()
         if "docs.google.com/document" in ul:
+            visited_docs.add(u)
             txt = fetch_google_doc_text(u)
             if txt:
                 all_docs.append(txt)
-                extra_urls.extend([cu for cu in extract_all_clean_urls(txt) if is_real_asset_url(cu)])
+                for cu in extract_all_clean_urls(txt):
+                    if is_real_asset_url(cu) and cu not in expanded_urls:
+                        expanded_urls.append(cu)
         elif "docs.google.com/spreadsheets" in ul:
+            visited_docs.add(u)
             sh = fetch_google_sheet_text(u)
             if sh:
                 all_docs.append(sh[:4000])
-                extra_urls.extend([cu for cu in extract_all_clean_urls(sh) if is_real_asset_url(cu)])
-    work_urls = list(dict.fromkeys(work_urls + extra_urls))
+                for cu in extract_all_clean_urls(sh):
+                    if is_real_asset_url(cu) and cu not in expanded_urls:
+                        expanded_urls.append(cu)
+        elif "notion.site" in ul or "notion.so" in ul:
+            visited_docs.add(u)
+            nt_txt, nt_links = fetch_notion_page_text_and_links(u)
+            if nt_txt:
+                all_docs.append(nt_txt[:4500])
+            for cu in nt_links:
+                if cu not in expanded_urls:
+                    expanded_urls.append(cu)
+
+    combined_rules_text = "\n\n".join(all_docs)
+    rules = build_rules_schema_with_ai(
+        combined_rules_text,
+        c_name,
+        b_meta["creator_brand"],
+        b_meta["allowed_platforms"],
+        expanded_urls,
+    )
+
+    ignore_set = set(rules["ai_ignore_urls"])
+    work_urls = [u for u in list(dict.fromkeys(rules["ai_source_urls"] + expanded_urls)) if u not in ignore_set and u not in visited_docs and is_real_asset_url(u)]
 
     real_raw_videos = []
     cta_overlays = []
     yt_video_queue = []
+    other_video_urls = []
 
-    for u in list(work_urls):
-        ul = u.lower()
-        if "drive.google.com" in ul and ("/folders/" in ul or "drive/u/" in ul):
-            rv, ov, tx, du = harvest_gdrive_folder(u, TEMP_DL)
-            real_raw_videos.extend(rv)
-            cta_overlays.extend(ov)
-            all_docs.extend(tx)
-            work_urls.extend([cu for cu in du if cu not in work_urls])
-
+    # 2. معالجة روابط Dropbox و Google Drive و YouTube وأي منصة فيديو أخرى
     for u in list(work_urls):
         if len(real_raw_videos) >= 3:
             break
         ul = u.lower()
-        if "drive.google.com/file/d/" in ul or "drive.google.com/open?id=" in ul:
+        if "dropbox.com" in ul:
+            rv, ov, tx, du = harvest_dropbox_url(u, TEMP_DL)
+            real_raw_videos.extend(rv)
+            cta_overlays.extend(ov)
+            all_docs.extend(tx)
+            for extra_u in du:
+                if extra_u not in work_urls and is_real_asset_url(extra_u):
+                    work_urls.append(extra_u)
+        elif "drive.google.com" in ul and ("/folders/" in ul or "drive/u/" in ul):
+            rv, ov, tx, du = harvest_gdrive_folder(u, TEMP_DL)
+            real_raw_videos.extend(rv)
+            cta_overlays.extend(ov)
+            all_docs.extend(tx)
+            for extra_u in du:
+                if extra_u not in work_urls and is_real_asset_url(extra_u):
+                    work_urls.append(extra_u)
+        elif "drive.google.com/file/d/" in ul or "drive.google.com/open?id=" in ul:
             m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", u)
             if m_fid:
                 pv = download_gdrive_file(m_fid.group(1), f"drive_file_{len(real_raw_videos)}.mp4", TEMP_DL)
@@ -861,7 +1155,10 @@ def harvest_single_brief(b_meta):
             yt_video_queue.extend(resolve_youtube_channel_to_videos(u))
         elif "youtube.com/watch?v=" in ul or "youtu.be/" in ul:
             yt_video_queue.append(u)
+        else:
+            other_video_urls.append(u)
 
+    # 3. معالجة روابط YouTube المجمعة
     for yt_u in list(dict.fromkeys(yt_video_queue)):
         if len(real_raw_videos) >= 3:
             break
@@ -869,9 +1166,17 @@ def harvest_single_brief(b_meta):
         clips = download_youtube_smart_slices(yt_u, TEMP_DL, max_slices=needed)
         real_raw_videos.extend(clips)
 
+    # 4. معالجة أي روابط منصات فيديو أخرى (Frame.io, Vimeo, Streamable, direct .mp4...)
+    for idx_o, oth_u in enumerate(list(dict.fromkeys(other_video_urls))):
+        if len(real_raw_videos) >= 3:
+            break
+        uv = download_universal_video_fallback(oth_u, TEMP_DL, idx_tag=idx_o)
+        if uv:
+            real_raw_videos.append(uv)
+
     if not real_raw_videos:
         if cta_overlays:
-            print("❌ [Banner-Only Warning] Drive folder contains ONLY black-screen CTA overlay banners and NO raw footage.")
+            print("❌ [Banner-Only Warning] Source folder contains ONLY black-screen CTA overlay banners and NO raw footage.")
         else:
             print("❌ [Harvest Failed] Could not download any clean raw video clips from the provided links.")
         return False
@@ -909,7 +1214,7 @@ def harvest_single_brief(b_meta):
         "pool_videos": saved_files,
         "cta_overlay": saved_overlay,
         "rules_schema": rules,
-        "full_instructions": "\n\n".join(all_docs)[:12000],
+        "full_instructions": "\n\n".join(all_docs)[:14000],
     }
     with open(os.path.join(POOL_DIR, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
@@ -919,7 +1224,7 @@ def harvest_single_brief(b_meta):
 
 
 def main():
-    print(f"🚀 [Stage 2] Smart AI Harvester (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 2] Universal AI Harvester (Brain: {ai_brain.get_active_ollama_model()})...")
     briefs = select_target_briefs()
     if not briefs:
         if os.environ.get("TARGET_BRIEF_FILE"):

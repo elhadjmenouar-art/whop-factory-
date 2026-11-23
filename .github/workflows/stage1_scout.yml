@@ -27,7 +27,7 @@ jobs:
             curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 1
           done
-          for m in qwen2.5:3b qwen2.5:1.5b; do
+          for m in qwen2.5:1.5b qwen2.5:3b; do
             if ollama pull "$m"; then
               echo "OLLAMA_MODEL=$m" >> "$GITHUB_ENV"
               break

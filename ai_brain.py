@@ -80,11 +80,11 @@ def ask_ollama_json(instruction, payload_text, timeout_sec=75):
         "model": model_name,
         "messages": [
             {"role": "system", "content": SYSTEM_ROLE},
-            {"role": "user", "content": f"{instruction}\n\nINPUT:\n{payload_text[:3600]}"},
+            {"role": "user", "content": f"{instruction}\n\nINPUT:\n{payload_text[:3800]}"},
         ],
         "stream": False,
         "format": "json",
-        "options": {"temperature": 0.15, "num_ctx": 2560, "num_predict": 320},
+        "options": {"temperature": 0.15, "num_ctx": 2560, "num_predict": 380},
     }
     try:
         r = requests.post(f"{OLLAMA_HOST}/api/chat", json=body, timeout=timeout_sec)
@@ -132,7 +132,7 @@ Return JSON ONLY matching this example format:
   "rejection_reason": "",
   "niche": "gaming",
   "quality_score": 8,
-  "short_summary": "Active GTA 6 creator marathon clipping campaign with strong payout."
+  "short_summary": "Active creator clipping campaign with strong payout."
 }
 """.strip()
     data = f"Title: {title}\nRPM: ${rpm_usd:.2f}/1K\nBudget Left: {remaining_label}\nText:\n{page_text[:1800]}"
@@ -179,36 +179,45 @@ Return JSON ONLY matching this example format:
 
 def analyze_brief_stage2(campaign_name, full_text, discovered_urls):
     instruction = """
-Analyze this campaign brief and classify EVERY URL.
-- source_video_urls: Real footage sources (YouTube channels/live/streams/videos, Google Drive folders/files, Dropbox, .mp4).
-- rule_doc_urls: Google Docs or Sheets links.
-- example_urls: Example clips (TikTok, Reels, Shorts).
+Analyze this campaign brief and classify EVERY URL and instruction accurately.
+URL Classification:
+- source_video_urls: Real footage sources (Dropbox folders/files, Google Drive folders/files, YouTube channels/live/streams/videos, Frame.io, Vimeo, Streamable, .mp4/.mov).
+- rule_doc_urls: Google Docs, Google Sheets, or Notion pages (notion.site, notion.so) containing guidelines or links.
+- example_urls: Links meant only as style examples (TikTok, Reels, Shorts example clips).
 - ignore_urls: Community/platform links (t.me, discord, whop, contentrewards).
-- content_mode: MUST be "gaming_visual" for gaming/streams/VODs/marathons/GTA/Fortnite, OR "podcast_speech" for podcasts/interviews.
-- allow_top_hook_overlay: false for gaming streams or if rules forbid extra branding/watermarks; true for clean podcasts.
 
-Return JSON ONLY matching this example format:
+Platform & Editing Rules:
+- content_mode: "gaming_visual" for gaming/streams/VODs/marathons/GTA/Fortnite, OR "podcast_speech" for podcasts/interviews/lifestyle/brand clips.
+- platform_mentions: Map @handles per platform if rules specify different handles (e.g., {"tiktok": ["@kitsch"], "instagram": ["@mykitsch"], "youtube": ["@mykitsch"]}).
+- must_edit_cut: true if rules say "no raw clips", "must be edited", or "cut".
+- product_keywords: brand/product names that should appear or be highlighted (e.g., ["kitsch"]).
+- allow_top_hook_overlay: false for gaming streams or if rules forbid extra branding/watermarks; true otherwise.
+
+Return JSON ONLY:
 {
   "language": "en",
-  "content_mode": "gaming_visual",
+  "content_mode": "podcast_speech",
   "target_platforms": ["tiktok", "instagram", "youtube"],
   "min_duration_sec": 18,
   "max_duration_sec": 35,
-  "source_video_urls": ["https://www.youtube.com/@creator/live"],
+  "source_video_urls": [],
   "rule_doc_urls": [],
   "example_urls": [],
   "ignore_urls": [],
+  "platform_mentions": {"tiktok": [], "instagram": [], "youtube": []},
   "required_mentions": [],
-  "required_hashtags": ["#CreatorTag"],
-  "allow_top_hook_overlay": false,
-  "owner_constraints": "Creator must remain visible; no third-party branding; English subtitles.",
-  "topic_keywords": ["gta", "marathon", "stream"]
+  "required_hashtags": [],
+  "must_edit_cut": true,
+  "product_keywords": [],
+  "allow_top_hook_overlay": true,
+  "owner_constraints": "Summarize all owner constraints clearly.",
+  "topic_keywords": []
 }
 """.strip()
     payload = (
         f"Campaign: {campaign_name}\n"
         f"Discovered URLs: {json.dumps(discovered_urls)}\n\n"
-        f"Brief & Instructions:\n{full_text[:2800]}"
+        f"Brief & Instructions:\n{full_text[:3000]}"
     )
     return ask_ollama_json(instruction, payload, timeout_sec=75)
 
@@ -219,20 +228,25 @@ def generate_packaging_stage3(manifest, transcript_text, active_mode):
     rules = manifest.get("rules_schema", {})
     lang = rules.get("language", "en")
     lang_name = "French" if lang == "fr" else "English"
-    mentions_str = " ".join(rules.get("required_mentions", []))
+    plat_mentions = rules.get("platform_mentions", {})
+    tt_m = " ".join(plat_mentions.get("tiktok") or rules.get("required_mentions", []))
+    ig_m = " ".join(plat_mentions.get("instagram") or rules.get("required_mentions", []))
+    yt_m = " ".join(plat_mentions.get("youtube") or rules.get("required_mentions", []))
     hashtags_str = " ".join(rules.get("required_hashtags", []))
     constraints = rules.get("owner_constraints", "")
 
     ex_hook = "IL NE S'ATTENDAIT PAS À ÇA" if lang == "fr" else "HE DID NOT EXPECT THIS"
-    ex_title = f"{creator} n'en croit pas ses yeux #shorts" if lang == "fr" else f"{creator} could not believe what just happened #shorts"
-    ex_q = "Vous auriez réagi comment à sa place ?" if lang == "fr" else "How would you have reacted to this moment?"
+    ex_title = f"{creator} — un moment fort #shorts" if lang == "fr" else f"{creator} — best moment #shorts"
+    ex_q = "Vous en pensez quoi en commentaire ?" if lang == "fr" else "What do you think about this? Drop a comment!"
 
     instruction = f"""
 Write real, natural social media copy in {lang_name} for this clip from '{c_name}' by '{creator}'.
 Mode: {active_mode}.
-Mandatory Mentions: {mentions_str or 'none'}
+TikTok Mentions: {tt_m or 'none'}
+Instagram Mentions: {ig_m or 'none'}
+YouTube Mentions: {yt_m or 'none'}
 Mandatory Hashtags: {hashtags_str or 'none'}
-Owner Rules: {constraints or 'Accurately reflect the clip; no false claims.'}
+STRICT OWNER CONSTRAINTS (OBEY 100%): {constraints or 'Accurately reflect the clip; portray the creator positively; no false claims.'}
 
 CRITICAL: Write ACTUAL catchy copy based on the transcript below. Never output instructions or placeholders.
 
@@ -241,14 +255,14 @@ Return JSON ONLY (values below are style examples only — replace with real cop
   "hook_headline": "{ex_hook}",
   "pinned_comment_bait": "{ex_q}",
   "youtube_title": "{ex_title}",
-  "tiktok_caption": "{ex_title} {mentions_str} {hashtags_str} #fyp",
-  "instagram_caption": "{ex_title} {mentions_str} {hashtags_str} #reels",
-  "youtube_description": "{ex_title} {mentions_str} {hashtags_str} #shorts"
+  "tiktok_caption": "{ex_title} {tt_m} {hashtags_str} #fyp",
+  "instagram_caption": "{ex_title} {ig_m} {hashtags_str} #reels",
+  "youtube_description": "{ex_title} {yt_m} {hashtags_str} #shorts"
 }}
 """.strip()
     payload = (
-        f"Owner Rules:\n{manifest.get('full_instructions', '')[:900]}\n\n"
-        f"Actual Clip Transcript:\n{transcript_text[:1200] or '(Fast action gaming clip with live streamer reaction)'}"
+        f"Owner Rules:\n{manifest.get('full_instructions', '')[:1000]}\n\n"
+        f"Actual Clip Transcript:\n{transcript_text[:1200] or '(High-energy creator & brand highlight clip)'}"
     )
     res = ask_ollama_json(instruction, payload, timeout_sec=75)
     if res and is_meta_placeholder(res.get("hook_headline", "")):

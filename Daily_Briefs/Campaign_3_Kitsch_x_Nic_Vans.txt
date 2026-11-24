@@ -1,0 +1,11 @@
+CAMPAIGN_NAME: Kitsch x Nic Vans
+CREATOR_BRAND: Kitsch
+STATUS: ACTIVE
+NICHE: gaming
+PAYOUT_RATE: $1.50 / 1K Views
+REMAINING_BUDGET: $37,263 left / $40,000 (93% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/2f4e4a26-0643-449f-80da-db22d0755d21
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

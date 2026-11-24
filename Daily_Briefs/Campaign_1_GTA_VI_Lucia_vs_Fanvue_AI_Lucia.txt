@@ -3,9 +3,9 @@ CREATOR_BRAND: GTA VI Lucia vs Fanvue AI Lucia
 STATUS: ACTIVE
 NICHE: gaming
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $4,963 left / $5,000 (99% remaining)
+REMAINING_BUDGET: $4,993 left / $5,000 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram
-AI_SCOUT_NOTE: Active GTA 6 creator marathon clipping campaign with strong payout and AI content promotion.
+AI_SCOUT_NOTE: Promotes alcohol/vaping, not ethically safe for a short-form video campaign.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/749b47da-47bb-4122-8bb3-1b4a60d8f0d5
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

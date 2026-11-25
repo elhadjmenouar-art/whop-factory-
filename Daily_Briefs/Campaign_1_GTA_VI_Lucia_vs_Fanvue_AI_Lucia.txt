@@ -1,0 +1,11 @@
+CAMPAIGN_NAME: GTA VI Lucia vs Fanvue AI Lucia
+CREATOR_BRAND: GTA VI Lucia vs Fanvue AI Lucia
+STATUS: ACTIVE
+NICHE: gaming
+PAYOUT_RATE: $1.50 / 1K Views
+REMAINING_BUDGET: $12,562 left / $12,600 (100% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/749b47da-47bb-4122-8bb3-1b4a60d8f0d5
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

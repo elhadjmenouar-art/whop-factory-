@@ -3,7 +3,7 @@ CREATOR_BRAND: $5,000 Lauren Hamden GTA 6 Clipping
 STATUS: ACTIVE
 NICHE: gaming
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $4,182 left / $5,000 (84% remaining)
+REMAINING_BUDGET: $4,175 left / $5,000 (84% remaining)
 ALLOWED_PLATFORMS: instagram
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/dd617572-f0f7-4754-8df5-4c0deb81763a

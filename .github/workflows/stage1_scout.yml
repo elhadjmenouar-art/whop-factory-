@@ -11,13 +11,25 @@ permissions:
 jobs:
   scout_active_campaigns:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       PYTHONUNBUFFERED: "1"
+      DEBIAN_FRONTEND: "noninteractive"
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+
+      - name: Cache Scout Stack & Ollama Models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/ms-playwright
+            ~/.ollama/models
+          key: stage1-scout-stack-v1-${{ runner.os }}
+          restore-keys: |
+            stage1-scout-stack-v1-
 
       - name: Start Fast Local Ollama Brain (Qwen 2.5 1.5B)
         run: |

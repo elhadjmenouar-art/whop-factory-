@@ -1,52 +1,46 @@
 {
-  "campaign_name": "Kitsch x Nic Vans",
-  "creator_brand": "Kitsch",
-  "payout_rate": "$1.50 / 1K Views",
-  "payout_numeric": 1.5,
+  "campaign_name": "$20,000+ Social Media Justice Clipping Campaign",
+  "creator_brand": "$20,000+ Social Media Justice Clipp",
+  "payout_rate": "$3.00 / 1K Views",
+  "payout_numeric": 3.0,
   "allowed_platforms": [
     "tiktok",
-    "instagram",
     "youtube"
   ],
   "pool_videos": [
-    "source_clip_01.mp4"
+    "source_clip_01.mp4",
+    "source_clip_02.mp4",
+    "source_clip_03.mp4"
   ],
   "cta_overlay": "",
   "rules_schema": {
     "language": "en",
     "content_mode": "podcast_speech",
     "require_creator_focus": false,
-    "must_edit_cut": true,
-    "product_keywords": [
-      "kitsch"
-    ],
+    "must_edit_cut": false,
+    "product_keywords": [],
     "target_platforms": [
       "tiktok",
-      "instagram",
       "youtube"
     ],
     "min_duration_sec": 20.0,
     "max_duration_sec": 35.0,
     "platform_mentions": {
       "tiktok": [
-        "@kitsch"
+        "@dominatingmotivation2"
       ],
       "instagram": [
-        "@mykitsch"
+        "@dominatingmotivation2"
       ],
       "youtube": [
-        "@mykitsch"
+        "@dominatingmotivation2"
       ]
     },
     "required_mentions": [
-      "@kitsch",
-      "@mykitsch"
+      "@dominatingmotivation2"
     ],
     "required_hashtags": [
-      "#clips",
-      "#viral",
-      "#fyp",
-      "#shorts"
+      "#SocialMediaJustice"
     ],
     "no_third_party_branding": false,
     "allow_top_hook_overlay": true,
@@ -56,5 +50,5 @@
     "ai_doc_urls": [],
     "ai_ignore_urls": []
   },
-  "full_instructions": "https://docs.google.com/document/d/115eJPoUVmSA6Tnc_Mfrksnp4ee6-eWz0hxpaCs4bcBY/edit?usp=drivesdk \n\nhttps://www.dropbox.com/scl/fo/cc9cai8o70khdf1xqdfn3/AJHRaBZzak80kGN6GMEa7lM?rlkey=cnxwywtw8jnp3becd6joslgng&st=za6lz3h7&e=1&dl=0\n\nConsignes:\nCaption must mention @mykitsch on Instagram and YouTube\n\nCaption must mention @kitsch on TikTok\n\n40%+ T1 AUDIENCE (US,UK,CA,AUS)\n\nNO RAW CLIPS, MUST BE EDITED + CUT\n\nKITSCH MUST HAVE PRODUCT PLACEMENT\n\nPAINT NIC IN A GOOD LIGHT ALWAYS\n\n﻿CLIPFARM x KITSCH x NIC VANS CAMPAIGN BRIEF\r\n\t\r\n\r\nKitsch makes hair care and hair gifts. Nic from Love Island USA dresses as Santa. He gives Kitsch gifts to his mom and sister.\r\nCPM\r\n$1.50 / 1K\r\n\tMAX PER CLIP\r\n$350\r\n\tMIN PAYOUT\r\n$1.50\r\n\t\r\n\r\n⚠ SPECIAL RULE: NO RAW REPOSTS\r\nThe footage is short and uncut.\r\nYou must edit it. Cut the best parts and tell a story, add unique hooks.\r\nRaw footage with no edits = rejected.\r\n\t\r\n\r\nREAD THIS FIRST — DON'T SKIP\r\nKitsch must be in EVERY clip.\r\nShow the Kitsch gift or product on screen.\r\nMake Nic look good. Sweet, fun, and kind.\r\nNo Kitsch in the clip = no pay.\r\n\t\r\n\r\nQUICK FACTS\r\nClient\r\n\tKitsch x Nic Vans (Love Island USA)\r\n\tPage Type\r\n\tAny\r\n\tContent\r\n\tNic dressed as Santa. He gives Kitsch hair gifts to his mom and sister.\r\n\tPlatforms\r\n\tTikTok, Instagram Reels, YouTube Shorts\r\n\tTagging\r\n\tInstagram and YouTube: @mykitsch \r\nTikTok: @kitsch \r\n\tCaption\r\n\tYour own words. Name Kitsch in some captions.\r\n\tAudience\r\n\t40%+ Tier 1 Audience (US, UK, Canada, Australia)\r\n\t\r\n\r\n✔ THE GOAL\r\nNic is \"Saint Nic\" this year.\r\nHe plays Santa for the women in his life.\r\nFans love Nic with his mom and sister. Show that.\r\nMake it sweet and funny. Show Kitsch every time.\r\n\t\r\n\r\n❌ NOT THE POINT — THESE GET REJECTED\r\n* Raw footage with no edits.\r\n* A clip with no Kitsch product.\r\n* Making fun of Nic. Love Island drama.\r\n\tWHAT TO DO\r\nIt is easy. Just follow these steps.\r\n1. Get our clips from the folder below.\r\n2. Make a short video using ONLY the provided footage.\r\n3. Add what is REQUIRED and post.\r\n4. Submit your video on Whop.\r\n5. When your stats load, open a ticket in Whop or Discord for approval.\r\nNot sure how to submit? See the \"How To Submit Clips\" section.\r\nHOOK IDEAS\r\nUse these ideas. Or make your own.\r\n* \"No Way Nic From Love Island Is Handing Out Hair Gifts Dressed As Santa\"\r\n* \"Saint Nic Is Coming To Town 🎅\"\r\n* \"Who Is Nic's Last Gift For? 👀\"\r\n\r\n\r\nHOW TO TELL THE STORY\r\n1. Hook first. Grab them in 1–2 seconds.\r\n2. Show Nic as Santa.\r\n3. Show the gift. Kitsch must be clear on screen.\r\n4. End strong. A funny, sweet, or mystery moment.\r\nWHERE TO GET THE CLIPS\r\nFootage folder: DROPBOX LINK\r\nKitsch products to show:\r\n* Advent Calendar\r\n* Curl Cream\r\n* Set & Flow Headband (grey)\r\n* Sweet & Silky Hair Set\r\n* Holiday gift sets, scrunchies, and more\r\n\r\n\r\n⚠ Use ONLY clips from our folder.\r\nClips from anywhere else = rejected.\r\n\tRECOMMENDED FOOTAGE\r\nThese are the best moments. Build your clip around one.\r\nWHAT\r\n\tWHAT IT LOOKS LIKE\r\n\tSister's Gift Reveal\r\n\tHis sister opens Kitsch best sellers and holiday sets.\r\n\tThe Big Drop for Mom\r\n\tMom gets a huge pile of Kitsch gifts. Very extra.\r\n\tThe \"Saint Nic Tax\"\r\n\tNic takes the Curl Cream from his sister's gift. Funny.\r\n\tThe Cliffhanger\r\n\tThe last gift is for a \"special someone.\" Keep it a mystery.\r\n\tWHERE TO POST\r\n* TikTok\r\n* Instagram Reels\r\n* YouTube Shorts\r\nTAG THE CLIENT (REQUIRED)\r\nTikTok\r\n\t@kitsch\r\n\tYouTube Shorts\r\n\t@mykitsch\r\n\tInstagram Reels\r\n\t@mykitsch\r\n\tYOUR CAPTION (REQUIRED)\r\nWrite your own relevant to clip / recap.\r\nKeep it short and clear. English ONLY.\r\nName Kitsch in some captions. Not every one. Keep it fun, not salesy.\r\n\r\n\r\nCAPTION IDEAS — make them your own\r\n* Nic from Love Island played Santa for his mom 🎅\r\n* Saint Nic said his sister made the nice list 🎁\r\n* He really stole the Kitsch Curl Cream 😭\r\n* Mom got the BIG Kitsch drop this year\r\n* Who is the last gift for? 👀\r\n* Saint Nic brought Kitsch for the whole family\r\n\tYOUR AUDIENCE (REQUIRED)\r\nAt least 40% of your views must come from:\r\nUS, UK, Canada, Australia\r\n\tHOW TO SUBMIT (REQUIRED)\r\n1. Post your video.\r\n2. Copy the post link.\r\n3. Submit it on Whop.\r\n4. Submit your video demographics when the clip hits min payout.\r\n5. Wait for approval. Then you get paid.\r\nTHE RULES\r\n✅ YOU MUST\r\n\t❌ YOU WILL NOT GET PAID IF\r\n\tPost to: TikTok, Instagram Reels, YouTube Shorts\r\n\tClips from outside the official link\r\n\tKeep your post up at least 30 days\r\n\tNSFW, violent, or off-topic videos\r\n\tLikes are visible (hidden likes = rejected)\r\n\tSpam (same clip, hook, and caption posted again)\r\n\tAt least 0.50% engagement (1,000 views = 5 likes / shares / comments)\r\n\tPaid ads, story boosting, or \"boost / promote\" tools — no fake views, no bots\r\n\t40%+ Tier 1 audience (US, UK, Canada, Australia)\r\n\tBait posting (random viral clips to farm views)\r\n\tSubmit video demographics\r\n\tStealing / reposting somebody else's content\r\n\tOne person = one edit. Crosspost it once to each platform. New posts need a new edit, caption, and on-screen text.\r\n\tRaw footage with no edits\r\n\tShow a Kitsch product in every clip\r\n\tNo Kitsch product in the clip\r\n\tEdit the footage. Cut parts together into a story.\r\n\tMean edits or making fun of Nic\r\n\tMake Nic look good\r\n\tNaming or guessing who the \"special someone\" is\r\n\t\r\n\r\n\tCommenting on or DMing Nic or Kitsch\r\n\t\r\n\r\nCLIPFARM · CAMPAIGN CLIPPING BRIEF · Questions? discord.gg/clipfarm"
+  "full_instructions": "https://www.youtube.com/watch?v=6uSskUaDL90\nhttps://socialmediajusticereview.com/\nhttps://reachclipping.com/SocialMediaJustice\nhttps://docs.google.com/document/d/1PoO9P1B0OgUREjqqGnKZQ_w2iXZtsf3miU3Ki5Vlr0c/edit?usp=drivesdk\n\nConsignes :\nCaption must include #SocialMediaJustice\n\nClip AJ's podcast or anything else. Content from AJ's Social Media Justice podcast is eligible, and so is any footage that clearly shows the impact of social media addiction on young people.\n\nAny creators residing in the US, we encourage you to fill out the form linked below so you also qualify.\n\nAny account niche is welcome. If you can reach people who struggle with social media addiction, you can clip.  \n\nExigences de contenu :\nAjouter le lien dans la bio\nhttps://socialmediajusticereview.com/\nCopier le lien\n\n﻿REACH CLIPPING · SOCIAL MEDIA JUSTICE\r\nExample footage\r\nYou can use ANY footage that shows the addiction social media has on a young audience.\r\nMovies, cartoons, TV shows, YouTube videos, memes, edits or your own footage all count. Everything below is just an example to get you started.\r\n\tMAIN SOURCE\r\nAJ’s Social Media Justice podcast\r\nYou can clip directly from AJ’s podcast. It’s available in two places:\r\nPodcast file (Google Drive)\r\nDownload or watch the full podcast.\r\ndrive.google.com/file/d/1tTq5MTsNm76ek5ftbi9QbNZkCd30NMcZ\r\n\tPodcast on YouTube\r\nyoutube.com/watch?v=6uSskUaDL90\r\n\tOTHER FOOTAGE YOU CAN USE\r\nExample YouTube videos\r\nVideos showing the impact of social media addiction on young people. Use them as footage or inspiration.\r\nExample video 1\r\nyoutube.com/watch?v=rooEBjZWpDc\r\n\tExample video 2\r\nyoutube.com/watch?v=4maJty0vQjI\r\n\tExample video 3\r\nyoutu.be/jgpE2EmuB4s\r\n\tExample video 4\r\nyoutu.be/EE1BqXpCPxk\r\n\tINSPIRATION\r\nExample of an edit you can make\r\nA short edit like this, built from any footage, is exactly what we’re looking for.\r\nExample edit (TikTok)\r\ntiktok.com/@dominatingmotivation2/video/7261091098259426606\r\n\tRemember: every clip must clearly show the impact of social media addiction on young people, and follow the campaign’s rules & requirements."
 }

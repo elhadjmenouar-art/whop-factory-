@@ -27,8 +27,15 @@ STRICT_BANNED_KEYWORDS = [
     "casino", "roulette", "gambling", "betting", "sportsbook", "poker", "blackjack",
     "slot machine", "slots", "stake.com", "roobet", "1xbet", "bet365", "parions",
     "pari sportif", "jeux d'argent", "porn", "porno", "xxx", "nsfw", "onlyfans",
-    "fanvue", "nudity", "nude", "naked", "strip", "sex", "erotic", "camgirl",
-    "escort", "dating app", "tinder", "bumble", "hookup", "rencontre coquine",
+    "only fans", "fanvue", "ai girl", "ai girlfriend", "creatorinseconds",
+    "nudity", "nude", "naked", "strip", "sex", "erotic", "camgirl", "escort",
+    "dating app", "tinder", "bumble", "hookup", "rencontre coquine",
+]
+
+STRICT_BANNED_CAMPAIGN_BRANDS = [
+    "fanvue", "onlyfans", "only fans", "creatorinseconds", "ai girlfriend",
+    "ai girl", "stake.com", "roobet", "1xbet", "bet365", "pornhub",
+    "stripchat", "chaturbate", "tinder", "bumble",
 ]
 
 CONTEXTUAL_FRENCH_CORRECTIONS = {
@@ -59,6 +66,12 @@ LEADING_CONTINUATION_WORDS = {
     "ET", "MAIS", "DONC", "OU", "ALORS",
 }
 
+LEADING_FRAGMENT_STARTERS = (
+    "the more ", "the less ", "the longer ", "the better ", "the worse ",
+    "so that ", "which is ", "which was ", "that's why ", "in order to ",
+    "plus tu ", "moins tu ", "c'est pour ça ",
+)
+
 PODCAST_SIGNAL_TERMS = (
     "podcast", "podcasts", "interview", "talk show", "episode", "guest",
     "discussion", "debate", "keynote", "speech", "ted talk", "documentary",
@@ -69,6 +82,17 @@ GAMING_SIGNAL_TERMS = (
     "gameplay", "twitch", "kick stream", "livestream", "fortnite", "minecraft",
     "valorant", "call of duty", "warzone", "roblox", "league of legends",
     "counter-strike", "cs2", "apex legends", "gta", "esports", "facecam",
+)
+
+T1_AUDIENCE_SIGNALS = (
+    "t1 audience", "tier 1", "tier-1", "us, uk", "us/uk", "usa, uk",
+    "united states", "us audience", "western audience", "40%+ t1",
+    "50%+ t1", "60%+ t1", "us creators", "north america",
+)
+
+BIO_LINK_SIGNALS = (
+    "link in bio", "link in your bio", "lien dans la bio",
+    "ajouter le lien dans la bio", "put the link in bio", "bio link",
 )
 
 
@@ -95,6 +119,48 @@ def is_content_ethically_clean(text):
         if re.search(r"\b" + re.escape(bad_w) + r"\b", low):
             return False, bad_w
     return True, ""
+
+
+def is_campaign_ethically_clean(manifest):
+    """يفحص اسم الحملة وتعليماتها ضد المنصات المحظورة صراحةً دون إنذار كاذب على شروط المنع العامة."""
+    blob = " ".join(
+        [
+            str(manifest.get("campaign_name") or ""),
+            str(manifest.get("creator_brand") or ""),
+            str(manifest.get("full_instructions") or ""),
+        ]
+    ).lower()
+    for bad_brand in STRICT_BANNED_CAMPAIGN_BRANDS:
+        if re.search(r"\b" + re.escape(bad_brand) + r"\b", blob):
+            return False, bad_brand
+    return True, ""
+
+
+def detect_campaign_alerts(manifest):
+    """يستخرج تنبيه نوع الجمهور (T1 أو عالمي) وتحذير رابط البايو لعرضهما بوضوح في Promo_Kit."""
+    rules_schema = manifest.get("rules_schema", {})
+    blob = " ".join(
+        [
+            str(manifest.get("campaign_name") or ""),
+            str(manifest.get("full_instructions") or ""),
+            str(rules_schema.get("owner_constraints") or ""),
+        ]
+    ).lower()
+
+    is_t1 = any(sig in blob for sig in T1_AUDIENCE_SIGNALS)
+    has_bio_req = any(sig in blob for sig in BIO_LINK_SIGNALS)
+
+    audience_note = (
+        "T1 REQUIRED (US/UK/CA/AUS) -> PRIORITIZE YOUTUBE SHORTS"
+        if is_t1
+        else "WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)"
+    )
+    bio_note = (
+        "WARNING: OWNER ASKS FOR LINK IN BIO"
+        if has_bio_req
+        else "NONE (NO BIO LINK REQUIRED)"
+    )
+    return audience_note, bio_note
 
 
 def run_cmd(cmd, check=False, timeout=240):
@@ -142,9 +208,7 @@ def get_video_dimensions(file_path):
 
 
 def resolve_effective_content_mode(manifest):
-    """
-    حماية ذكية تمنع معاملة حملات البودكاست والمقابلات كحملات ألعاب حتى لو ورد NICHE: gaming بالخطأ.
-    """
+    """حماية ذكية تمنع معاملة حملات البودكاست والمقابلات كحملات ألعاب حتى لو ورد NICHE: gaming بالخطأ."""
     rules_schema = manifest.get("rules_schema", {})
     raw_mode = rules_schema.get("content_mode", "podcast_speech")
     text = " ".join(
@@ -467,9 +531,9 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
 
 def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
     """
-    يمنع البداية المبتورة بنصف جملة عند القص من وسط بودكاست أو بث طويل:
-    - يفحص حتى 14 ثانية / 50 كلمة للوصول إلى نهاية جملة حقيقية (. ! ?) قبل البدء.
-    - لا ينخدع بوقفة نفس عابرة وسط الجملة، ويتجنب بدء المقطع بأدوات ربط مبتورة (And/But/Which/So).
+    يمنع البداية المبتورة بنصف جملة عند القص من وسط بودكاست أو مقطع مقصوص مسبقاً:
+    - يلتقط العبارات التكميلية (مثل 'The more...', 'And...', 'Which is...') حتى لو بدأ المقطع عند 0.0s.
+    - يفحص حتى 14.5 ثانية للوصول إلى بداية جملة كاملة ونظيفة.
     """
     if len(words_list) < 6:
         return 0.0
@@ -477,10 +541,12 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
     first_w = words_list[0]
     first_orig = str(first_w.get("orig") or first_w["word"]).strip()
     first_alpha = re.sub(r"[^A-ZÉÈÊÀÙÇ]", "", first_w["word"].upper())
+    opening_phrase = " ".join(str(w.get("orig") or w["word"]).lower() for w in words_list[:6])
 
     forced_mid_cut = clip_start_offset > 0.5 and first_w["start"] < 1.60
     obvious_fragment = (bool(first_orig) and first_orig[0].islower()) or first_orig.startswith(("...", "-", ","))
     starts_continuation = first_alpha in LEADING_CONTINUATION_WORDS
+    starts_clause_fragment = any(opening_phrase.startswith(p) for p in LEADING_FRAGMENT_STARTERS)
 
     abrupt_short_fragment = False
     if first_w["start"] < 0.12:
@@ -489,10 +555,10 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
                 abrupt_short_fragment = True
                 break
 
-    if not (forced_mid_cut or obvious_fragment or starts_continuation or abrupt_short_fragment):
+    if not (forced_mid_cut or obvious_fragment or starts_continuation or starts_clause_fragment or abrupt_short_fragment):
         return 0.0
 
-    max_scan_sec = 14.5 if clip_start_offset > 0.5 else 7.0
+    max_scan_sec = 14.5 if (clip_start_offset > 0.5 or starts_clause_fragment) else 8.0
     max_scan_words = min(55, len(words_list) - 2)
 
     preferred_punct_cand = None
@@ -520,6 +586,8 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
                 preferred_punct_cand = (cand_start, nxt_w["word"])
                 break
         elif (nxt_w["start"] - cur_w["end"]) >= 0.65 and nxt_is_clean and long_pause_cand is None:
+            long_pause_cand = (cand_start, nxt_w["word"])
+        elif starts_clause_fragment and cur_w["word"].endswith(",") and (nxt_w["start"] - cur_w["end"]) >= 0.30 and nxt_is_clean and long_pause_cand is None:
             long_pause_cand = (cand_start, nxt_w["word"])
 
     chosen = preferred_punct_cand or any_punct_cand or long_pause_cand
@@ -1004,10 +1072,7 @@ def _detect_faces_in_frame(frame, mp_detector=None, haar_clf=None):
 
 
 def detect_facecam_box(video_path):
-    """
-    يميز بدقة بين كاميرا الستريمر الحقيقية (مربع صغير ثابت في زاوية الشاشة طوال المقطع)
-    وبين متحدث البودكاست/المقابلة (في الوسط أو تتبدل زاوية الكاميرا بينه وبين الضيف).
-    """
+    """يميز بدقة بين كاميرا الستريمر الحقيقية في الزاوية وبين متحدث البودكاست/المقابلة."""
     cap = cv2.VideoCapture(video_path)
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     if total_f <= 0:
@@ -1061,7 +1126,6 @@ def detect_facecam_box(video_path):
     bh = float(np.median([d[3] for d in best_cluster]))
     min_top_y = float(min(max(0.0, d[1] - d[3] * 0.5) for d in detections))
 
-    # كاميرا الستريمر الحقيقية: صغيرة + متموضعة في الزاوية/الحافة الخارجية + ثابتة المكان طوال المقطع
     in_outer_corner = (cx <= 0.28 or cx >= 0.72) or (cy <= 0.24 or cy >= 0.76)
     is_small_webcam = bw <= 0.16 and bh <= 0.30
     stability_ratio = float(len(best_cluster)) / float(max(1, len(detections)))
@@ -1082,10 +1146,7 @@ def detect_facecam_box(video_path):
 
 
 def build_dynamic_podcast_crop_expr(video_path, scaled_w, fallback_x):
-    """
-    يتتبع المتحدث الفعّال عند تغيّر زوايا الكاميرا في البودكاست الأفقي (مذيع <-> ضيف)
-    ليُبقي كل متحدث في منتصف الشاشة العمودية 9:16 بدون اهتزاز أو قص للوجه.
-    """
+    """يتتبع المتحدث الفعّال عند تغيّر زوايا الكاميرا في البودكاست الأفقي."""
     dur = get_duration(video_path)
     if dur < 4.0 or scaled_w <= 1080:
         return str(fallback_x)
@@ -1162,7 +1223,6 @@ def build_dynamic_podcast_crop_expr(video_path, scaled_w, fallback_x):
                 if len(faces) == 1:
                     xs.append(faces[0][0])
                 elif len(faces) >= 2:
-                    # في اللقطة الواسعة لشخصين معاً نختار المنتصف بينهما أو وسط الشاشة
                     fxs = [f[0] for f in faces]
                     xs.append(0.5 * (min(fxs) + max(fxs)))
             if xs:
@@ -1183,7 +1243,6 @@ def build_dynamic_podcast_crop_expr(video_path, scaled_w, fallback_x):
     if not shot_crops:
         return str(fallback_x)
 
-    # دمج اللقطات المتجاورة ذات التموضع المتقارب (< 48 بكسل)
     merged = [shot_crops[0]]
     for seg in shot_crops[1:]:
         if abs(seg[2] - merged[-1][2]) < 48:
@@ -1191,7 +1250,6 @@ def build_dynamic_podcast_crop_expr(video_path, scaled_w, fallback_x):
         else:
             merged.append(seg)
 
-    # تحديد سقف أقصى بـ 14 انتقالاً لضمان خفة تعبير FFmpeg
     while len(merged) > 14:
         min_idx = min(range(len(merged) - 1), key=lambda i: abs(merged[i][2] - merged[i + 1][2]))
         d1 = merged[min_idx][1] - merged[min_idx][0]
@@ -1212,7 +1270,7 @@ def build_dynamic_podcast_crop_expr(video_path, scaled_w, fallback_x):
 
 
 def detect_opening_head_top_px(video_path, window_sec=3.0):
-    """يفحص أعلى نقطة للرأس (شاملاً الجبهة والشعر والقبعة) خلال أول 3 ثوانٍ لحماية الوجه من التغطية."""
+    """يفحص أعلى نقطة للرأس خلال أول 3 ثوانٍ لحماية الوجه والقبعة من التغطية."""
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -1344,7 +1402,6 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_d
         else:
             eval_win = min(max_dur, max(35.0, min(52.0, total_dur)))
             clip_start, excitement_score = find_excitement_window(vp, target_len=eval_win)
-            # حجز هامش إضافي (+14 ثانية) في المقاطع الطويلة ليتمكن فاحص البداية من تجاوز أي نصف جملة
             rem_avail = max(min(min_dur, total_dur - 0.05), total_dur - clip_start - 0.05)
             clip_len = min(rem_avail, max_dur + 14.0)
 
@@ -1481,7 +1538,6 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
 
     out_v = os.path.join(WORK_DIR, "vertical_hd.mp4")
 
-    # لا تُفعّل الشاشة المقسومة أبداً إلا في وضع الألعاب/الستريم مع وجود كاميرا زاوية حقيقية ثابتة
     use_split_screen = (
         aspect >= 1.25
         and active_mode == "gaming_visual"
@@ -1586,9 +1642,96 @@ def _is_campaign_title_echo(hook, campaign_name, creator):
     return overlap >= 0.65
 
 
+def _sanitize_public_brand_name(raw_name):
+    """ينظّف اسم الحملة الداخلي من مبالغ الميزانية وكلمات الكليبينج قبل ظهوره للجمهور."""
+    s = str(raw_name or "").strip()
+    s = re.sub(r"[$€£]\s*\d[\d,\.]*\s*[kKmM]?\+?", " ", s)
+    s = re.sub(
+        r"\b(?:clipping|clippers?|clipp|campaign|bounty|content\s+rewards|whop|cpm|payout|budget)\b",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"^[|\-–—:\s]+|[|\-–—:\s]+$", "", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+def _sanitize_public_copy(text):
+    """يحذف أي تسرب لأرقام الميزانية أو كلمات الحملة الداخلية من العناوين والأوصاف."""
+    s = str(text or "").strip()
+    s = re.sub(r"[$€£]\s*\d[\d,\.]*\s*[kKmM]?\+?", " ", s)
+    s = re.sub(r"\b(?:clipping\s+campaign|clipp|bounty\s+campaign)\b", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"\s*[-–—:]\s*[-–—:]\s*", " — ", s)
+    s = re.sub(r"^[|\-–—:\s]+", "", s)
+    return re.sub(r"\s{2,}", " ", s).strip()
+
+
+def _trim_at_word_boundary(text, max_len):
+    text = re.sub(r"\s+", " ", (text or "").strip())
+    if len(text) <= max_len:
+        return text
+    cut = text[: max_len + 1].rsplit(" ", 1)[0].strip()
+    cut = re.sub(r"[\-–—,:;]+$", "", cut).strip()
+    return cut if cut else text[:max_len].strip()
+
+
+def _build_safe_youtube_title(raw_title, hook, clean_creator, required_hashtags, max_len=92):
+    """
+    يبني عنوان يوتيوب جذاباً ونظيفاً (<= 92 حرفاً) بدون تسرب ميزانية الحملة،
+    وبضمان عدم بتر أي هاشتاج أو كلمة في منتصفها أبداً.
+    """
+    cleaned_raw = _sanitize_public_copy(raw_title)
+    if (not cleaned_raw) or ai_brain.is_meta_placeholder(cleaned_raw) or len(cleaned_raw) < 6:
+        hook_tc = hook.title()
+        cleaned_raw = f"{clean_creator} — {hook_tc}" if clean_creator else hook_tc
+
+    # فصل الهاشتاجات والمنشن عن نص العنوان الأساسي
+    body_tokens = []
+    seen_tags = set()
+    ordered_tags = []
+
+    for tok in cleaned_raw.split():
+        if tok.startswith("#"):
+            tl = tok.lower()
+            if tl not in seen_tags:
+                seen_tags.add(tl)
+                ordered_tags.append(tok)
+        elif tok.startswith("@"):
+            continue
+        else:
+            body_tokens.append(tok)
+
+    # ضمان أولوية هاشتاجات صاحب الحملة الحقيقية ثم #shorts
+    generic_tags = {"#viral", "#fyp", "#clips", "#reels", "#shorts", "#foryou"}
+    priority_tags = [t for t in (required_hashtags or []) if t.startswith("#") and t.lower() not in generic_tags]
+    final_tags = []
+    for t in priority_tags + ["#shorts"]:
+        tl = t.lower()
+        if tl not in {x.lower() for x in final_tags}:
+            final_tags.append(t)
+
+    body = _sanitize_public_copy(" ".join(body_tokens))
+    if not body or body.lower() in ("best moment", "clip", "video"):
+        hook_tc = hook.title()
+        body = f"{clean_creator} — {hook_tc}" if clean_creator else hook_tc
+
+    # حساب المساحة بدقة حتى لا يُقطع أي هاشتاج أبداً
+    kept_tags = []
+    for tag in final_tags:
+        candidate_tail = " ".join(kept_tags + [tag])
+        if len(candidate_tail) + 18 <= max_len:
+            kept_tags.append(tag)
+
+    tail = " ".join(kept_tags)
+    avail_for_body = max_len - (len(tail) + 1 if tail else 0)
+    safe_body = _trim_at_word_boundary(body, max(16, avail_for_body))
+    return f"{safe_body} {tail}".strip() if tail else safe_body
+
+
 def build_packaging(manifest, transcript_text, active_mode):
     c_name = manifest["campaign_name"]
-    creator = manifest["creator_brand"] or c_name
+    raw_creator = manifest["creator_brand"] or c_name
+    clean_creator = _sanitize_public_brand_name(raw_creator) or _sanitize_public_brand_name(c_name)
     rules = manifest.get("rules_schema", {})
     lang = rules.get("language", "en")
     target_platforms = rules.get("target_platforms", ["tiktok", "instagram", "youtube"])
@@ -1611,7 +1754,7 @@ def build_packaging(manifest, transcript_text, active_mode):
     bad_endings = (" DANS LE", " DANS LA", " DE LA", " DU", " DES", " THE", " OF", " IN", " TO", " FOR")
     invalid_hook = (
         ai_brain.is_meta_placeholder(hook)
-        or _is_campaign_title_echo(hook, c_name, creator)
+        or _is_campaign_title_echo(hook, c_name, raw_creator)
         or len(hook.split()) > 6
         or len(hook.split()) < 2
         or any(hook.endswith(be) for be in bad_endings)
@@ -1628,15 +1771,14 @@ def build_packaging(manifest, transcript_text, active_mode):
 
     if lang == "fr":
         default_comment = "Vous en pensez quoi ? Donnez votre avis en commentaire ! 👇"
-        default_title = f"{creator} — {hook} #shorts"
     else:
         default_comment = "What do you think about this? Drop your take below! 👇"
-        default_title = f"{creator} — {hook} #shorts"
 
     def format_platform_caption(raw_cap, specific_mentions, extra_tag):
-        base = (raw_cap or "").strip()
-        if ai_brain.is_meta_placeholder(base):
-            base = f"{hook}\n\n{' '.join(specific_mentions)} {hashtags_str}".strip()
+        base = _sanitize_public_copy(raw_cap or "")
+        if not base or ai_brain.is_meta_placeholder(base):
+            lead = f"{clean_creator}: {hook.title()}" if clean_creator else hook.title()
+            base = f"{lead} {' '.join(specific_mentions)} {hashtags_str}".strip()
         all_known_m = set(tt_mentions + ig_mentions + yt_mentions)
         for m_other in all_known_m:
             if m_other not in specific_mentions:
@@ -1647,7 +1789,6 @@ def build_packaging(manifest, transcript_text, active_mode):
         for tag in list(hashtags_list) + [extra_tag]:
             if tag and tag.lower() not in base.lower():
                 base += f" {tag}"
-        # إزالة أي تكرار للهاشتاجات (مثل #fyp #fyp)
         seen_tags = set()
         dedup_tokens = []
         for tok in base.split():
@@ -1659,19 +1800,23 @@ def build_packaging(manifest, transcript_text, active_mode):
             dedup_tokens.append(tok)
         return " ".join(dedup_tokens).strip()
 
-    yt_title = (ai_plan.get("youtube_title") or "").strip()
-    if ai_brain.is_meta_placeholder(yt_title):
-        yt_title = default_title
+    yt_title = _build_safe_youtube_title(
+        ai_plan.get("youtube_title") or "",
+        hook=hook,
+        clean_creator=clean_creator,
+        required_hashtags=hashtags_list,
+        max_len=92,
+    )
 
-    pinned = (ai_plan.get("pinned_comment_bait") or "").strip()
-    if ai_brain.is_meta_placeholder(pinned):
+    pinned = _sanitize_public_copy(ai_plan.get("pinned_comment_bait") or "")
+    if not pinned or ai_brain.is_meta_placeholder(pinned):
         pinned = default_comment
 
     return {
         "hook_headline": hook,
         "target_platforms": target_platforms,
         "pinned_comment_bait": pinned,
-        "youtube_title": yt_title[:95],
+        "youtube_title": yt_title,
         "tiktok_caption": format_platform_caption(ai_plan.get("tiktok_caption"), tt_mentions, "#fyp"),
         "instagram_caption": format_platform_caption(ai_plan.get("instagram_caption"), ig_mentions, "#reels"),
         "youtube_description": format_platform_caption(ai_plan.get("youtube_description"), yt_mentions, "#shorts"),
@@ -1711,9 +1856,7 @@ def format_ass_cs(total_cs):
 
 
 def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
-    """
-    مولّد ترجمة نشطة بضمان رياضي (صفر تداخل) بين أي سطرين أو كلمتين حتى في الكلام السريع جداً.
-    """
+    """مولّد ترجمة نشطة بضمان رياضي (صفر تداخل) بين أي سطرين أو كلمتين."""
     if not words:
         return None
 
@@ -1778,7 +1921,6 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
             ]
             raw_events.append([st_cs, et_cs, " ".join(parts)])
 
-    # ممر ضمان رياضي صارم: يمنع تداخل أي حدثين ولو بمقدار 10 مللي ثانية
     events = []
     last_end_cs = 0
     for i, (st_cs, et_cs, line_txt) in enumerate(raw_events):
@@ -1808,6 +1950,7 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
     payout = manifest.get("payout_rate", "$2.00 / 1K Views")
     plats = [p.upper() for p in ai_plan["target_platforms"]]
     constraints = manifest.get("rules_schema", {}).get("owner_constraints", "")
+    audience_note, bio_note = detect_campaign_alerts(manifest)
     sub_note = "NATIVE SOURCE CAPTIONS KEPT (NO OVERLAP)" if native_subs else "GENERATED ACTIVE CAPTIONS (ZERO-OVERLAP)"
     hook_note = "SLEEK 2.8s INTRO TITLE (AUTO-FADE)" if use_hook else "CLEAN FRAME (NO OVERLAY)"
 
@@ -1816,6 +1959,8 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         f"💰 READY-TO-PUBLISH CAMPAIGN KIT — {c_name}",
         "================================================================================",
         f"💵 PAYOUT RATE        : {payout}",
+        f"🌍 AUDIENCE RULE      : {audience_note}",
+        f"🔗 BIO LINK CHECK     : {bio_note}",
         f"👤 CREATOR / BRAND    : {creator}",
         f"🎬 MODE / LAYOUT      : {active_mode.upper()} ({layout_mode.upper()})",
         f"📝 SUBTITLES          : {sub_note}",
@@ -1862,6 +2007,11 @@ def main():
 
     with open(manifest_path, "r", encoding="utf-8") as f:
         manifest = json.load(f)
+
+    camp_clean, bad_brand = is_campaign_ethically_clean(manifest)
+    if not camp_clean:
+        print(f"🚫 [Ethical Guard] Campaign blocked due to prohibited platform/theme ('{bad_brand}').")
+        sys.exit(1)
 
     pool_videos = sorted(
         p for p in glob.glob(os.path.join(POOL_DIR, "*.mp4"))

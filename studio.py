@@ -27,8 +27,8 @@ STRICT_BANNED_KEYWORDS = [
     "casino", "roulette", "gambling", "betting", "sportsbook", "poker", "blackjack",
     "slot machine", "slots", "stake.com", "roobet", "1xbet", "bet365", "parions",
     "pari sportif", "jeux d'argent", "porn", "porno", "xxx", "nsfw", "onlyfans",
-    "nudity", "nude", "naked", "strip", "sex", "erotic", "camgirl", "escort",
-    "dating app", "tinder", "bumble", "hookup", "rencontre coquine",
+    "fanvue", "nudity", "nude", "naked", "strip", "sex", "erotic", "camgirl",
+    "escort", "dating app", "tinder", "bumble", "hookup", "rencontre coquine",
 ]
 
 CONTEXTUAL_FRENCH_CORRECTIONS = {
@@ -53,6 +53,23 @@ TRAILING_INCOMPLETE_WORDS = {
     "TO", "FOR", "WITH", "THAT", "WHICH", "WHO", "WHERE",
     "ET", "MAIS", "DONC", "PARCE", "QUAND", "SI", "OU", "POUR", "AVEC",
 }
+
+LEADING_CONTINUATION_WORDS = {
+    "AND", "BUT", "OR", "SO", "WHICH", "THAN", "THEN", "THAT",
+    "ET", "MAIS", "DONC", "OU", "ALORS",
+}
+
+PODCAST_SIGNAL_TERMS = (
+    "podcast", "podcasts", "interview", "talk show", "episode", "guest",
+    "discussion", "debate", "keynote", "speech", "ted talk", "documentary",
+    "commentary", "social media justice",
+)
+
+GAMING_SIGNAL_TERMS = (
+    "gameplay", "twitch", "kick stream", "livestream", "fortnite", "minecraft",
+    "valorant", "call of duty", "warzone", "roblox", "league of legends",
+    "counter-strike", "cs2", "apex legends", "gta", "esports", "facecam",
+)
 
 
 def purge_previous_outputs():
@@ -122,6 +139,33 @@ def get_video_dimensions(file_path):
     except Exception:
         pass
     return 1920, 1080
+
+
+def resolve_effective_content_mode(manifest):
+    """
+    حماية ذكية تمنع معاملة حملات البودكاست والمقابلات كحملات ألعاب حتى لو ورد NICHE: gaming بالخطأ.
+    """
+    rules_schema = manifest.get("rules_schema", {})
+    raw_mode = rules_schema.get("content_mode", "podcast_speech")
+    text = " ".join(
+        [
+            str(manifest.get("campaign_name") or ""),
+            str(manifest.get("creator_brand") or ""),
+            str(manifest.get("full_instructions") or ""),
+            str(rules_schema.get("owner_constraints") or ""),
+        ]
+    ).lower()
+
+    has_podcast_signal = any(t in text for t in PODCAST_SIGNAL_TERMS)
+    has_gaming_signal = any(t in text for t in GAMING_SIGNAL_TERMS)
+
+    if has_podcast_signal and not has_gaming_signal:
+        if raw_mode != "podcast_speech":
+            print("🎙️ [Mode Guard] Podcast/interview campaign detected -> overriding gaming mode to PODCAST_SPEECH.")
+        return "podcast_speech", False
+
+    req_focus = bool(rules_schema.get("require_creator_focus", raw_mode == "gaming_visual"))
+    return raw_mode, req_focus
 
 
 def resolve_adaptive_duration_bounds(manifest):
@@ -251,16 +295,11 @@ def merge_words_cleanly(raw_words, lang_code="en"):
         if attach_to_prev:
             merged[-1]["word"] = merged[-1]["word"] + tok
             merged[-1]["orig"] = merged[-1]["orig"] + orig_clean
-            merged[-1]["end"] = max(merged[-1]["end"], item["end"])
+            merged[-1]["end"] = max(merged[-1]["end"], float(item["end"]))
         else:
-            merged.append(
-                {
-                    "word": tok,
-                    "orig": orig_clean,
-                    "start": float(item["start"]),
-                    "end": float(item["end"]),
-                }
-            )
+            st = float(item["start"])
+            en = max(st + 0.04, float(item["end"]))
+            merged.append({"word": tok, "orig": orig_clean, "start": st, "end": en})
     return merged
 
 
@@ -314,12 +353,7 @@ def detect_first_scene_cut(video_path, start_t, end_t, step_sec=0.08):
 
 
 def snap_end_to_scene_boundary(video_path, speech_end_t, target_end_t, max_allowed_dur):
-    """
-    يمنع ومضة ربع ثانية مفاجئة في آخر الفيديو (مثل دخول بداية مشهد جديد وقطعه فجأة):
-    - إذا وجد انتقال مشهد داخل هامش النهاية بعد آخر كلمة:
-      * إذا كان المشهد الجديد ختاماً قصيراً نظيفاً (Outro بين 1.2s و 3.6s حتى نهاية المصدر وداخل السقف)، يتركه يكتمل.
-      * وإلا يقصّ الفيديو بدقة قبل لحظة انتقال المشهد (cut_t - 0.08s) ليغلق على المشهد الحالي بنظافة تامة.
-    """
+    """يمنع ومضة ربع ثانية مفاجئة في آخر الفيديو عبر قفل النهاية عند حدود المشهد."""
     video_dur = get_duration(video_path)
     if video_dur < 5.0:
         return target_end_t
@@ -432,44 +466,73 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
 
 
 def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
-    """يمنع البداية المبتورة بنصف جملة عند القص من وسط بث أو فيديو طويل."""
+    """
+    يمنع البداية المبتورة بنصف جملة عند القص من وسط بودكاست أو بث طويل:
+    - يفحص حتى 14 ثانية / 50 كلمة للوصول إلى نهاية جملة حقيقية (. ! ?) قبل البدء.
+    - لا ينخدع بوقفة نفس عابرة وسط الجملة، ويتجنب بدء المقطع بأدوات ربط مبتورة (And/But/Which/So).
+    """
     if len(words_list) < 6:
         return 0.0
 
     first_w = words_list[0]
     first_orig = str(first_w.get("orig") or first_w["word"]).strip()
+    first_alpha = re.sub(r"[^A-ZÉÈÊÀÙÇ]", "", first_w["word"].upper())
 
-    forced_mid_cut = clip_start_offset > 0.5 and first_w["start"] < 0.90
+    forced_mid_cut = clip_start_offset > 0.5 and first_w["start"] < 1.60
     obvious_fragment = (bool(first_orig) and first_orig[0].islower()) or first_orig.startswith(("...", "-", ","))
+    starts_continuation = first_alpha in LEADING_CONTINUATION_WORDS
 
     abrupt_short_fragment = False
-    if first_w["start"] < 0.08:
-        for i in range(min(4, len(words_list) - 1)):
-            if words_list[i]["word"].endswith((".", "!", "?")) and words_list[i]["end"] <= 2.1:
+    if first_w["start"] < 0.12:
+        for i in range(min(5, len(words_list) - 1)):
+            if words_list[i]["word"].endswith((".", "!", "?")) and words_list[i]["end"] <= 2.5:
                 abrupt_short_fragment = True
                 break
 
-    if not (forced_mid_cut or obvious_fragment or abrupt_short_fragment):
+    if not (forced_mid_cut or obvious_fragment or starts_continuation or abrupt_short_fragment):
         return 0.0
 
-    for i in range(min(12, len(words_list) - 1)):
+    max_scan_sec = 14.5 if clip_start_offset > 0.5 else 7.0
+    max_scan_words = min(55, len(words_list) - 2)
+
+    preferred_punct_cand = None
+    any_punct_cand = None
+    long_pause_cand = None
+
+    for i in range(max_scan_words):
         cur_w = words_list[i]
         nxt_w = words_list[i + 1]
-        if nxt_w["start"] > 6.0:
+        if nxt_w["start"] > max_scan_sec:
             break
-        ends_fragment = cur_w["word"].endswith((".", "!", "?"))
-        clear_pause = (nxt_w["start"] - cur_w["end"]) >= 0.30
-        if ends_fragment or clear_pause:
-            cand_start = max(0.0, nxt_w["start"] - 0.14)
-            if (clip_len - cand_start) >= (min_dur - 1.5):
-                print(f"✂️ [Clean Start] Skipped cut-off fragment ('{first_orig}...') -> starting cleanly at {cand_start:.2f}s ('{nxt_w['word']}').")
-                return cand_start
+
+        cand_start = max(cur_w["end"] + 0.02, nxt_w["start"] - 0.14)
+        if (clip_len - cand_start) < (min_dur - 1.0):
+            break
+
+        nxt_orig = str(nxt_w.get("orig") or nxt_w["word"]).strip()
+        nxt_alpha = re.sub(r"[^A-ZÉÈÊÀÙÇ]", "", nxt_w["word"].upper())
+        nxt_is_clean = bool(nxt_orig) and not nxt_orig[0].islower() and nxt_alpha not in LEADING_CONTINUATION_WORDS
+
+        if cur_w["word"].endswith((".", "!", "?")):
+            if any_punct_cand is None:
+                any_punct_cand = (cand_start, nxt_w["word"])
+            if nxt_is_clean and preferred_punct_cand is None:
+                preferred_punct_cand = (cand_start, nxt_w["word"])
+                break
+        elif (nxt_w["start"] - cur_w["end"]) >= 0.65 and nxt_is_clean and long_pause_cand is None:
+            long_pause_cand = (cand_start, nxt_w["word"])
+
+    chosen = preferred_punct_cand or any_punct_cand or long_pause_cand
+    if chosen:
+        cand_start, nxt_word = chosen
+        print(f"✂️ [Clean Start] Skipped mid-sentence opening ('{first_orig}...') -> clean sentence start at {cand_start:.2f}s ('{nxt_word}').")
+        return cand_start
 
     return 0.0
 
 
 def is_incomplete_leadin_ending(words_list, end_idx):
-    """يكتشف ما إذا كانت الجملة المختارة للإنهاء جملة تمهيدية غير مكتملة (مثل 'Let me just show you')."""
+    """يكتشف ما إذا كانت الجملة المختارة للإنهاء جملة تمهيدية غير مكتملة."""
     if not words_list or end_idx < 0 or end_idx >= len(words_list):
         return False
 
@@ -570,9 +633,7 @@ def is_visual_broll_or_action(cap, fps, total_f, gap_start, gap_end):
 
 
 def apply_jump_cut_editing(clip_path, words_timed, min_dur, max_dur):
-    """
-    محرر قصّ ذكي يحمي لقطات الـ B-Roll وعرض المنتجات ويقفل النهاية عند حدود المشهد دون ومضة مفاجئة.
-    """
+    """محرر قصّ ذكي يحمي لقطات الـ B-Roll وعرض المنتجات ويقفل النهاية عند حدود المشهد."""
     if not words_timed or len(words_timed) < 6 or not has_audio_stream(clip_path):
         return clip_path, words_timed
 
@@ -722,11 +783,7 @@ def measure_teaser_sharpness(video_path, start_t, end_t):
 
 
 def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws=None):
-    """
-    يقتطع لقطة تشويقية حادة من الإطار الأول (~1.5–2.5 ثانية) بدون أي بتر وسط الكلمة:
-    - لا يزيح البداية داخل كلمة منطوقة إطلاقاً؛ إذا بدأت الجملة بإطار ضبابي يتجاهلها تماماً لصالح لقطة حادة أخرى.
-    - يتأكد من وجود وقفة تنفّس قبل أول كلمة وبعد آخر كلمة، ويقفل النهاية قبل أي انتقال مشهد مفاجئ.
-    """
+    """يقتطع لقطة تشويقية حادة من الإطار الأول بدون أي بتر وسط الكلمة."""
     orig_dur = get_duration(clip_path)
     if orig_dur < 18.0 or (orig_dur + 2.4) > max_allowed_dur or not has_audio_stream(clip_path):
         return clip_path, words_timed
@@ -757,7 +814,6 @@ def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws
             if not (s_st >= min_t and s_en <= max_t and 1.1 <= s_dur <= 2.5):
                 continue
 
-            # التأكد من عدم الالتصاق بالكلمة السابقة حتى لا يُبتر أول حرف أبداً
             prev_end = words_timed[first_idx - 1]["end"] if first_idx > 0 else 0.0
             if first_idx > 0 and (s_st - prev_end) < 0.08:
                 continue
@@ -766,7 +822,6 @@ def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws
             ts = max(prev_end + 0.02, s_st - 0.12) if first_idx > 0 else max(0.0, s_st - 0.12)
             te = min(next_start - 0.03, s_en + 0.16) if (last_idx + 1) < len(words_timed) else min(orig_dur - 0.04, s_en + 0.16)
 
-            # عدم عبور مشهد جديد في نهاية التشويقة
             t_cut = detect_first_scene_cut(clip_path, s_en + 0.02, te, step_sec=0.06)
             if t_cut is not None and t_cut > s_en + 0.04:
                 te = min(te, t_cut - 0.05)
@@ -775,7 +830,6 @@ def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws
                 continue
 
             open_sh, body_sh = measure_teaser_sharpness(clip_path, ts, te)
-            # استبعاد صارم لأي لقطة تبدأ بإطار ضبابي (بدون قصّ وسط الكلمة)
             if open_sh < 65.0:
                 continue
 
@@ -786,7 +840,6 @@ def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws
             sharp_bonus = min(6.5, open_sh / 30.0) + min(3.0, body_sh / 50.0)
             candidates.append((punct_bonus + climax_bonus + prod_bonus + sharp_bonus, ts, te, open_sh))
 
-    # مرشحان بصريان من الذروة الأخيرة فقط إذا لم يقطعا أي كلمة منطوقة وكان الإطار الأول حاداً
     for offset_back in (2.40, 4.80):
         c_st = max(min_t, orig_dur - offset_back)
         c_en = min(orig_dur - 0.08, c_st + 2.05)
@@ -921,16 +974,46 @@ def find_excitement_window(video_path, target_len=45.0):
     return best_start, best_score
 
 
+def _detect_faces_in_frame(frame, mp_detector=None, haar_clf=None):
+    """يُرجع قائمة الوجوه [(cx, cy, bw, bh), ...] النسبية داخل إطار واحد."""
+    h, w = frame.shape[:2]
+    if w <= 0 or h <= 0:
+        return []
+    found = []
+    if mp_detector is not None:
+        try:
+            res = mp_detector.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            if res.detections:
+                for d in res.detections:
+                    b = d.location_data.relative_bounding_box
+                    if 0.025 <= b.width <= 0.72 and 0.04 <= b.height <= 0.85:
+                        cx = float(np.clip(b.xmin + b.width * 0.5, 0.02, 0.98))
+                        cy = float(np.clip(b.ymin + b.height * 0.5, 0.02, 0.98))
+                        found.append((cx, cy, float(b.width), float(b.height)))
+        except Exception:
+            pass
+    if not found and haar_clf is not None:
+        try:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = haar_clf.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(40, 40))
+            for (fx, fy, fw, fh) in faces:
+                found.append(((fx + fw * 0.5) / w, (fy + fh * 0.5) / h, fw / w, fh / h))
+        except Exception:
+            pass
+    return found
+
+
 def detect_facecam_box(video_path):
+    """
+    يميز بدقة بين كاميرا الستريمر الحقيقية (مربع صغير ثابت في زاوية الشاشة طوال المقطع)
+    وبين متحدث البودكاست/المقابلة (في الوسط أو تتبدل زاوية الكاميرا بينه وبين الضيف).
+    """
     cap = cv2.VideoCapture(video_path)
-    src_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1920)
-    src_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 1080)
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     if total_f <= 0:
         cap.release()
         return None
 
-    detections = []
     step = max(1, total_f // 14)
     sampled_frames = []
     for f_idx in range(0, total_f, step):
@@ -940,37 +1023,25 @@ def detect_facecam_box(video_path):
             sampled_frames.append(frame)
     cap.release()
 
+    cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    haar_clf = cv2.CascadeClassifier(cascade_path) if os.path.exists(cascade_path) else None
+
+    detections = []
     try:
         import mediapipe as mp
 
         for model_sel in (0, 1):
             with mp.solutions.face_detection.FaceDetection(model_selection=model_sel, min_detection_confidence=0.45) as fd:
                 for frm in sampled_frames:
-                    res = fd.process(cv2.cvtColor(frm, cv2.COLOR_BGR2RGB))
-                    if res.detections:
-                        for d in res.detections:
-                            b = d.location_data.relative_bounding_box
-                            if 0.025 <= b.width <= 0.70 and 0.04 <= b.height <= 0.85:
-                                cx = float(np.clip(b.xmin + b.width * 0.5, 0.02, 0.98))
-                                cy = float(np.clip(b.ymin + b.height * 0.5, 0.02, 0.98))
-                                detections.append((cx, cy, float(b.width), float(b.height)))
+                    detections.extend(_detect_faces_in_frame(frm, mp_detector=fd, haar_clf=None))
             if len(detections) >= 4:
                 break
     except Exception:
         pass
 
-    if len(detections) < 3:
-        try:
-            cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
-            if os.path.exists(cascade_path):
-                clf = cv2.CascadeClassifier(cascade_path)
-                for frm in sampled_frames:
-                    gray = cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY)
-                    faces = clf.detectMultiScale(gray, scaleFactor=1.12, minNeighbors=5, minSize=(40, 40))
-                    for (x, y, w, h) in faces:
-                        detections.append(((x + w * 0.5) / src_w, (y + h * 0.5) / src_h, w / src_w, h / src_h))
-        except Exception:
-            pass
+    if len(detections) < 3 and haar_clf is not None:
+        for frm in sampled_frames:
+            detections.extend(_detect_faces_in_frame(frm, mp_detector=None, haar_clf=haar_clf))
 
     if len(detections) < 2:
         return None
@@ -990,9 +1061,154 @@ def detect_facecam_box(video_path):
     bh = float(np.median([d[3] for d in best_cluster]))
     min_top_y = float(min(max(0.0, d[1] - d[3] * 0.5) for d in detections))
 
-    is_corner_or_cam = cx < 0.34 or cx > 0.66 or cy < 0.32 or cy > 0.68 or bw < 0.22
-    print(f"👤 [Face Detector] Stable face at ({cx:.2f}, {cy:.2f}) size=({bw:.2f}x{bh:.2f}) | TopY={min_top_y:.2f} | CornerCam={is_corner_or_cam}")
-    return {"cx": cx, "cy": cy, "bw": bw, "bh": bh, "min_top_y": min_top_y, "is_corner_cam": is_corner_or_cam}
+    # كاميرا الستريمر الحقيقية: صغيرة + متموضعة في الزاوية/الحافة الخارجية + ثابتة المكان طوال المقطع
+    in_outer_corner = (cx <= 0.28 or cx >= 0.72) or (cy <= 0.24 or cy >= 0.76)
+    is_small_webcam = bw <= 0.16 and bh <= 0.30
+    stability_ratio = float(len(best_cluster)) / float(max(1, len(detections)))
+    is_true_corner_cam = in_outer_corner and is_small_webcam and stability_ratio >= 0.65
+
+    print(
+        f"👤 [Face Detector] Face at ({cx:.2f}, {cy:.2f}) size=({bw:.2f}x{bh:.2f}) | "
+        f"Stability={stability_ratio:.2f} | TrueCornerCam={is_true_corner_cam}"
+    )
+    return {
+        "cx": cx,
+        "cy": cy,
+        "bw": bw,
+        "bh": bh,
+        "min_top_y": min_top_y,
+        "is_true_corner_cam": is_true_corner_cam,
+    }
+
+
+def build_dynamic_podcast_crop_expr(video_path, scaled_w, fallback_x):
+    """
+    يتتبع المتحدث الفعّال عند تغيّر زوايا الكاميرا في البودكاست الأفقي (مذيع <-> ضيف)
+    ليُبقي كل متحدث في منتصف الشاشة العمودية 9:16 بدون اهتزاز أو قص للوجه.
+    """
+    dur = get_duration(video_path)
+    if dur < 4.0 or scaled_w <= 1080:
+        return str(fallback_x)
+
+    cap = cv2.VideoCapture(video_path)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    if total_f < 20 or fps <= 0:
+        cap.release()
+        return str(fallback_x)
+
+    step_sec = 0.45
+    times = []
+    t = 0.0
+    while t < dur - 0.15:
+        times.append(t)
+        t += step_sec
+
+    shots = []
+    cur_start = 0.0
+    prev_g = None
+    prev_h = None
+
+    for st in times:
+        f_idx = int(np.clip(st * fps, 0, total_f - 1))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+        ret, frm = cap.read()
+        if not ret or frm is None:
+            continue
+        small = cv2.resize(frm, (160, 90))
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
+        hist = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
+        cv2.normalize(hist, hist)
+
+        if prev_g is not None and prev_h is not None:
+            diff = float(np.mean(cv2.absdiff(prev_g, gray)))
+            corr = float(cv2.compareHist(prev_h, hist, cv2.HISTCMP_CORREL))
+            if (corr < 0.70 or diff >= 24.0) and (st - cur_start) >= 0.80:
+                shots.append((cur_start, st))
+                cur_start = st
+        prev_g = gray
+        prev_h = hist
+
+    shots.append((cur_start, dur))
+
+    cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    haar_clf = cv2.CascadeClassifier(cascade_path) if os.path.exists(cascade_path) else None
+
+    mp_ctx = None
+    mp_fd = None
+    try:
+        import mediapipe as mp
+
+        mp_ctx = mp.solutions.face_detection.FaceDetection(model_selection=1, min_detection_confidence=0.45)
+        mp_fd = mp_ctx.__enter__()
+    except Exception:
+        mp_ctx = None
+        mp_fd = None
+
+    shot_crops = []
+    try:
+        for s_st, s_en in shots:
+            s_dur = max(0.2, s_en - s_st)
+            sample_ts = [s_st + s_dur * r for r in (0.18, 0.50, 0.82)] if s_dur >= 1.5 else [s_st + s_dur * 0.50]
+            xs = []
+            for st in sample_ts:
+                f_idx = int(np.clip(st * fps, 0, total_f - 1))
+                cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
+                ret, frm = cap.read()
+                if not ret or frm is None:
+                    continue
+                faces = _detect_faces_in_frame(frm, mp_detector=mp_fd, haar_clf=haar_clf)
+                if len(faces) == 1:
+                    xs.append(faces[0][0])
+                elif len(faces) >= 2:
+                    # في اللقطة الواسعة لشخصين معاً نختار المنتصف بينهما أو وسط الشاشة
+                    fxs = [f[0] for f in faces]
+                    xs.append(0.5 * (min(fxs) + max(fxs)))
+            if xs:
+                cx = float(np.median(xs))
+                cx_px = int(round(max(0, min(scaled_w - 1080, (scaled_w * cx) - 540))))
+                cx_px -= cx_px % 2
+            else:
+                cx_px = fallback_x
+            shot_crops.append([s_st, s_en, cx_px])
+    finally:
+        if mp_ctx is not None:
+            try:
+                mp_ctx.__exit__(None, None, None)
+            except Exception:
+                pass
+        cap.release()
+
+    if not shot_crops:
+        return str(fallback_x)
+
+    # دمج اللقطات المتجاورة ذات التموضع المتقارب (< 48 بكسل)
+    merged = [shot_crops[0]]
+    for seg in shot_crops[1:]:
+        if abs(seg[2] - merged[-1][2]) < 48:
+            merged[-1][1] = seg[1]
+        else:
+            merged.append(seg)
+
+    # تحديد سقف أقصى بـ 14 انتقالاً لضمان خفة تعبير FFmpeg
+    while len(merged) > 14:
+        min_idx = min(range(len(merged) - 1), key=lambda i: abs(merged[i][2] - merged[i + 1][2]))
+        d1 = merged[min_idx][1] - merged[min_idx][0]
+        d2 = merged[min_idx + 1][1] - merged[min_idx + 1][0]
+        keep_x = merged[min_idx][2] if d1 >= d2 else merged[min_idx + 1][2]
+        merged[min_idx] = [merged[min_idx][0], merged[min_idx + 1][1], keep_x]
+        merged.pop(min_idx + 1)
+
+    if len(merged) == 1:
+        return str(merged[0][2])
+
+    expr = str(merged[-1][2])
+    for _, seg_e, seg_x in reversed(merged[:-1]):
+        expr = f"if(lt(t,{seg_e:.3f}),{seg_x},{expr})"
+
+    print(f"🎥 [Active-Speaker Framing] Tracked {len(merged)} camera angles across horizontal video.")
+    return f"'{expr}'"
 
 
 def detect_opening_head_top_px(video_path, window_sec=3.0):
@@ -1104,10 +1320,9 @@ def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_pa
     return False, 165
 
 
-def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_dur):
+def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_dur, effective_mode):
     rules_schema = manifest.get("rules_schema", {})
     lang_code = rules_schema.get("language", "en")
-    content_mode = rules_schema.get("content_mode", "podcast_speech")
     topic_kws = rules_schema.get("topic_keywords", [])
     prod_kws = rules_schema.get("product_keywords", [])
 
@@ -1122,21 +1337,23 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_d
         if total_dur < 10.0:
             continue
 
-        if total_dur <= 65.0 and content_mode != "gaming_visual":
+        if total_dur <= 65.0 and effective_mode != "gaming_visual":
             _, excitement_score = find_excitement_window(vp, target_len=min(max_dur, total_dur))
             clip_start = 0.0
             clip_len = min(max_dur, max(min(min_dur, total_dur - 0.05), total_dur - 0.05))
         else:
             eval_win = min(max_dur, max(35.0, min(52.0, total_dur)))
             clip_start, excitement_score = find_excitement_window(vp, target_len=eval_win)
-            clip_len = min(max_dur, max(min(min_dur, total_dur - 0.05), total_dur - clip_start - 0.05))
+            # حجز هامش إضافي (+14 ثانية) في المقاطع الطويلة ليتمكن فاحص البداية من تجاوز أي نصف جملة
+            rem_avail = max(min(min_dur, total_dur - 0.05), total_dur - clip_start - 0.05)
+            clip_len = min(rem_avail, max_dur + 14.0)
 
         sub_mp4 = os.path.join(WORK_DIR, f"eval_{idx:02d}.mp4")
         wav_16k = os.path.join(WORK_DIR, f"eval_{idx:02d}.wav")
 
         run_cmd(
             ["ffmpeg", "-y", "-ss", f"{clip_start:.2f}", "-i", vp, "-t", f"{clip_len:.2f}", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-c:a", "aac", sub_mp4],
-            timeout=90,
+            timeout=95,
         )
 
         words_list = []
@@ -1244,8 +1461,8 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_d
                     "transcript": transcript,
                 }
 
-    if content_mode == "gaming_visual" and best_visual:
-        print("🎮 [Stage 3 Mode] GAMING / STREAMER SPLIT-SCREEN MODE selected.")
+    if effective_mode == "gaming_visual" and best_visual:
+        print("🎮 [Stage 3 Mode] GAMING / STREAMER MODE selected.")
         return best_visual["clip"], best_visual["words"], best_visual["transcript"], "gaming_visual"
     if best_speech:
         print("🎙️ [Stage 3 Mode] PODCAST / CREATOR SPEECH MODE selected.")
@@ -1253,7 +1470,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_d
     if best_visual:
         print("🎮 [Stage 3 Mode] Auto-switched to VISUAL ACTION MODE.")
         return best_visual["clip"], best_visual["words"], best_visual["transcript"], "gaming_visual"
-    return None, [], "", content_mode
+    return None, [], "", effective_mode
 
 
 def build_vertical_track(source_clip, target_duration, active_mode, require_creator_focus=False, must_edit_cut=False):
@@ -1264,10 +1481,12 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
 
     out_v = os.path.join(WORK_DIR, "vertical_hd.mp4")
 
+    # لا تُفعّل الشاشة المقسومة أبداً إلا في وضع الألعاب/الستريم مع وجود كاميرا زاوية حقيقية ثابتة
     use_split_screen = (
         aspect >= 1.25
+        and active_mode == "gaming_visual"
         and face_info is not None
-        and (face_info["is_corner_cam"] or active_mode == "gaming_visual" or require_creator_focus)
+        and bool(face_info.get("is_true_corner_cam", False))
     )
 
     if use_split_screen:
@@ -1306,36 +1525,54 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
         return out_v, safe_dur, "split_screen"
 
     face_x = face_info["cx"] if face_info else 0.5
-    if aspect >= 1.0:
+    if aspect >= 1.25:
+        scaled_w = max(1080, int(round(1920 * aspect)))
+        scaled_w += scaled_w % 2
+        fallback_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
+        fallback_x -= fallback_x % 2
+        crop_x_expr = build_dynamic_podcast_crop_expr(source_clip, scaled_w, fallback_x)
+        base_vf = f"scale={scaled_w}:1920:flags=lanczos,crop=w=1080:h=1920:x={crop_x_expr}:y=0"
+        static_base_vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{fallback_x}:0"
+    elif aspect >= 1.0:
         scaled_w = max(1080, int(round(1920 * aspect)))
         scaled_w += scaled_w % 2
         crop_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
         base_vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{crop_x}:0"
+        static_base_vf = base_vf
     else:
         base_vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"
+        static_base_vf = base_vf
+
+    def _compose_vf(core_vf):
+        if must_edit_cut:
+            return (
+                f"{core_vf},"
+                f"scale=w='if(lt(mod(t,8.0),4.0),1080,1134)':h='if(lt(mod(t,8.0),4.0),1920,2016)':eval=frame:flags=lanczos,"
+                f"crop=1080:1920:(iw-1080)/2:(ih-1920)/2,"
+                f"eq=contrast=1.04:saturation=1.06,"
+                f"fps=30,format=yuv420p"
+            )
+        return f"{core_vf},fps=30,format=yuv420p"
 
     if must_edit_cut:
         print("🎞️ [Editorial Polish] Applying gentle 5% framing rhythm + subtle color grade (logo-safe).")
-        vf = (
-            f"{base_vf},"
-            f"scale=w='if(lt(mod(t,8.0),4.0),1080,1134)':h='if(lt(mod(t,8.0),4.0),1920,2016)':eval=frame:flags=lanczos,"
-            f"crop=1080:1920:(iw-1080)/2:(ih-1920)/2,"
-            f"eq=contrast=1.04:saturation=1.06,"
-            f"fps=30,format=yuv420p"
-        )
-    else:
-        vf = f"{base_vf},fps=30,format=yuv420p"
 
-    run_cmd(
-        ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
-        check=True,
+    res = run_cmd(
+        ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", _compose_vf(base_vf), "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
         timeout=160,
     )
+    if res.returncode != 0 or get_duration(out_v) < 5.0:
+        print("⚠️ [Framing Fallback] Falling back to static center framing.")
+        run_cmd(
+            ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", _compose_vf(static_base_vf), "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
+            check=True,
+            timeout=160,
+        )
     return out_v, safe_dur, "full_screen"
 
 
 def _is_campaign_title_echo(hook, campaign_name, creator):
-    """يكشف إذا كان العنوان مجرد تكرار لاسم الحملة الحرفي (مثل KITSCH X NIC VANS)."""
+    """يكشف إذا كان العنوان مجرد تكرار لاسم الحملة الحرفي."""
     h_norm = re.sub(r"[^a-z0-9\s]", " ", (hook or "").lower()).strip()
     if not h_norm:
         return True
@@ -1399,7 +1636,7 @@ def build_packaging(manifest, transcript_text, active_mode):
     def format_platform_caption(raw_cap, specific_mentions, extra_tag):
         base = (raw_cap or "").strip()
         if ai_brain.is_meta_placeholder(base):
-            base = f"{hook}\n\n{' '.join(specific_mentions)} {hashtags_str} {extra_tag}".strip()
+            base = f"{hook}\n\n{' '.join(specific_mentions)} {hashtags_str}".strip()
         all_known_m = set(tt_mentions + ig_mentions + yt_mentions)
         for m_other in all_known_m:
             if m_other not in specific_mentions:
@@ -1407,10 +1644,20 @@ def build_packaging(manifest, transcript_text, active_mode):
         for m_req in specific_mentions:
             if m_req.lower() not in base.lower():
                 base += f" {m_req}"
-        for tag in hashtags_list:
-            if tag.lower() not in base.lower():
+        for tag in list(hashtags_list) + [extra_tag]:
+            if tag and tag.lower() not in base.lower():
                 base += f" {tag}"
-        return re.sub(r"\s{2,}", " ", base).strip()
+        # إزالة أي تكرار للهاشتاجات (مثل #fyp #fyp)
+        seen_tags = set()
+        dedup_tokens = []
+        for tok in base.split():
+            if tok.startswith("#"):
+                tl = tok.lower()
+                if tl in seen_tags:
+                    continue
+                seen_tags.add(tl)
+            dedup_tokens.append(tok)
+        return " ".join(dedup_tokens).strip()
 
     yt_title = (ai_plan.get("youtube_title") or "").strip()
     if ai_brain.is_meta_placeholder(yt_title):
@@ -1434,7 +1681,7 @@ def build_packaging(manifest, transcript_text, active_mode):
 
 
 def render_hook_overlay(hook_headline, top_px=165):
-    """شريط عنوان رشيق وشفاف بسطر واحد (بدون صندوق أبيض ضخم) يختفي بنعومة بعد 2.8 ثانية."""
+    """شريط عنوان رشيق وشفاف بسطر واحد يختفي بنعومة بعد 2.8 ثانية."""
     overlay_png = os.path.join(WORK_DIR, "overlay.png")
     html_code = f"""<!DOCTYPE html><html><head><style>
     body {{ width: 1080px; height: 1920px; background: transparent; font-family: 'Liberation Sans', sans-serif; overflow: hidden; margin: 0; }}
@@ -1454,24 +1701,43 @@ def render_hook_overlay(hook_headline, top_px=165):
     return overlay_png
 
 
-def format_ass_time(seconds):
-    seconds = max(0.0, float(seconds))
-    h = int(seconds // 3600)
-    m = int((seconds % 3600) // 60)
-    s = int(seconds % 60)
-    cs = min(99, round((seconds - int(seconds)) * 100))
+def format_ass_cs(total_cs):
+    total_cs = max(0, int(total_cs))
+    h = total_cs // 360000
+    m = (total_cs % 360000) // 6000
+    s = (total_cs % 6000) // 100
+    cs = total_cs % 100
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
 def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
+    """
+    مولّد ترجمة نشطة بضمان رياضي (صفر تداخل) بين أي سطرين أو كلمتين حتى في الكلام السريع جداً.
+    """
     if not words:
         return None
+
+    clean_words = []
+    for w in sorted(words, key=lambda x: (float(x["start"]), float(x["end"]))):
+        tok = str(w.get("word") or "").strip()
+        if not tok:
+            continue
+        st = max(0.0, float(w["start"]))
+        en = max(st + 0.04, float(w["end"]))
+        if clean_words and st < clean_words[-1]["start"]:
+            st = clean_words[-1]["start"]
+            en = max(st + 0.04, en)
+        clean_words.append({"word": tok, "start": st, "end": en})
+
+    if not clean_words:
+        return None
+
     active_col = "&H0000FFFF&"
     margin_v = 940 if layout_mode == "split_screen" else 460
     font_size = 64 if layout_mode == "split_screen" else 68
 
     header = [
-        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "ScaledBorderAndShadow: yes", "",
+        "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
         f"Style: OpusPop,Liberation Sans,{font_size},&H00FFFFFF,&H0000FFFF,&H00000000,&H90000000,-1,0,0,0,100,100,1,0,1,8,4,2,65,65,{margin_v},1", "",
@@ -1479,10 +1745,11 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
     ]
 
     chunks, cur_chunk, cur_chars = [], [], 0
-    for w in words:
+    for w in clean_words:
         w_len = len(w["word"])
         silence_gap = (w["start"] - cur_chunk[-1]["end"]) if cur_chunk else 0.0
-        if cur_chunk and (silence_gap > 0.45 or cur_chars + 1 + w_len > 17 or len(cur_chunk) >= 3):
+        prev_ended_sent = bool(cur_chunk) and cur_chunk[-1]["word"].endswith((".", "!", "?"))
+        if cur_chunk and (prev_ended_sent or silence_gap > 0.42 or cur_chars + 1 + w_len > 16 or len(cur_chunk) >= 3):
             chunks.append(cur_chunk)
             cur_chunk, cur_chars = [w], w_len
         else:
@@ -1491,24 +1758,44 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
     if cur_chunk:
         chunks.append(cur_chunk)
 
-    events = []
-    for chunk in chunks:
+    raw_events = []
+    for c_idx, chunk in enumerate(chunks):
+        next_chunk_start = chunks[c_idx + 1][0]["start"] if (c_idx + 1) < len(chunks) else None
         for active_idx, active_w in enumerate(chunk):
             st_sec = active_w["start"]
             if active_idx + 1 < len(chunk):
-                next_st = chunk[active_idx + 1]["start"]
-                et_sec = min(next_st, active_w["end"] + 0.16)
-                et_sec = max(st_sec + 0.08, et_sec)
+                et_sec = chunk[active_idx + 1]["start"]
             else:
-                et_sec = max(st_sec + 0.15, active_w["end"] + 0.18)
+                et_sec = active_w["end"] + 0.16
+                if next_chunk_start is not None:
+                    et_sec = min(et_sec, next_chunk_start)
 
-            st = format_ass_time(st_sec)
-            et = format_ass_time(et_sec)
+            st_cs = int(round(st_sec * 100))
+            et_cs = int(round(et_sec * 100))
             parts = [
                 f"{{\\c{active_col}}}{w_item['word']}{{\\c&H00FFFFFF&}}" if i == active_idx else w_item["word"]
                 for i, w_item in enumerate(chunk)
             ]
-            events.append(f"Dialogue: 1,{st},{et},OpusPop,,0,0,0,,{{\\fscx106\\fscy106\\t(0,75,\\fscx100\\fscy100)}}{' '.join(parts)}")
+            raw_events.append([st_cs, et_cs, " ".join(parts)])
+
+    # ممر ضمان رياضي صارم: يمنع تداخل أي حدثين ولو بمقدار 10 مللي ثانية
+    events = []
+    last_end_cs = 0
+    for i, (st_cs, et_cs, line_txt) in enumerate(raw_events):
+        st_cs = max(st_cs, last_end_cs)
+        if i + 1 < len(raw_events):
+            et_cs = min(et_cs, raw_events[i + 1][0])
+        if et_cs - st_cs < 3:
+            continue
+        last_end_cs = et_cs
+        st_str = format_ass_cs(st_cs)
+        et_str = format_ass_cs(et_cs)
+        events.append(
+            f"Dialogue: 1,{st_str},{et_str},OpusPop,,0,0,0,,{{\\fscx105\\fscy105\\t(0,65,\\fscx100\\fscy100)}}{line_txt}"
+        )
+
+    if not events:
+        return None
 
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write("\n".join(header + events) + "\n")
@@ -1521,7 +1808,7 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
     payout = manifest.get("payout_rate", "$2.00 / 1K Views")
     plats = [p.upper() for p in ai_plan["target_platforms"]]
     constraints = manifest.get("rules_schema", {}).get("owner_constraints", "")
-    sub_note = "NATIVE SOURCE CAPTIONS KEPT (NO OVERLAP)" if native_subs else "GENERATED ACTIVE CAPTIONS"
+    sub_note = "NATIVE SOURCE CAPTIONS KEPT (NO OVERLAP)" if native_subs else "GENERATED ACTIVE CAPTIONS (ZERO-OVERLAP)"
     hook_note = "SLEEK 2.8s INTRO TITLE (AUTO-FADE)" if use_hook else "CLEAN FRAME (NO OVERLAY)"
 
     sections = [
@@ -1590,6 +1877,8 @@ def main():
     prod_kws = rules_schema.get("product_keywords", [])
     must_edit_cut = bool(rules_schema.get("must_edit_cut", False))
 
+    effective_mode, require_focus = resolve_effective_content_mode(manifest)
+
     min_d, max_d, is_explicit_max = resolve_adaptive_duration_bounds(manifest)
     hard_max_ceiling = max_d if is_explicit_max else 58.5
     eval_max_d = max(min_d + 6.0, max_d - 2.6) if (must_edit_cut and max_d >= 26.0) else max_d
@@ -1599,7 +1888,7 @@ def main():
     whisper_model = WhisperModel(whisper_size, device="cpu", compute_type="int8")
 
     best_clip, words_timed, transcript_str, active_mode = evaluate_pool_dual_mode(
-        pool_videos, manifest, whisper_model, min_dur=min_d, max_dur=eval_max_d
+        pool_videos, manifest, whisper_model, min_dur=min_d, max_dur=eval_max_d, effective_mode=effective_mode
     )
     if not best_clip:
         print("❌ No usable clip found after evaluating pool.")
@@ -1625,7 +1914,6 @@ def main():
     else:
         run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{dur:.2f}", master_wav], check=True, timeout=30)
 
-    require_focus = bool(rules_schema.get("require_creator_focus", active_mode == "gaming_visual"))
     framed_v, final_dur, layout_mode = build_vertical_track(
         best_clip, dur, active_mode, require_creator_focus=require_focus, must_edit_cut=must_edit_cut
     )

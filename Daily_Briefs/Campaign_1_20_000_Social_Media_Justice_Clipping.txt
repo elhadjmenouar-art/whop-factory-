@@ -1,7 +1,7 @@
 CAMPAIGN_NAME: $20,000+ Social Media Justice Clipping Campaign
 CREATOR_BRAND: $20,000+ Social Media Justice Clipp
 STATUS: ACTIVE
-NICHE: gaming
+NICHE: podcast
 PAYOUT_RATE: $3.00 / 1K Views
 REMAINING_BUDGET: $19,541 left / $20,833 (94% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube

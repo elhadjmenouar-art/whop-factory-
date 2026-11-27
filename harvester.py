@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import glob
+import html as html_lib
 import json
 import os
 import re
@@ -7,7 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
-from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
 import zipfile
 
 import cv2
@@ -30,6 +31,7 @@ STRICT_BANNED_KEYWORDS = [
     "casino", "roulette", "gambling", "betting", "sportsbook", "poker", "blackjack",
     "slot machine", "slots", "stake.com", "roobet", "1xbet", "bet365", "parions",
     "pari sportif", "jeux d'argent", "porn", "porno", "xxx", "nsfw", "onlyfans",
+    "only fans", "fanvue", "ai girl", "ai girlfriend", "creatorinseconds",
     "nudity", "nude", "naked", "strip", "sex", "erotic", "camgirl", "escort",
     "dating app", "tinder", "bumble", "hookup", "rencontre coquine",
 ]
@@ -55,9 +57,9 @@ def build_safe_url(host_parts, path_parts=None):
 
 
 def clean_and_normalize_url(raw_url):
-    u = str(raw_url).strip().replace("[", "").replace("]", "")
-    if "](" in str(raw_url):
-        u = str(raw_url).split("](")[-1]
+    u = html_lib.unescape(str(raw_url)).strip().replace("[", "").replace("]", "")
+    if "](" in u:
+        u = u.split("](")[-1]
     m = re.search(r"https?://[^\s\"'<>)\]]+", u)
     if m:
         u = m.group(0)
@@ -67,6 +69,20 @@ def clean_and_normalize_url(raw_url):
     return u
 
 
+def unwrap_google_redirect(url):
+    clean_u = clean_and_normalize_url(url)
+    try:
+        parsed = urlparse(clean_u)
+        if "google.com" in (parsed.netloc or "").lower() and parsed.path.startswith("/url"):
+            qs = parse_qs(parsed.query)
+            target = qs.get("q") or qs.get("url")
+            if target and target[0]:
+                return clean_and_normalize_url(unquote(target[0]))
+    except Exception:
+        pass
+    return clean_u
+
+
 def extract_all_clean_urls(text):
     if not text:
         return []
@@ -74,7 +90,7 @@ def extract_all_clean_urls(text):
     norm = re.sub(r"\bHttp://", "http://", norm)
     out = []
     for rm in re.findall(r"https?://[^\s\"'<>)\]]+", norm):
-        cu = clean_and_normalize_url(rm)
+        cu = unwrap_google_redirect(rm)
         if cu and len(cu) > 12 and cu not in out:
             out.append(cu)
     return out
@@ -96,13 +112,19 @@ def is_content_ethically_clean(text):
     if not text:
         return True, ""
     low = text.lower()
+    sanitized = re.sub(
+        r"\b(?:no|avoid|without|ban|banned|prohibited|not\s+allowed|interdit)\s+"
+        r"(?:casino|gambling|betting|nsfw|porn|nudity|adult|dating|sex|erotic)\b",
+        " ",
+        low,
+    )
     for bad_w in STRICT_BANNED_KEYWORDS:
-        if re.search(r"\b" + re.escape(bad_w) + r"\b", low):
+        if re.search(r"\b" + re.escape(bad_w) + r"\b", sanitized):
             return False, bad_w
     return True, ""
 
 
-def run_cmd(cmd, check=False, timeout=90):
+def run_cmd(cmd, check=False, timeout=180):
     try:
         return subprocess.run(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=check, timeout=timeout
@@ -310,19 +332,41 @@ def mark_campaign_completed_today(campaign_name):
         json.dump(ledger, f, ensure_ascii=False, indent=2)
 
 
-def fetch_google_doc_text(doc_url):
+def fetch_google_doc_text_and_links(doc_url):
+    """يقرأ نص مستند Google Docs + يستخرج كل الروابط المخفية خلف الكلمات (Hyperlinks) تلقائياً."""
     m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
     if not m:
-        return ""
-    export_u = build_safe_url(["docs", "google", "com"], ["document", "d", m.group(1), "export"]) + "?format=txt"
+        return "", []
+    doc_id = m.group(1)
+    txt_out = ""
+    hidden_links = []
+
+    export_txt = build_safe_url(["docs", "google", "com"], ["document", "d", doc_id, "export"]) + "?format=txt"
     try:
-        r = requests.get(export_u, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        r = requests.get(export_txt, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
         if r.status_code == 200 and len(r.text.strip()) > 20:
-            print(f"✅ [Google Docs] Extracted {len(r.text)} chars.")
-            return r.text
+            txt_out = r.text
     except Exception:
         pass
-    return ""
+
+    export_html = build_safe_url(["docs", "google", "com"], ["document", "d", doc_id, "export"]) + "?format=html"
+    try:
+        rh = requests.get(export_html, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        if rh.status_code == 200 and rh.text:
+            for raw_href in re.findall(r'href=["\'](https?://[^"\']+)["\']', rh.text, flags=re.IGNORECASE):
+                unwrapped = unwrap_google_redirect(raw_href)
+                if not unwrapped or doc_id in unwrapped:
+                    continue
+                if any(skip in unwrapped.lower() for skip in ("fonts.googleapis.com", "gstatic.com", "schemas.openxmlformats")):
+                    continue
+                if is_real_asset_url(unwrapped) and unwrapped not in hidden_links:
+                    hidden_links.append(unwrapped)
+    except Exception:
+        pass
+
+    if txt_out or hidden_links:
+        print(f"✅ [Google Docs] Extracted {len(txt_out)} chars & {len(hidden_links)} hidden hyperlink(s).")
+    return txt_out, hidden_links
 
 
 def fetch_google_sheet_text(sheet_url):
@@ -358,7 +402,7 @@ def fetch_notion_page_text_and_links(notion_url):
             }""")
             browser.close()
             txt = (data.get("text") or "").strip()
-            links = [clean_and_normalize_url(u) for u in data.get("urls", []) if is_real_asset_url(u)]
+            links = [unwrap_google_redirect(u) for u in data.get("urls", []) if is_real_asset_url(unwrap_google_redirect(u))]
             if txt:
                 print(f"   ✅ Extracted {len(txt)} chars and {len(links)} links from Notion.")
             return txt, list(dict.fromkeys(links))
@@ -383,7 +427,7 @@ def parse_xlsx_links(xlsx_path):
                         vals.append(sv)
                         urls.extend(extract_all_clean_urls(sv))
                     if cell.hyperlink and cell.hyperlink.target:
-                        tu = clean_and_normalize_url(cell.hyperlink.target)
+                        tu = unwrap_google_redirect(cell.hyperlink.target)
                         if tu.startswith("http"):
                             urls.append(tu)
                 if vals:
@@ -460,20 +504,20 @@ def harvest_dropbox_url(dbx_url, dl_dir):
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
             stream=True,
             allow_redirects=True,
-            timeout=60,
+            timeout=120,
         ) as r:
             ctype = (r.headers.get("content-type") or "").lower()
             if r.status_code == 200 and "text/html" not in ctype:
                 total_bytes = 0
-                max_bytes = 480 * 1024 * 1024
+                max_bytes = 1200 * 1024 * 1024
                 with open(tmp_pkg, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=524288):
+                    for chunk in r.iter_content(chunk_size=1048576):
                         if chunk:
                             f.write(chunk)
                             total_bytes += len(chunk)
                             if total_bytes >= max_bytes:
                                 hit_size_cap = True
-                                print("   ⚠️ Reached 480MB safety cap on Dropbox folder stream.")
+                                print("   ⚠️ Reached 1.2GB safety cap on Dropbox folder stream.")
                                 break
                 got_binary = os.path.exists(tmp_pkg) and os.path.getsize(tmp_pkg) > 15000
     except Exception as exc:
@@ -487,7 +531,7 @@ def harvest_dropbox_url(dbx_url, dl_dir):
                 zf.extractall(extract_dir)
             print("   ✅ Extracted Dropbox folder ZIP archive.")
         except Exception:
-            run_cmd(["unzip", "-q", "-o", tmp_pkg, "-d", extract_dir], timeout=45)
+            run_cmd(["unzip", "-q", "-o", tmp_pkg, "-d", extract_dir], timeout=90)
         _scan_extracted_dir_for_media(extract_dir, real_videos, overlay_banners, texts_out, discovered_urls)
         if real_videos or overlay_banners or texts_out or discovered_urls:
             return real_videos, overlay_banners, texts_out, discovered_urls
@@ -532,10 +576,10 @@ def harvest_dropbox_url(dbx_url, dl_dir):
                 break
             f_dl = _to_dropbox_direct_dl_url(fl)
             out_f = os.path.join(dl_dir, f"dbx_item_{len(real_videos)}.mp4")
-            r = requests.get(f_dl, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=45)
+            r = requests.get(f_dl, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120)
             if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower():
                 with open(out_f, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=524288):
+                    for chunk in r.iter_content(chunk_size=1048576):
                         if chunk:
                             f.write(chunk)
                 if get_duration(out_f) >= 8.0:
@@ -567,10 +611,10 @@ def download_gdrive_file(file_id, file_name, target_dir):
 
     dl_u = build_safe_url(["drive", "usercontent", "google", "com"], ["download"]) + f"?id={file_id}&export=download&confirm=t"
     try:
-        r = requests.get(dl_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=30)
+        r = requests.get(dl_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120)
         if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower():
             with open(out_path, "wb") as f:
-                for chunk in r.iter_content(chunk_size=524288):
+                for chunk in r.iter_content(chunk_size=1048576):
                     if chunk:
                         f.write(chunk)
             if (is_doc and os.path.getsize(out_path) > 40) or (not is_doc and get_duration(out_path) >= 8.0):
@@ -707,7 +751,7 @@ def resolve_youtube_channel_to_videos(channel_url):
                 ["yt-dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "6", "--no-warnings", tab_u],
                 use_warp=use_warp,
             )
-            res = run_cmd(cmd, timeout=30)
+            res = run_cmd(cmd, timeout=35)
             if res.returncode == 0 and res.stdout.strip().startswith("{"):
                 try:
                     data = json.loads(res.stdout)
@@ -744,7 +788,7 @@ def get_youtube_metadata(canonical_url):
             ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings"] + JS_RUNTIME_ARGS + [canonical_url],
             use_warp=use_warp,
         )
-        res = run_cmd(cmd, timeout=30)
+        res = run_cmd(cmd, timeout=35)
         if res.returncode == 0 and res.stdout.strip().startswith("{"):
             try:
                 data = json.loads(res.stdout)
@@ -842,9 +886,9 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
             base_cmd = (
                 [
                     "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
-                    "--socket-timeout", "15", "--retries", "2",
+                    "--socket-timeout", "20", "--retries", "2",
                     "--download-sections", section_arg,
-                    "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[height<=720]/b",
+                    "-f", "bv*[height<=1080][fps<=30][ext=mp4]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=720]/b",
                     "--merge-output-format", "mp4",
                     "-o", f"{out_base}.%(ext)s",
                 ]
@@ -852,7 +896,7 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
                 + extra_args
                 + [canonical_url]
             )
-            res = run_cmd(_wrap_net_cmd(base_cmd, use_warp=use_warp), timeout=95)
+            res = run_cmd(_wrap_net_cmd(base_cmd, use_warp=use_warp), timeout=150)
             dl_file = _find_downloaded_file(out_base)
             if dl_file:
                 if not has_burned_in_center_subtitles(dl_file) and not is_black_screen_cta_overlay(dl_file):
@@ -878,10 +922,10 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
     if any(clean_u.lower().split("?")[0].endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".webm")):
         out_mp4 = f"{out_base}.mp4"
         try:
-            r = requests.get(clean_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=45)
+            r = requests.get(clean_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120)
             if r.status_code == 200:
                 with open(out_mp4, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=524288):
+                    for chunk in r.iter_content(chunk_size=1048576):
                         if chunk:
                             f.write(chunk)
                 if get_duration(out_mp4) >= 8.0 and not has_burned_in_center_subtitles(out_mp4):
@@ -894,14 +938,14 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
         cmd = _wrap_net_cmd(
             [
                 "yt-dlp", "--no-playlist", "--no-check-certificates",
-                "-f", "b[height<=720][ext=mp4]/b[height<=720]/b",
+                "-f", "bv*[height<=1080][fps<=30][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=720]/b",
                 "--merge-output-format", "mp4",
                 "-o", f"{out_base}.%(ext)s",
                 clean_u,
             ],
             use_warp=use_warp,
         )
-        run_cmd(cmd, timeout=90)
+        run_cmd(cmd, timeout=150)
         dl_f = _find_downloaded_file(out_base)
         if dl_f and not has_burned_in_center_subtitles(dl_f) and not is_black_screen_cta_overlay(dl_f):
             print(f"   ✅ Extracted video via Universal Harvester ({get_duration(dl_f):.1f}s)")
@@ -911,32 +955,37 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
 
 
 def extract_platform_specific_mentions(full_text, ai_platform_mentions):
-    plat_map = {"tiktok": [], "instagram": [], "youtube": []}
-
-    if isinstance(ai_platform_mentions, dict):
-        for p_key in ("tiktok", "instagram", "youtube"):
-            vals = ai_platform_mentions.get(p_key, [])
-            if isinstance(vals, list):
-                for v in vals:
-                    if isinstance(v, str) and v.startswith("@") and v not in plat_map[p_key]:
-                        plat_map[p_key].append(v)
+    """يفصل منشن كل منصة بدقة (بما فيها الاختصارات YT: وTT: وIG:) بدون خلطها معاً."""
+    explicit_map = {"tiktok": [], "instagram": [], "youtube": []}
 
     for line in full_text.splitlines():
         low_l = line.lower()
         handles_in_line = re.findall(r"@[a-zA-Z0-9_.-]{2,30}", line)
         if not handles_in_line:
             continue
-        mentions_tiktok = "tiktok" in low_l or "tik tok" in low_l
-        mentions_ig = "instagram" in low_l or "reels" in low_l or "insta" in low_l
-        mentions_yt = "youtube" in low_l or "shorts" in low_l
+        mentions_tiktok = bool(re.search(r"\b(?:tiktok|tik\s?tok|tt)\b", low_l))
+        mentions_ig = bool(re.search(r"\b(?:instagram|insta|reels|ig)\b", low_l))
+        mentions_yt = bool(re.search(r"\b(?:youtube|shorts|yt)\b", low_l))
         if mentions_tiktok or mentions_ig or mentions_yt:
             for h in handles_in_line:
-                if mentions_tiktok and h not in plat_map["tiktok"]:
-                    plat_map["tiktok"].append(h)
-                if mentions_ig and h not in plat_map["instagram"]:
-                    plat_map["instagram"].append(h)
-                if mentions_yt and h not in plat_map["youtube"]:
-                    plat_map["youtube"].append(h)
+                if mentions_tiktok and h not in explicit_map["tiktok"]:
+                    explicit_map["tiktok"].append(h)
+                if mentions_ig and h not in explicit_map["instagram"]:
+                    explicit_map["instagram"].append(h)
+                if mentions_yt and h not in explicit_map["youtube"]:
+                    explicit_map["youtube"].append(h)
+
+    plat_map = {"tiktok": list(explicit_map["tiktok"]), "instagram": list(explicit_map["instagram"]), "youtube": list(explicit_map["youtube"])}
+
+    if isinstance(ai_platform_mentions, dict):
+        for p_key in ("tiktok", "instagram", "youtube"):
+            if plat_map[p_key]:
+                continue
+            vals = ai_platform_mentions.get(p_key, [])
+            if isinstance(vals, list):
+                for v in vals:
+                    if isinstance(v, str) and v.startswith("@") and v not in plat_map[p_key]:
+                        plat_map[p_key].append(v)
 
     return plat_map
 
@@ -1052,6 +1101,7 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
 
 
 def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
+    """يحفظ المقطع بدقة تصل إلى 1080p/30fps وبجودة صافية متوازنة دون تضخم غير ضروري."""
     dur = get_duration(raw_path)
     if dur < 8.0:
         return False
@@ -1059,11 +1109,12 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
     run_cmd(
         [
             "ffmpeg", "-y", "-i", raw_path, "-t", f"{clip_d:.2f}",
-            "-vf", "scale=-2:1080", "-r", "30",
-            "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-vf", "scale=-2:'min(1080,ih)'", "-r", "30",
+            "-c:v", "libx264", "-preset", "superfast", "-crf", "21",
+            "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", dest_path,
         ],
-        timeout=85,
+        timeout=180,
     )
     return get_duration(dest_path) >= 8.0
 
@@ -1087,12 +1138,15 @@ def harvest_single_brief(b_meta):
         ul = u.lower()
         if "docs.google.com/document" in ul:
             visited_docs.add(u)
-            txt = fetch_google_doc_text(u)
+            txt, hidden_links = fetch_google_doc_text_and_links(u)
             if txt:
                 all_docs.append(txt)
                 for cu in extract_all_clean_urls(txt):
                     if is_real_asset_url(cu) and cu not in expanded_urls:
                         expanded_urls.append(cu)
+            for hu in hidden_links:
+                if is_real_asset_url(hu) and hu not in expanded_urls:
+                    expanded_urls.append(hu)
         elif "docs.google.com/spreadsheets" in ul:
             visited_docs.add(u)
             sh = fetch_google_sheet_text(u)
@@ -1196,8 +1250,9 @@ def harvest_single_brief(b_meta):
     for idx, rv in enumerate(real_raw_videos[:3], start=1):
         dest = os.path.join(POOL_DIR, f"source_clip_{idx:02d}.mp4")
         if normalize_to_pool_clip(rv, dest, max_len=56.0):
+            size_mb = os.path.getsize(dest) / (1024 * 1024)
             saved_files.append(os.path.basename(dest))
-            print(f"📦 Saved clean raw pool clip #{idx}: {dest} ({get_duration(dest):.1f}s)")
+            print(f"📦 Saved clean raw pool clip #{idx}: {dest} ({get_duration(dest):.1f}s | {size_mb:.1f} MB)")
 
     if not saved_files:
         return False

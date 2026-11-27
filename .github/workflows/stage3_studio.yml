@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   render_campaign_video:
@@ -23,7 +24,39 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Download Harvested Pool Artifact (Supports Large Files)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p /tmp/artifact_pool Harvested_Pool
+          RUN_ID=""
+          if [ "${{ github.event_name }}" = "workflow_run" ]; then
+            RUN_ID="${{ github.event.workflow_run.id }}"
+          else
+            RUN_ID=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=harvested-pool&per_page=10" --jq '[.artifacts[] | select(.expired == false)] | .[0].workflow_run.id // empty' || true)
+          fi
+
+          if [ -n "$RUN_ID" ]; then
+            echo "📦 Downloading 'harvested-pool' artifact from Stage 2 run #$RUN_ID..."
+            if gh run download "$RUN_ID" -n harvested-pool -D /tmp/artifact_pool 2>/dev/null; then
+              if [ -f /tmp/artifact_pool/manifest.json ]; then
+                rm -f Harvested_Pool/*.mp4 Harvested_Pool/manifest.json
+                cp -r /tmp/artifact_pool/. Harvested_Pool/
+                echo "HAS_POOL=true" >> "$GITHUB_ENV"
+                ls -lh Harvested_Pool/
+              fi
+            else
+              echo "⚠️ No 'harvested-pool' artifact attached to run #$RUN_ID (Stage 2 was idle)."
+            fi
+          fi
+
+          if [ "${HAS_POOL:-}" != "true" ] && [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -f Harvested_Pool/manifest.json ]; then
+            echo "📂 Using existing Harvested_Pool/manifest.json from repository."
+            echo "HAS_POOL=true" >> "$GITHUB_ENV"
+          fi
+
       - name: Cache AI Stack, Whisper & Ollama Models
+        if: env.HAS_POOL == 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -36,6 +69,7 @@ jobs:
             stage3-ai-stack-v1-
 
       - name: Start Fast Local Ollama Brain (Qwen 2.5 1.5B)
+        if: env.HAS_POOL == 'true'
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
           nohup ollama serve >/tmp/ollama.log 2>&1 &
@@ -51,20 +85,24 @@ jobs:
           done
 
       - name: Install System Media Dependencies & Fonts
+        if: env.HAS_POOL == 'true'
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg libgl1 fonts-liberation
 
       - name: Install Studio AI Stack
+        if: env.HAS_POOL == 'true'
         run: |
           pip install --upgrade pip
           pip install -U ruff requests opencv-python-headless numpy faster-whisper mediapipe "scenedetect[opencv]" playwright
           playwright install --with-deps chromium
 
       - name: Run Stage 3 Video Studio
+        if: env.HAS_POOL == 'true'
         run: python3 -u self_healer.py studio.py
 
       - name: Commit Verified Video & Promo Kit
+        if: env.HAS_POOL == 'true'
         run: |
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 3 Studio Bot"

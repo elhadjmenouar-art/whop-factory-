@@ -10,20 +10,33 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   harvest_campaign_assets:
     if: "!contains(github.event.head_commit.message, 'Stage 1:') && !contains(github.event.head_commit.message, 'Stage 2:') && !contains(github.event.head_commit.message, 'Stage 3:') && !contains(github.event.head_commit.message, 'Delete ')"
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       PYTHONUNBUFFERED: "1"
+      DEBIAN_FRONTEND: "noninteractive"
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 5
+
+      - name: Cache Harvester Stack & Ollama Models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/ms-playwright
+            ~/.ollama/models
+          key: stage2-harvester-stack-v1-${{ runner.os }}
+          restore-keys: |
+            stage2-harvester-stack-v1-
 
       - name: Detect Exact Edited Brief File
         run: |
@@ -52,11 +65,11 @@ jobs:
 
       - name: Install System, Cloudflare WARP & ProxyChains4 Bridge
         run: |
-          sudo apt-get -o Acquire::ForceIPv4=true update
-          sudo apt-get -o Acquire::ForceIPv4=true install -y ffmpeg libgl1 curl git gpg proxychains4
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg libgl1 curl git gpg proxychains4
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || true
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list || true
-          sudo apt-get update && sudo apt-get install -y cloudflare-warp || true
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update && sudo apt-get -o Acquire::ForceIPv4=true install -y cloudflare-warp || true
           if command -v warp-cli >/dev/null 2>&1; then
             sudo warp-cli --accept-tos registration new || true
             sudo warp-cli --accept-tos mode proxy || true
@@ -84,10 +97,26 @@ jobs:
       - name: Run Stage 2 Smart Harvester
         run: python3 -u self_healer.py harvester.py
 
-      - name: Commit Harvested Pool
+      - name: Prepare Harvested Pool & Clean Previous Artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config --local user.email "bot@apexmindsdaily.com"
-          git config --local user.name "Stage 2 Harvester Bot"
-          git add -A Harvested_Pool/
-          git diff --staged --quiet || git commit -m "Stage 2: Harvested clean raw pool with AI blueprint"
-          git push
+          if [ -f Harvested_Pool/manifest.json ]; then
+            echo "POOL_READY=true" >> "$GITHUB_ENV"
+            ls -lh Harvested_Pool/
+            OLD_IDS=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=harvested-pool&per_page=20" --jq '.artifacts[].id' 2>/dev/null || true)
+            for aid in $OLD_IDS; do
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${aid}" >/dev/null 2>&1 || true
+            done
+          else
+            echo "⏸️ No new harvested pool created in this run."
+          fi
+
+      - name: Upload Harvested Pool Artifact (No 100MB Limit)
+        if: env.POOL_READY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: harvested-pool
+          path: Harvested_Pool/
+          retention-days: 2
+          if-no-files-found: error

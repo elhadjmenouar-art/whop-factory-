@@ -62,13 +62,14 @@ TRAILING_INCOMPLETE_WORDS = {
 }
 
 LEADING_CONTINUATION_WORDS = {
-    "AND", "BUT", "OR", "SO", "WHICH", "THAN", "THEN", "THAT",
+    "AND", "BUT", "OR", "SO", "WHICH", "THAN", "THEN", "THAT", "WHILE", "BECAUSE",
     "ET", "MAIS", "DONC", "OU", "ALORS",
 }
 
 LEADING_FRAGMENT_STARTERS = (
     "the more ", "the less ", "the longer ", "the better ", "the worse ",
     "so that ", "which is ", "which was ", "that's why ", "in order to ",
+    "while on ", "literally while ", "really while ", "and then ", "because ",
     "plus tu ", "moins tu ", "c'est pour ça ",
 )
 
@@ -531,9 +532,9 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
 
 def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
     """
-    يمنع البداية المبتورة بنصف جملة عند القص من وسط بودكاست أو مقطع مقصوص مسبقاً:
-    - يلتقط العبارات التكميلية (مثل 'The more...', 'And...', 'Which is...') حتى لو بدأ المقطع عند 0.0s.
-    - يفحص حتى 14.5 ثانية للوصول إلى بداية جملة كاملة ونظيفة.
+    يمنع البداية المبتورة بنصف كلمة أو نصف جملة عند القص من وسط بودكاست أو فيديو ألعاب طويل:
+    - يلتقط الكلام المقصوص فوراً عند الثانية 0.00–0.12s (دليل قاطع على قص وسط الكلمة).
+    - يبحث عن أول بداية جملة نظيفة (علامة ترقيم أو وقفة واضحة حتى 0.38s للستريمرز).
     """
     if len(words_list) < 6:
         return 0.0
@@ -544,26 +545,28 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
     opening_phrase = " ".join(str(w.get("orig") or w["word"]).lower() for w in words_list[:6])
 
     forced_mid_cut = clip_start_offset > 0.5 and first_w["start"] < 1.60
+    immediate_mid_word = first_w["start"] <= 0.12 and clip_len >= (min_dur + 10.0)
     obvious_fragment = (bool(first_orig) and first_orig[0].islower()) or first_orig.startswith(("...", "-", ","))
     starts_continuation = first_alpha in LEADING_CONTINUATION_WORDS
     starts_clause_fragment = any(opening_phrase.startswith(p) for p in LEADING_FRAGMENT_STARTERS)
 
     abrupt_short_fragment = False
-    if first_w["start"] < 0.12:
+    if first_w["start"] < 0.20:
         for i in range(min(5, len(words_list) - 1)):
-            if words_list[i]["word"].endswith((".", "!", "?")) and words_list[i]["end"] <= 2.5:
+            if words_list[i]["word"].endswith((".", "!", "?")) and words_list[i]["end"] <= 2.8:
                 abrupt_short_fragment = True
                 break
 
-    if not (forced_mid_cut or obvious_fragment or starts_continuation or starts_clause_fragment or abrupt_short_fragment):
+    if not (forced_mid_cut or immediate_mid_word or obvious_fragment or starts_continuation or starts_clause_fragment or abrupt_short_fragment):
         return 0.0
 
-    max_scan_sec = 14.5 if (clip_start_offset > 0.5 or starts_clause_fragment) else 8.0
-    max_scan_words = min(55, len(words_list) - 2)
+    max_scan_sec = 14.5 if (clip_start_offset > 0.5 or starts_clause_fragment or immediate_mid_word) else 8.5
+    max_scan_words = min(60, len(words_list) - 2)
 
     preferred_punct_cand = None
     any_punct_cand = None
     long_pause_cand = None
+    short_pause_cand = None
 
     for i in range(max_scan_words):
         cur_w = words_list[i]
@@ -571,7 +574,8 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
         if nxt_w["start"] > max_scan_sec:
             break
 
-        cand_start = max(cur_w["end"] + 0.02, nxt_w["start"] - 0.14)
+        gap = nxt_w["start"] - cur_w["end"]
+        cand_start = max(cur_w["end"] + 0.02, nxt_w["start"] - 0.10)
         if (clip_len - cand_start) < (min_dur - 1.0):
             break
 
@@ -585,12 +589,14 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur):
             if nxt_is_clean and preferred_punct_cand is None:
                 preferred_punct_cand = (cand_start, nxt_w["word"])
                 break
-        elif (nxt_w["start"] - cur_w["end"]) >= 0.65 and nxt_is_clean and long_pause_cand is None:
+        elif gap >= 0.60 and nxt_is_clean and long_pause_cand is None:
             long_pause_cand = (cand_start, nxt_w["word"])
-        elif starts_clause_fragment and cur_w["word"].endswith(",") and (nxt_w["start"] - cur_w["end"]) >= 0.30 and nxt_is_clean and long_pause_cand is None:
-            long_pause_cand = (cand_start, nxt_w["word"])
+        elif gap >= 0.38 and nxt_is_clean and short_pause_cand is None:
+            short_pause_cand = (cand_start, nxt_w["word"])
+        elif starts_clause_fragment and cur_w["word"].endswith(",") and gap >= 0.26 and nxt_is_clean and short_pause_cand is None:
+            short_pause_cand = (cand_start, nxt_w["word"])
 
-    chosen = preferred_punct_cand or any_punct_cand or long_pause_cand
+    chosen = preferred_punct_cand or any_punct_cand or long_pause_cand or short_pause_cand
     if chosen:
         cand_start, nxt_word = chosen
         print(f"✂️ [Clean Start] Skipped mid-sentence opening ('{first_orig}...') -> clean sentence start at {cand_start:.2f}s ('{nxt_word}').")
@@ -1395,7 +1401,7 @@ def evaluate_pool_dual_mode(video_paths, manifest, whisper_model, min_dur, max_d
         if total_dur < 10.0:
             continue
 
-        if total_dur <= 65.0 and effective_mode != "gaming_visual":
+        if total_dur <= 65.0:
             _, excitement_score = find_excitement_window(vp, target_len=min(max_dur, total_dur))
             clip_start = 0.0
             clip_len = min(max_dur, max(min(min_dur, total_dur - 0.05), total_dur - 0.05))
@@ -1549,28 +1555,50 @@ def build_vertical_track(source_clip, target_duration, active_mode, require_crea
         fx_px = face_info["cx"] * src_w
         fy_px = face_info["cy"] * src_h
         fw_px = face_info["bw"] * src_w
+        fh_px = face_info["bh"] * src_h
 
-        cam_w = int(round(max(src_w * 0.24, min(src_w * 0.44, fw_px * 3.4))))
-        cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
-        cam_h = int(round(cam_w * 760.0 / 1080.0))
+        # تضييق الاقتطاع داخل حدود كاميرا الزاوية بالضبط لمنع تسرب شريط جانبي من اللعبة
+        top_slot_h = 680
+        bot_slot_h = 1920 - top_slot_h
+
+        if face_info["cx"] <= 0.35:
+            edge_bound_w = fx_px * 1.90
+        elif face_info["cx"] >= 0.65:
+            edge_bound_w = (src_w - fx_px) * 1.90
+        else:
+            edge_bound_w = src_w * 0.28
+
+        tight_face_w = fw_px * 2.55
+        cam_w_raw = min(tight_face_w, edge_bound_w)
+        cam_w_raw = max(min(src_w * 0.16, edge_bound_w), min(src_w * 0.28, cam_w_raw))
+        cam_w = int(round(max(128, min(src_w, cam_w_raw))))
+        cam_w = max(128, cam_w - (cam_w % 2))
+
+        cam_h = int(round(cam_w * float(top_slot_h) / 1080.0))
         if cam_h > src_h:
             cam_h = src_h - (src_h % 2)
-            cam_w = int(round(cam_h * 1080.0 / 760.0))
+            cam_w = int(round(cam_h * 1080.0 / float(top_slot_h)))
             cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
         cam_h = max(96, cam_h - (cam_h % 2))
 
         x0 = int(round(max(0, min(src_w - cam_w, fx_px - (cam_w * 0.5)))))
-        y0 = int(round(max(0, min(src_h - cam_h, (fy_px + fw_px * 0.15) - (cam_h * 0.5)))))
+        y0 = int(round(max(0, min(src_h - cam_h, (fy_px + fh_px * 0.10) - (cam_h * 0.48)))))
         x0 = max(0, min(src_w - cam_w, x0 - (x0 % 2)))
         y0 = max(0, min(src_h - cam_h, y0 - (y0 % 2)))
 
-        print(f"✂️ [Split-Screen Layout] Top Cam crop={cam_w}x{cam_h}@{x0},{y0} -> 1080x760 | Bottom Gameplay -> 1080x1160")
+        print(
+            f"✂️ [Split-Screen Tight Cam] Source={src_w}x{src_h} | "
+            f"Cam crop={cam_w}x{cam_h}@{x0},{y0} -> 1080x{top_slot_h} (Sharpened) | "
+            f"Gameplay -> 1080x{bot_slot_h}"
+        )
         fc = (
-            f"[0:v]crop={cam_w}:{cam_h}:{x0}:{y0},scale=1080:760:flags=lanczos[cam];"
-            f"[0:v]scale=1080:1160:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop=1080:1160:(iw-1080)/2:(ih-1160)/2[game];"
+            f"[0:v]crop={cam_w}:{cam_h}:{x0}:{y0},"
+            f"scale=1080:{top_slot_h}:flags=lanczos,"
+            f"unsharp=5:5:0.75:3:3:0.25,eq=contrast=1.03:saturation=1.04[cam];"
+            f"[0:v]scale=1080:{bot_slot_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop=1080:{bot_slot_h}:(iw-1080)/2:(ih-{bot_slot_h})/2[game];"
             f"[cam][game]vstack=inputs=2,"
-            f"drawbox=x=0:y=758:w=1080:h=4:color=0x000000@0.9:t=fill,"
+            f"drawbox=x=0:y={top_slot_h - 2}:w=1080:h=4:color=0x000000@0.9:t=fill,"
             f"fps=30,format=yuv420p[vout]"
         )
         run_cmd(
@@ -1685,7 +1713,6 @@ def _build_safe_youtube_title(raw_title, hook, clean_creator, required_hashtags,
         hook_tc = hook.title()
         cleaned_raw = f"{clean_creator} — {hook_tc}" if clean_creator else hook_tc
 
-    # فصل الهاشتاجات والمنشن عن نص العنوان الأساسي
     body_tokens = []
     seen_tags = set()
     ordered_tags = []
@@ -1701,7 +1728,6 @@ def _build_safe_youtube_title(raw_title, hook, clean_creator, required_hashtags,
         else:
             body_tokens.append(tok)
 
-    # ضمان أولوية هاشتاجات صاحب الحملة الحقيقية ثم #shorts
     generic_tags = {"#viral", "#fyp", "#clips", "#reels", "#shorts", "#foryou"}
     priority_tags = [t for t in (required_hashtags or []) if t.startswith("#") and t.lower() not in generic_tags]
     final_tags = []
@@ -1715,7 +1741,6 @@ def _build_safe_youtube_title(raw_title, hook, clean_creator, required_hashtags,
         hook_tc = hook.title()
         body = f"{clean_creator} — {hook_tc}" if clean_creator else hook_tc
 
-    # حساب المساحة بدقة حتى لا يُقطع أي هاشتاج أبداً
     kept_tags = []
     for tag in final_tags:
         candidate_tail = " ".join(kept_tags + [tag])
@@ -1876,7 +1901,7 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
         return None
 
     active_col = "&H0000FFFF&"
-    margin_v = 940 if layout_mode == "split_screen" else 460
+    margin_v = 1000 if layout_mode == "split_screen" else 460
     font_size = 64 if layout_mode == "split_screen" else 68
 
     header = [
@@ -2055,7 +2080,7 @@ def main():
     master_wav = os.path.join(WORK_DIR, "master.wav")
     if has_audio_stream(best_clip):
         fade_st = max(0.0, dur - 0.30)
-        af_chain = f"dynaudnorm=f=150:g=15:p=0.92,afade=t=out:st={fade_st:.2f}:d=0.30"
+        af_chain = f"dynaudnorm=f=150:g=15:p=0.92,afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d=0.30"
         run_cmd(
             ["ffmpeg", "-y", "-i", best_clip, "-vn", "-t", f"{dur:.2f}", "-af", af_chain, "-ar", "44100", "-ac", "2", master_wav],
             check=True,

@@ -149,6 +149,17 @@ def get_duration(file_path):
         return 0.0
 
 
+def get_video_resolution(file_path):
+    try:
+        res = run_cmd(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", file_path],
+            timeout=15,
+        )
+        return res.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
 def check_warp_proxy_alive():
     trace_u = build_safe_url(["www", "cloudflare", "com"], ["cdn-cgi", "trace"])
     for _ in range(2):
@@ -883,12 +894,13 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
                     os.remove(old_f)
                 except Exception:
                     pass
+            # جلب أعلى دقة حقيقية حتى 1080p (بما فيها 1080p60 للألعاب) دون السقوط إلى 480p
             base_cmd = (
                 [
                     "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
                     "--socket-timeout", "20", "--retries", "2",
                     "--download-sections", section_arg,
-                    "-f", "bv*[height<=1080][fps<=30][ext=mp4]+ba[ext=m4a]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=720]/b",
+                    "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/b",
                     "--merge-output-format", "mp4",
                     "-o", f"{out_base}.%(ext)s",
                 ]
@@ -900,7 +912,8 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
             dl_file = _find_downloaded_file(out_base)
             if dl_file:
                 if not has_burned_in_center_subtitles(dl_file) and not is_black_screen_cta_overlay(dl_file):
-                    print(f"   ✅ Sliced clean clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s)!")
+                    res_str = get_video_resolution(dl_file)
+                    print(f"   ✅ Sliced clean clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s | {res_str})!")
                     harvested.append(dl_file)
                     slice_ok = True
                     break
@@ -938,7 +951,7 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
         cmd = _wrap_net_cmd(
             [
                 "yt-dlp", "--no-playlist", "--no-check-certificates",
-                "-f", "bv*[height<=1080][fps<=30][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=720]/b",
+                "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/b",
                 "--merge-output-format", "mp4",
                 "-o", f"{out_base}.%(ext)s",
                 clean_u,
@@ -948,7 +961,7 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
         run_cmd(cmd, timeout=150)
         dl_f = _find_downloaded_file(out_base)
         if dl_f and not has_burned_in_center_subtitles(dl_f) and not is_black_screen_cta_overlay(dl_f):
-            print(f"   ✅ Extracted video via Universal Harvester ({get_duration(dl_f):.1f}s)")
+            print(f"   ✅ Extracted video via Universal Harvester ({get_duration(dl_f):.1f}s | {get_video_resolution(dl_f)})")
             return dl_f
 
     return None
@@ -1101,7 +1114,7 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
 
 
 def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
-    """يحفظ المقطع بدقة تصل إلى 1080p/30fps وبجودة صافية متوازنة دون تضخم غير ضروري."""
+    """يحفظ المقطع بدقة 1080p حقيقية ومعدل 30fps بجودة عالية (CRF 18) دون تشويش تفاصيل الوجه."""
     dur = get_duration(raw_path)
     if dur < 8.0:
         return False
@@ -1109,9 +1122,9 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
     run_cmd(
         [
             "ffmpeg", "-y", "-i", raw_path, "-t", f"{clip_d:.2f}",
-            "-vf", "scale=-2:'min(1080,ih)'", "-r", "30",
-            "-c:v", "libx264", "-preset", "superfast", "-crf", "21",
-            "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p",
+            "-vf", "scale=-2:'min(1080,ih)':flags=lanczos", "-r", "30",
+            "-c:v", "libx264", "-preset", "superfast", "-crf", "18",
+            "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", dest_path,
         ],
         timeout=180,
@@ -1251,8 +1264,9 @@ def harvest_single_brief(b_meta):
         dest = os.path.join(POOL_DIR, f"source_clip_{idx:02d}.mp4")
         if normalize_to_pool_clip(rv, dest, max_len=56.0):
             size_mb = os.path.getsize(dest) / (1024 * 1024)
+            res_str = get_video_resolution(dest)
             saved_files.append(os.path.basename(dest))
-            print(f"📦 Saved clean raw pool clip #{idx}: {dest} ({get_duration(dest):.1f}s | {size_mb:.1f} MB)")
+            print(f"📦 Saved clean raw pool clip #{idx}: {dest} ({get_duration(dest):.1f}s | {res_str} | {size_mb:.1f} MB)")
 
     if not saved_files:
         return False

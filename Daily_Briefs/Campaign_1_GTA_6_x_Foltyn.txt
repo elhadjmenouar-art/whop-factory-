@@ -10,7 +10,9 @@ ALLOWED_PLATFORMS: tiktok, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/ec9a0d02-4ff0-4d0d-a85f-9b5bcf699388
 
---- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+--- PASTE_OWNER_FILES_AND_RULES_BELOW --- 
+
+https://youtu.be/Cwv3u-4HIMI?si=ojDvmvT_VYCctHeM
 
 https://docs.google.com/document/d/1Ty8QZVEyLbMRrT0X9doqrSs2DLACPbEEa3GGtRdsYzo/edit?usp=drivesdk
 

@@ -10,6 +10,7 @@ import sys
 import time
 from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
 import zipfile
+import zlib
 
 import cv2
 import gdown
@@ -47,6 +48,33 @@ NON_ASSET_HOSTS = {
     "instagram.com", "www.instagram.com",
     "facebook.com", "www.facebook.com", "fb.watch",
 }
+
+KNOWN_DOC_OR_STORAGE_DOMAINS = (
+    "docs.google.com",
+    "drive.google.com",
+    "dropbox.com",
+    "dropboxusercontent.com",
+    "notion.so",
+    "notion.site",
+    "notion.com",
+)
+
+KNOWN_VIDEO_PLATFORM_DOMAINS = (
+    "youtube.com",
+    "youtu.be",
+    "vimeo.com",
+    "twitch.tv",
+    "kick.com",
+    "rumble.com",
+    "loom.com",
+    "frame.io",
+    "streamable.com",
+    "dailymotion.com",
+    "medal.tv",
+)
+
+VIDEO_EXT_RE = re.compile(r"\.(?:mp4|mov|mkv|webm|m4v|avi)\b", flags=re.IGNORECASE)
+DOC_EXT_RE = re.compile(r"\.(?:txt|md|pdf|docx|doc|xlsx|xls|csv)\b", flags=re.IGNORECASE)
 
 
 def build_safe_url(host_parts, path_parts=None):
@@ -96,7 +124,29 @@ def extract_all_clean_urls(text):
     return out
 
 
+def _host_matches(host, domain_tuple):
+    h = (host or "").lower().split(":")[0]
+    return any(h == d or h.endswith("." + d) for d in domain_tuple)
+
+
+def is_notion_url(u):
+    try:
+        host = (urlparse(u.strip()).netloc or "").lower().split(":")[0]
+    except Exception:
+        return False
+    return _host_matches(host, ("notion.so", "notion.site", "notion.com"))
+
+
+def is_direct_media_or_doc_file_url(u):
+    try:
+        path = (urlparse(u.strip()).path or "").lower()
+    except Exception:
+        return False
+    return bool(VIDEO_EXT_RE.search(path) or DOC_EXT_RE.search(path))
+
+
 def is_real_asset_url(u):
+    """يقبل روابط المستندات والتخزين ومنصات الفيديو والملفات المباشرة فقط، ويتجاهل الروابط الترويجية مثل arcade.software."""
     try:
         parsed = urlparse(u.strip())
         host = (parsed.netloc or "").lower().split(":")[0]
@@ -105,7 +155,13 @@ def is_real_asset_url(u):
         return False
     if not host or host in NON_ASSET_HOSTS:
         return False
-    return "/shorts/" not in path
+    if "/shorts/" in path and _host_matches(host, ("youtube.com", "youtu.be")):
+        return False
+    if _host_matches(host, KNOWN_DOC_OR_STORAGE_DOMAINS):
+        return True
+    if _host_matches(host, KNOWN_VIDEO_PLATFORM_DOMAINS):
+        return True
+    return is_direct_media_or_doc_file_url(u)
 
 
 def is_content_ethically_clean(text):
@@ -228,6 +284,23 @@ def has_burned_in_center_subtitles(video_path):
     return hits >= 2
 
 
+def classify_video_candidate(video_path, label, clean_list, fallback_list, overlay_list):
+    dur = get_duration(video_path)
+    if dur < 8.0:
+        return False
+    if is_black_screen_cta_overlay(video_path):
+        print(f"   🏷️ CTA Overlay Banner detected: '{label}'")
+        overlay_list.append(video_path)
+        return True
+    if not has_burned_in_center_subtitles(video_path):
+        print(f"   ✅ Clean raw video: '{label}' ({dur:.1f}s | {get_video_resolution(video_path)})")
+        clean_list.append(video_path)
+        return True
+    print(f"   ℹ️ Kept '{label}' ({dur:.1f}s) in fallback pool (pre-captioned/graphic visual).")
+    fallback_list.append(video_path)
+    return True
+
+
 def parse_numeric_payout(payout_str, body_text=""):
     combined = f"{payout_str} {body_text[:600]}"
     matches = re.findall(
@@ -343,19 +416,19 @@ def mark_campaign_completed_today(campaign_name):
         json.dump(ledger, f, ensure_ascii=False, indent=2)
 
 
-def fetch_google_doc_text_and_links(doc_url):
-    """يقرأ نص مستند Google Docs + يستخرج كل الروابط المخفية خلف الكلمات (Hyperlinks) تلقائياً."""
-    m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
-    if not m:
-        return "", []
-    doc_id = m.group(1)
+# ==============================================================================
+# PHASE 1 READERS: Google Docs, Google Sheets, Notion, DOCX, PDF, XLSX, TXT/CSV
+# ==============================================================================
+
+
+def fetch_google_doc_by_id(doc_id):
     txt_out = ""
     hidden_links = []
 
     export_txt = build_safe_url(["docs", "google", "com"], ["document", "d", doc_id, "export"]) + "?format=txt"
     try:
         r = requests.get(export_txt, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-        if r.status_code == 200 and len(r.text.strip()) > 20:
+        if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower() and len(r.text.strip()) > 20:
             txt_out = r.text
     except Exception:
         pass
@@ -363,7 +436,7 @@ def fetch_google_doc_text_and_links(doc_url):
     export_html = build_safe_url(["docs", "google", "com"], ["document", "d", doc_id, "export"]) + "?format=html"
     try:
         rh = requests.get(export_html, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-        if rh.status_code == 200 and rh.text:
+        if rh.status_code == 200 and rh.text and "<html" in rh.text.lower():
             for raw_href in re.findall(r'href=["\'](https?://[^"\']+)["\']', rh.text, flags=re.IGNORECASE):
                 unwrapped = unwrap_google_redirect(raw_href)
                 if not unwrapped or doc_id in unwrapped:
@@ -380,14 +453,18 @@ def fetch_google_doc_text_and_links(doc_url):
     return txt_out, hidden_links
 
 
-def fetch_google_sheet_text(sheet_url):
-    m = re.search(r"/spreadsheets/d/([a-zA-Z0-9_-]+)", sheet_url)
+def fetch_google_doc_text_and_links(doc_url):
+    m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
     if not m:
-        return ""
-    export_u = build_safe_url(["docs", "google", "com"], ["spreadsheets", "d", m.group(1), "export"]) + "?format=csv"
+        return "", []
+    return fetch_google_doc_by_id(m.group(1))
+
+
+def fetch_google_sheet_by_id(sheet_id):
+    export_u = build_safe_url(["docs", "google", "com"], ["spreadsheets", "d", sheet_id, "export"]) + "?format=csv"
     try:
         r = requests.get(export_u, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-        if r.status_code == 200 and len(r.text.strip()) > 10:
+        if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower() and len(r.text.strip()) > 10:
             print(f"✅ [Google Sheets] Extracted {len(r.text)} chars.")
             return r.text
     except Exception:
@@ -395,14 +472,47 @@ def fetch_google_sheet_text(sheet_url):
     return ""
 
 
+def fetch_google_sheet_text(sheet_url):
+    m = re.search(r"/spreadsheets/d/([a-zA-Z0-9_-]+)", sheet_url)
+    if not m:
+        return ""
+    return fetch_google_sheet_by_id(m.group(1))
+
+
 def fetch_notion_page_text_and_links(notion_url):
-    print(f"📘 [Notion Reader] Rendering Notion page: {notion_url}")
+    """يقرأ جميع نطاقات Notion (app.notion.com وnotion.site وnotion.so) بعد اكتمال تحميل المحتوى ويستخرج النص وكل الروابط."""
+    clean_u = clean_and_normalize_url(notion_url)
+    print(f"📘 [Notion Reader] Rendering Notion page: {clean_u}")
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
-            page.goto(clean_and_normalize_url(notion_url), timeout=25000, wait_until="domcontentloaded")
-            page.wait_for_timeout(4000)
+            context = browser.new_context(
+                locale="en-US",
+                viewport={"width": 1366, "height": 900},
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            )
+            page = context.new_page()
+            page.goto(clean_u, timeout=30000, wait_until="domcontentloaded")
+
+            for _ in range(18):
+                page.wait_for_timeout(500)
+                cur_len = page.evaluate("() => document.body ? document.body.innerText.trim().length : 0")
+                if cur_len and cur_len > 120:
+                    break
+
+            try:
+                page.evaluate("""() => {
+                    document.querySelectorAll('[role="button"][aria-expanded="false"]').forEach(el => {
+                        try { el.click(); } catch (e) {}
+                    });
+                }""")
+            except Exception:
+                pass
+
+            for _ in range(4):
+                page.mouse.wheel(0, 1600)
+                page.wait_for_timeout(600)
+
             data = page.evaluate("""() => {
                 const txt = document.body ? document.body.innerText : '';
                 const urls = [];
@@ -412,11 +522,17 @@ def fetch_notion_page_text_and_links(notion_url):
                 return {text: txt, urls: urls};
             }""")
             browser.close()
+
             txt = (data.get("text") or "").strip()
-            links = [unwrap_google_redirect(u) for u in data.get("urls", []) if is_real_asset_url(unwrap_google_redirect(u))]
-            if txt:
-                print(f"   ✅ Extracted {len(txt)} chars and {len(links)} links from Notion.")
-            return txt, list(dict.fromkeys(links))
+            raw_links = list(data.get("urls", [])) + extract_all_clean_urls(txt)
+            links = []
+            for raw_u in raw_links:
+                cu = unwrap_google_redirect(raw_u)
+                if cu and cu != clean_u and is_real_asset_url(cu) and cu not in links:
+                    links.append(cu)
+            if txt or links:
+                print(f"   ✅ Extracted {len(txt)} chars and {len(links)} link(s) from Notion.")
+            return txt[:8000], links
     except Exception as exc:
         print(f"   -> Notion read note: {exc}")
     return "", []
@@ -424,6 +540,14 @@ def fetch_notion_page_text_and_links(notion_url):
 
 def parse_xlsx_links(xlsx_path):
     chunks, urls = [], []
+    if xlsx_path.lower().endswith(".csv"):
+        try:
+            with open(xlsx_path, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()[:8000]
+            return txt, [u for u in extract_all_clean_urls(txt) if is_real_asset_url(u)]
+        except Exception:
+            return "", []
+
     try:
         import openpyxl
 
@@ -456,6 +580,357 @@ def parse_xlsx_links(xlsx_path):
     return "\n".join(chunks[:300]), clean_urls
 
 
+def extract_docx_text_and_links(docx_path):
+    text_out = ""
+    urls = []
+    try:
+        with zipfile.ZipFile(docx_path, "r") as zf:
+            if "word/document.xml" in zf.namelist():
+                xml_str = zf.read("word/document.xml").decode("utf-8", errors="ignore")
+                xml_str = re.sub(r"</w:p>", "\n", xml_str)
+                xml_str = re.sub(r"<w:tab/>", " ", xml_str)
+                plain = html_lib.unescape(re.sub(r"<[^>]+>", "", xml_str))
+                text_out = re.sub(r"[ \t]+", " ", plain)
+                text_out = re.sub(r"\n{3,}", "\n\n", text_out).strip()
+                urls.extend(extract_all_clean_urls(text_out))
+            for name in zf.namelist():
+                if name.endswith(".rels"):
+                    rel_xml = zf.read(name).decode("utf-8", errors="ignore")
+                    for target in re.findall(r'Target="(https?://[^"]+)"', rel_xml):
+                        u = unwrap_google_redirect(target)
+                        if u.startswith("http"):
+                            urls.append(u)
+    except Exception:
+        pass
+    clean_urls = [u for u in dict.fromkeys(urls) if is_real_asset_url(u)]
+    return text_out[:8000], clean_urls
+
+
+def extract_pdf_text_and_links(pdf_path):
+    text_parts = []
+    urls = []
+
+    if shutil.which("pdftotext"):
+        res = run_cmd(["pdftotext", pdf_path, "-"], timeout=25)
+        if res.returncode == 0 and res.stdout.strip():
+            text_parts.append(res.stdout.strip())
+
+    if not text_parts:
+        for mod_name in ("pypdf", "PyPDF2"):
+            try:
+                mod = __import__(mod_name)
+                reader = mod.PdfReader(pdf_path)
+                for pg in reader.pages[:25]:
+                    pt = (pg.extract_text() or "").strip()
+                    if pt:
+                        text_parts.append(pt)
+                break
+            except Exception:
+                pass
+
+    try:
+        with open(pdf_path, "rb") as f:
+            raw_bytes = f.read(15 * 1024 * 1024)
+        for m_uri in re.findall(rb"/URI\s*\(([^)]{6,400})\)", raw_bytes):
+            try:
+                u = unwrap_google_redirect(m_uri.decode("utf-8", errors="ignore"))
+                if u.startswith("http"):
+                    urls.append(u)
+            except Exception:
+                pass
+
+        if not text_parts:
+            chunks = []
+            for stream_m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", raw_bytes, flags=re.DOTALL):
+                chunk = stream_m.group(1)
+                try:
+                    data = zlib.decompress(chunk)
+                except Exception:
+                    data = chunk
+                if b"Tj" not in data and b"TJ" not in data:
+                    continue
+                for lit in re.findall(rb"\(([^()\\]{2,200})\)", data):
+                    s = lit.decode("latin-1", errors="ignore").strip()
+                    if s and sum(c.isprintable() for c in s) / max(1, len(s)) > 0.85:
+                        chunks.append(s)
+            if chunks:
+                text_parts.append(" ".join(chunks[:800]))
+    except Exception:
+        pass
+
+    full_txt = "\n".join(text_parts).strip()
+    urls.extend(extract_all_clean_urls(full_txt))
+    clean_urls = [u for u in dict.fromkeys(urls) if is_real_asset_url(u)]
+    return full_txt[:8000], clean_urls
+
+
+def extract_text_and_links_from_local_file(fp):
+    low = fp.lower()
+    if low.endswith((".xlsx", ".xls", ".csv")):
+        return parse_xlsx_links(fp)
+    if low.endswith(".docx"):
+        return extract_docx_text_and_links(fp)
+    if low.endswith(".pdf"):
+        return extract_pdf_text_and_links(fp)
+    if low.endswith((".txt", ".md")):
+        try:
+            with open(fp, "r", encoding="utf-8", errors="ignore") as f:
+                txt = f.read()[:8000]
+            return txt, [u for u in extract_all_clean_urls(txt) if is_real_asset_url(u)]
+        except Exception:
+            return "", []
+    return "", []
+
+
+# ==============================================================================
+# GOOGLE DRIVE DUAL-ENGINE INVENTORY (gdown exact metadata + Playwright fallback)
+# ==============================================================================
+
+
+def _classify_drive_item(label, hint=""):
+    combo = f"{label} {hint}".lower()
+    if VIDEO_EXT_RE.search(combo):
+        return "video"
+    if DOC_EXT_RE.search(combo):
+        return "doc_file"
+    if any(k in combo for k in ("google docs", "google document", "type: document")):
+        return "gdoc"
+    if any(k in combo for k in ("google sheets", "spreadsheet", "feuille de calcul")):
+        return "gsheet"
+    if any(k in combo for k in ("video", "vidéo", "quicktime", "mpeg", "movie")):
+        return "video"
+    if any(k in combo for k in ("pdf", "word", "document", "readme", "rules", "guide", "brief", "instruction", "caption", "script")):
+        return "doc_file"
+    return "unknown"
+
+
+def download_gdrive_file(file_id, file_name, target_dir, expect_doc=False):
+    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}"
+    has_doc_ext = bool(DOC_EXT_RE.search(safe_name))
+    has_vid_ext = bool(VIDEO_EXT_RE.search(safe_name))
+    if not expect_doc and not has_doc_ext and not has_vid_ext:
+        safe_name += ".mp4"
+    out_path = os.path.join(target_dir, f"{file_id[:8]}_{safe_name}")
+
+    def _valid_file(p):
+        if not p or not os.path.exists(p):
+            return False
+        if expect_doc or has_doc_ext:
+            return os.path.getsize(p) > 25
+        return get_duration(p) >= 8.0
+
+    try:
+        res = gdown.download(id=file_id, output=out_path, quiet=True, fuzzy=True)
+        if _valid_file(res):
+            return res
+    except Exception as exc:
+        print(f"   -> gdown note ({file_id}): {exc}")
+
+    dl_u = build_safe_url(["drive", "usercontent", "google", "com"], ["download"]) + f"?id={file_id}&export=download&confirm=t"
+    try:
+        with requests.get(dl_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=180) as r:
+            ctype = (r.headers.get("content-type") or "").lower()
+            if r.status_code == 200 and "text/html" not in ctype:
+                with open(out_path, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1048576):
+                        if chunk:
+                            f.write(chunk)
+                if _valid_file(out_path):
+                    return out_path
+    except Exception:
+        pass
+    return None
+
+
+def _list_gdrive_folder_via_gdown(folder_url):
+    items = []
+    try:
+        res = gdown.download_folder(
+            url=clean_and_normalize_url(folder_url),
+            quiet=True,
+            remaining_ok=True,
+            skip_download=True,
+        )
+        if isinstance(res, list):
+            for ent in res:
+                fid = getattr(ent, "id", None)
+                rel_p = getattr(ent, "path", None) or getattr(ent, "local_path", None) or ""
+                if not fid and isinstance(ent, (list, tuple)) and len(ent) >= 2:
+                    fid, rel_p = ent[0], ent[1]
+                if fid:
+                    name = os.path.basename(str(rel_p).rstrip("/\\")) or f"drive_{str(fid)[:8]}"
+                    items.append({"id": str(fid), "label": name, "hint": str(rel_p), "is_folder": False})
+    except Exception as exc:
+        print(f"   -> gdown folder index note: {exc}")
+    return items
+
+
+def _list_gdrive_folder_via_playwright(folder_url):
+    m_fid = re.search(r"/folders/([a-zA-Z0-9_-]+)", folder_url)
+    parent_id = m_fid.group(1) if m_fid else ""
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(
+                locale="en-US",
+                viewport={"width": 1366, "height": 900},
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            )
+            page = context.new_page()
+            page.goto(clean_and_normalize_url(folder_url), timeout=25000, wait_until="domcontentloaded")
+            page.wait_for_timeout(3500)
+            for _ in range(4):
+                page.mouse.wheel(0, 1800)
+                page.wait_for_timeout(700)
+
+            items = page.evaluate("""(parentId) => {
+                const out = [];
+                const seen = new Set();
+                document.querySelectorAll('[data-id]').forEach(el => {
+                    const id = el.getAttribute('data-id');
+                    if (!id || id.length < 18 || id === parentId || seen.has(id)) return;
+                    seen.add(id);
+
+                    const candidates = [];
+                    const addCand = (s) => {
+                        if (s && s.trim()) candidates.push(s.trim());
+                    };
+                    addCand(el.getAttribute('data-tooltip'));
+                    addCand(el.getAttribute('aria-label'));
+                    el.querySelectorAll('[data-tooltip], [aria-label], [title]').forEach(ch => {
+                        addCand(ch.getAttribute('data-tooltip'));
+                        addCand(ch.getAttribute('aria-label'));
+                        addCand(ch.getAttribute('title'));
+                    });
+                    const innerLines = (el.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean);
+                    if (innerLines.length) addCand(innerLines[0]);
+
+                    const hint = candidates.join(' | ') + ' | ' + innerLines.slice(0, 3).join(' ');
+                    const htmlLow = (el.innerHTML || '').toLowerCase();
+                    const hintLow = hint.toLowerCase();
+
+                    // اختيار أطول اسم غير مبتور بـ "..."
+                    let bestLabel = candidates.find(c => /\\.(mp4|mov|mkv|webm|pdf|docx|doc|txt|md|xlsx|xls|csv)\\b/i.test(c) && !c.endsWith('...'))
+                        || candidates.find(c => !c.endsWith('...') && c.length >= 3)
+                        || (innerLines[0] || '');
+
+                    const hasFileExt = /\\.(mp4|mov|mkv|webm|m4v|avi|pdf|docx|doc|txt|md|xlsx|xls|csv)\\b/i.test(hint);
+                    const looksMediaOrDoc = hasFileExt || /\\b(video|vidéo|quicktime|google docs|google sheets|document|spreadsheet|pdf)\\b/i.test(hintLow);
+                    const isFolder = !looksMediaOrDoc && (
+                        htmlLow.includes('folder') ||
+                        /\\b(folder|dossier)\\b/i.test(hintLow) ||
+                        htmlLow.includes('shared_folder')
+                    );
+                    out.push({id: id, label: bestLabel.slice(0, 180), hint: hint.slice(0, 320), is_folder: isFolder});
+                });
+                return out;
+            }""", parent_id)
+            browser.close()
+            return items or []
+    except Exception as exc:
+        print(f"   -> Drive Playwright scan note: {exc}")
+        return []
+
+
+def inventory_gdrive_folder(folder_url, work_dir, depth=0, visited_folders=None):
+    """يجرد مجلد Google Drive بالكامل (مستندات + فيديوهات) ويقرأ كل ملفات القواعد فيه فوراً."""
+    if visited_folders is None:
+        visited_folders = set()
+    m_fid = re.search(r"/folders/([a-zA-Z0-9_-]+)", folder_url)
+    fid_key = m_fid.group(1) if m_fid else folder_url
+    if depth > 2 or fid_key in visited_folders:
+        return [], [], []
+    visited_folders.add(fid_key)
+
+    print(f"📂 [Drive Inventory] Scanning folder (depth={depth}): {folder_url}")
+    gdown_items = _list_gdrive_folder_via_gdown(folder_url)
+    if gdown_items:
+        print(f"   ✅ gdown indexed {len(gdown_items)} file(s) with exact names.")
+
+    has_doc_in_gdown = any(_classify_drive_item(it["label"], it["hint"]) in ("doc_file", "gdoc", "gsheet") for it in gdown_items)
+    pw_items = []
+    if not gdown_items or not has_doc_in_gdown:
+        pw_items = _list_gdrive_folder_via_playwright(folder_url)
+        if pw_items:
+            print(f"   🔎 Browser view indexed {len(pw_items)} Drive item(s).")
+
+    merged_by_id = {}
+    for it in pw_items:
+        merged_by_id[it["id"]] = dict(it)
+    for it in gdown_items:
+        if it["id"] in merged_by_id:
+            merged_by_id[it["id"]]["label"] = it["label"]
+            merged_by_id[it["id"]]["hint"] = f"{it['hint']} | {merged_by_id[it['id']].get('hint', '')}"
+            merged_by_id[it["id"]]["is_folder"] = False
+        else:
+            merged_by_id[it["id"]] = dict(it)
+
+    docs_texts = []
+    discovered_urls = []
+    video_candidates = []
+    subfolders = []
+
+    for item in merged_by_id.values():
+        fid = item["id"]
+        label = item.get("label") or f"item_{fid[:8]}"
+        hint = item.get("hint") or ""
+
+        if item.get("is_folder"):
+            subfolders.append(build_safe_url(["drive", "google", "com"], ["drive", "folders", fid]))
+            continue
+
+        kind = _classify_drive_item(label, hint)
+        if kind == "gdoc":
+            txt, links = fetch_google_doc_by_id(fid)
+            if txt:
+                docs_texts.append(f"[Drive Google Doc: {label}]\n{txt}")
+            discovered_urls.extend(links)
+        elif kind == "gsheet":
+            sh = fetch_google_sheet_by_id(fid)
+            if sh:
+                docs_texts.append(f"[Drive Google Sheet: {label}]\n{sh[:5000]}")
+                discovered_urls.extend([u for u in extract_all_clean_urls(sh) if is_real_asset_url(u)])
+        elif kind == "doc_file":
+            print(f"   📄 Reading Drive document: '{label}'...")
+            p_doc = download_gdrive_file(fid, label, work_dir, expect_doc=True)
+            if p_doc:
+                dt, du = extract_text_and_links_from_local_file(p_doc)
+                if dt:
+                    print(f"   ✅ Extracted {len(dt)} chars from Drive doc '{label}'.")
+                    docs_texts.append(f"[Drive Doc: {label}]\n{dt}")
+                discovered_urls.extend(du)
+            else:
+                txt, links = fetch_google_doc_by_id(fid)
+                if txt:
+                    docs_texts.append(f"[Drive Google Doc: {label}]\n{txt}")
+                discovered_urls.extend(links)
+        elif kind == "video":
+            video_candidates.append({"source": "gdrive", "id": fid, "label": label})
+        else:
+            # ملف غير محدد الامتداد: قد يكون Google Doc أو فيديو بدون امتداد ظاهر
+            txt, links = fetch_google_doc_by_id(fid)
+            if txt or links:
+                if txt:
+                    docs_texts.append(f"[Drive Doc: {label}]\n{txt}")
+                discovered_urls.extend(links)
+            else:
+                video_candidates.append({"source": "gdrive", "id": fid, "label": label})
+
+    if depth < 2 and subfolders:
+        for sf in list(dict.fromkeys(subfolders))[:5]:
+            s_docs, s_urls, s_vids = inventory_gdrive_folder(sf, work_dir, depth=depth + 1, visited_folders=visited_folders)
+            docs_texts.extend(s_docs)
+            discovered_urls.extend(s_urls)
+            video_candidates.extend(s_vids)
+
+    return docs_texts, list(dict.fromkeys(discovered_urls)), video_candidates
+
+
+# ==============================================================================
+# DROPBOX SMART INDIVIDUAL-FILE INVENTORY (JSON interception — no broken 1.2GB ZIP)
+# ==============================================================================
+
+
 def _to_dropbox_direct_dl_url(raw_url):
     clean_u = clean_and_normalize_url(raw_url)
     parsed = urlparse(clean_u)
@@ -466,250 +941,241 @@ def _to_dropbox_direct_dl_url(raw_url):
     return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, new_query, ""))
 
 
-def _scan_extracted_dir_for_media(extract_dir, real_videos, overlay_banners, texts_out, discovered_urls):
-    for root_d, _, files in os.walk(extract_dir):
-        for fn in sorted(files):
-            if fn.startswith(".") or "__MACOSX" in root_d:
-                continue
-            fp = os.path.join(root_d, fn)
-            low_fn = fn.lower()
-            if low_fn.endswith((".xlsx", ".xls", ".csv")):
-                xt, xu = parse_xlsx_links(fp)
-                if xt:
-                    texts_out.append(xt)
-                discovered_urls.extend(xu)
-            elif low_fn.endswith((".txt", ".md")):
-                try:
-                    with open(fp, "r", encoding="utf-8", errors="ignore") as tf:
-                        t_content = tf.read()
-                    texts_out.append(t_content[:3000])
-                    discovered_urls.extend([u for u in extract_all_clean_urls(t_content) if is_real_asset_url(u)])
-                except Exception:
-                    pass
-            elif low_fn.endswith((".mp4", ".mov", ".mkv", ".webm")):
-                if len(real_videos) >= 3 and len(overlay_banners) >= 1:
-                    continue
-                if get_duration(fp) >= 8.0:
-                    if is_black_screen_cta_overlay(fp):
-                        print(f"   🏷️ Dropbox CTA Overlay Banner: '{fn}'")
-                        overlay_banners.append(fp)
-                    elif not has_burned_in_center_subtitles(fp):
-                        print(f"   ✅ Clean raw Dropbox video: '{fn}' ({get_duration(fp):.1f}s)")
-                        real_videos.append(fp)
-                    else:
-                        print(f"   ⚠️ Skipped '{fn}' (pre-burned subtitles detected).")
+def _extract_dropbox_entries_from_json(obj, out_files, out_dirs):
+    if isinstance(obj, list):
+        for item in obj:
+            _extract_dropbox_entries_from_json(item, out_files, out_dirs)
+    elif isinstance(obj, dict):
+        href = obj.get("href") or obj.get("url") or obj.get("link") or ""
+        fname = obj.get("filename") or obj.get("name") or obj.get("file_name") or ""
+        is_dir = bool(obj.get("is_dir") or obj.get("isDir") or obj.get("is_folder"))
+        size_bytes = obj.get("bytes") or obj.get("size") or 0
+        if isinstance(href, str) and "dropbox.com/" in href and isinstance(fname, str) and fname.strip():
+            clean_h = clean_and_normalize_url(href)
+            rec = {
+                "href": clean_h,
+                "filename": fname.strip(),
+                "bytes": int(size_bytes) if isinstance(size_bytes, (int, float)) else 0,
+            }
+            if is_dir or "/scl/fo/" in clean_h:
+                if clean_h not in [d["href"] for d in out_dirs]:
+                    out_dirs.append(rec)
+            else:
+                if clean_h not in [f["href"] for f in out_files]:
+                    out_files.append(rec)
+        for v in obj.values():
+            if isinstance(v, (dict, list)):
+                _extract_dropbox_entries_from_json(v, out_files, out_dirs)
 
 
-def harvest_dropbox_url(dbx_url, dl_dir):
-    dl_u = _to_dropbox_direct_dl_url(dbx_url)
-    print(f"📦 [Dropbox Harvester] Downloading from Dropbox: {dl_u[:90]}...")
-    tmp_pkg = os.path.join(dl_dir, f"dbx_pkg_{int(time.time())}.bin")
-
-    real_videos, overlay_banners, texts_out, discovered_urls = [], [], [], []
-    got_binary = False
-    hit_size_cap = False
-
+def _download_dropbox_single_file(file_url, out_path, max_mb=950):
+    dl_u = _to_dropbox_direct_dl_url(file_url)
     try:
         with requests.get(
             dl_u,
             headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
             stream=True,
             allow_redirects=True,
-            timeout=120,
+            timeout=150,
         ) as r:
             ctype = (r.headers.get("content-type") or "").lower()
-            if r.status_code == 200 and "text/html" not in ctype:
-                total_bytes = 0
-                max_bytes = 1200 * 1024 * 1024
-                with open(tmp_pkg, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1048576):
-                        if chunk:
-                            f.write(chunk)
-                            total_bytes += len(chunk)
-                            if total_bytes >= max_bytes:
-                                hit_size_cap = True
-                                print("   ⚠️ Reached 1.2GB safety cap on Dropbox folder stream.")
-                                break
-                got_binary = os.path.exists(tmp_pkg) and os.path.getsize(tmp_pkg) > 15000
-    except Exception as exc:
-        print(f"   -> Dropbox HTTP stream note: {exc}")
-
-    if got_binary and (zipfile.is_zipfile(tmp_pkg) or hit_size_cap):
-        extract_dir = os.path.join(dl_dir, f"dbx_unzipped_{int(time.time())}")
-        os.makedirs(extract_dir, exist_ok=True)
-        try:
-            with zipfile.ZipFile(tmp_pkg, "r") as zf:
-                zf.extractall(extract_dir)
-            print("   ✅ Extracted Dropbox folder ZIP archive.")
-        except Exception:
-            run_cmd(["unzip", "-q", "-o", tmp_pkg, "-d", extract_dir], timeout=90)
-        _scan_extracted_dir_for_media(extract_dir, real_videos, overlay_banners, texts_out, discovered_urls)
-        if real_videos or overlay_banners or texts_out or discovered_urls:
-            return real_videos, overlay_banners, texts_out, discovered_urls
-
-    if got_binary and get_duration(tmp_pkg) >= 8.0:
-        vid_path = tmp_pkg + ".mp4"
-        os.rename(tmp_pkg, vid_path)
-        if is_black_screen_cta_overlay(vid_path):
-            overlay_banners.append(vid_path)
-        elif not has_burned_in_center_subtitles(vid_path):
-            print(f"   ✅ Clean raw Dropbox single video ({get_duration(vid_path):.1f}s)")
-            real_videos.append(vid_path)
-        return real_videos, overlay_banners, texts_out, discovered_urls
-
-    print("   🔎 Inspecting Dropbox folder via headless browser for individual files...")
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
-            page.goto(clean_and_normalize_url(dbx_url), timeout=25000, wait_until="domcontentloaded")
-            page.wait_for_timeout(4500)
-            for _ in range(3):
-                page.mouse.wheel(0, 1400)
-                page.wait_for_timeout(900)
-            file_links = page.evaluate("""() => {
-                const res = [];
-                const seen = new Set();
-                document.querySelectorAll('a[href]').forEach(a => {
-                    const h = a.href || '';
-                    if ((h.includes('/scl/fi/') || h.includes('/s/')) && !seen.has(h)) {
-                        seen.add(h);
-                        res.push(h);
-                    }
-                });
-                return res;
-            }""")
-            browser.close()
-
-        print(f"   -> Found {len(file_links)} individual Dropbox file links.")
-        for fl in file_links[:6]:
-            if len(real_videos) >= 3:
-                break
-            f_dl = _to_dropbox_direct_dl_url(fl)
-            out_f = os.path.join(dl_dir, f"dbx_item_{len(real_videos)}.mp4")
-            r = requests.get(f_dl, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120)
-            if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower():
-                with open(out_f, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1048576):
-                        if chunk:
-                            f.write(chunk)
-                if get_duration(out_f) >= 8.0:
-                    if is_black_screen_cta_overlay(out_f):
-                        overlay_banners.append(out_f)
-                    elif not has_burned_in_center_subtitles(out_f):
-                        print(f"   ✅ Downloaded Dropbox file ({get_duration(out_f):.1f}s)")
-                        real_videos.append(out_f)
-    except Exception as exc:
-        print(f"   -> Dropbox browser fallback note: {exc}")
-
-    return real_videos, overlay_banners, texts_out, discovered_urls
-
-
-def download_gdrive_file(file_id, file_name, target_dir):
-    safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}.mp4"
-    is_doc = safe_name.lower().endswith((".txt", ".xlsx", ".csv", ".md"))
-    if not is_doc and not safe_name.lower().endswith((".mp4", ".mov", ".mkv", ".webm")):
-        safe_name += ".mp4"
-    out_path = os.path.join(target_dir, safe_name)
-
-    try:
-        res = gdown.download(id=file_id, output=out_path, quiet=True, fuzzy=True)
-        if res and os.path.exists(out_path):
-            if (is_doc and os.path.getsize(out_path) > 40) or (not is_doc and get_duration(out_path) >= 8.0):
-                return out_path
-    except Exception as exc:
-        print(f"   -> gdown note ({file_id}): {exc}")
-
-    dl_u = build_safe_url(["drive", "usercontent", "google", "com"], ["download"]) + f"?id={file_id}&export=download&confirm=t"
-    try:
-        r = requests.get(dl_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120)
-        if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower():
+            if r.status_code != 200 or "text/html" in ctype:
+                return None
+            total = 0
+            cap_bytes = max_mb * 1024 * 1024
             with open(out_path, "wb") as f:
                 for chunk in r.iter_content(chunk_size=1048576):
                     if chunk:
                         f.write(chunk)
-            if (is_doc and os.path.getsize(out_path) > 40) or (not is_doc and get_duration(out_path) >= 8.0):
+                        total += len(chunk)
+                        if total > cap_bytes:
+                            return None
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 30:
                 return out_path
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"   -> Dropbox single file download note: {exc}")
     return None
 
 
-def harvest_gdrive_folder(folder_url, gdrive_dir, depth=0):
-    if depth > 2:
-        return [], [], [], []
-    print(f"📂 [Drive Harvester] Scanning folder (depth={depth}): {folder_url}")
-    m_fid = re.search(r"/folders/([a-zA-Z0-9_-]+)", folder_url)
-    parent_id = m_fid.group(1) if m_fid else ""
-    items = []
+def _scan_extracted_dir_for_media(extract_dir, docs_texts, discovered_urls, local_video_paths):
+    for root_d, _, files in os.walk(extract_dir):
+        for fn in sorted(files):
+            if fn.startswith(".") or "__MACOSX" in root_d:
+                continue
+            fp = os.path.join(root_d, fn)
+            if DOC_EXT_RE.search(fn):
+                dt, du = extract_text_and_links_from_local_file(fp)
+                if dt:
+                    docs_texts.append(f"[Dropbox Doc: {fn}]\n{dt}")
+                discovered_urls.extend(du)
+            elif VIDEO_EXT_RE.search(fn):
+                if get_duration(fp) >= 8.0:
+                    local_video_paths.append({"source": "local", "path": fp, "label": fn})
+
+
+def inventory_dropbox_url(dbx_url, work_dir, depth=0, visited_dbx=None):
+    """يجرد Dropbox عبر التقاط JSON الشبكي والـ DOM لجلب المستندات وروابط الفيديوهات الفردية دون تحميل ZIP ضخم مقطوع."""
+    if visited_dbx is None:
+        visited_dbx = set()
+    clean_u = clean_and_normalize_url(dbx_url)
+    if depth > 1 or clean_u in visited_dbx:
+        return [], [], []
+    visited_dbx.add(clean_u)
+
+    docs_texts, discovered_urls, video_candidates = [], [], []
+    is_folder_link = "/scl/fo/" in clean_u or "/sh/" in clean_u
+
+    if not is_folder_link:
+        print(f"📦 [Dropbox File] Inspecting single Dropbox link: {clean_u[:85]}...")
+        base_name = os.path.basename(urlparse(clean_u).path) or f"dbx_{int(time.time())}.mp4"
+        if DOC_EXT_RE.search(base_name):
+            out_doc = os.path.join(work_dir, re.sub(r"[^a-zA-Z0-9._-]", "_", base_name))
+            p_doc = _download_dropbox_single_file(clean_u, out_doc, max_mb=40)
+            if p_doc:
+                dt, du = extract_text_and_links_from_local_file(p_doc)
+                if dt:
+                    docs_texts.append(f"[Dropbox Doc: {base_name}]\n{dt}")
+                discovered_urls.extend(du)
+        else:
+            video_candidates.append({"source": "dropbox_file", "url": clean_u, "label": base_name, "bytes": 0})
+        return docs_texts, list(dict.fromkeys(discovered_urls)), video_candidates
+
+    print(f"📦 [Dropbox Inventory] Inspecting folder individually (no giant ZIP): {clean_u[:85]}...")
+    found_files = []
+    found_dirs = []
+
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            page = browser.new_page()
-            page.goto(clean_and_normalize_url(folder_url), timeout=20000, wait_until="domcontentloaded")
-            page.wait_for_timeout(3000)
-            items = page.evaluate("""(parentId) => {
-                const out = [];
+            context = browser.new_context(
+                locale="en-US",
+                viewport={"width": 1366, "height": 900},
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+            )
+            page = context.new_page()
+
+            def _on_resp(resp):
+                try:
+                    ctype = (resp.headers.get("content-type") or "").lower()
+                    if resp.status == 200 and ("json" in ctype or "list_shared_link" in resp.url):
+                        _extract_dropbox_entries_from_json(resp.json(), found_files, found_dirs)
+                except Exception:
+                    pass
+
+            page.on("response", _on_resp)
+            page.goto(clean_u, timeout=30000, wait_until="domcontentloaded")
+            page.wait_for_timeout(5000)
+            try:
+                page.keyboard.press("Escape")
+            except Exception:
+                pass
+            for _ in range(4):
+                page.mouse.wheel(0, 1600)
+                page.wait_for_timeout(850)
+
+            dom_links = page.evaluate("""() => {
+                const res = [];
                 const seen = new Set();
-                document.querySelectorAll('[data-id]').forEach(el => {
-                    const id = el.getAttribute('data-id');
-                    const txt = (el.innerText || el.getAttribute('aria-label') || '').trim();
-                    const htmlStr = (el.innerHTML || '').toLowerCase();
-                    const firstLine = txt.split('\\n')[0].trim();
-                    const hasExt = /\\.(mp4|mov|mkv|webm|xlsx|xls|csv|txt|pdf|doc|docx)$/i.test(firstLine);
-                    const isFolder = !hasExt && (htmlStr.includes('folder') || txt.toLowerCase().includes('dossier') || !firstLine.includes('.'));
-                    if (id && id.length >= 20 && id !== parentId && !seen.has(id)) {
-                        seen.add(id);
-                        out.push({id: id, label: firstLine, is_folder: isFolder});
+                document.querySelectorAll('a[href]').forEach(a => {
+                    const h = a.href || '';
+                    const txt = (a.innerText || a.getAttribute('aria-label') || '').trim();
+                    if ((h.includes('/scl/fi/') || h.includes('/s/') || h.includes('preview=')) && !seen.has(h)) {
+                        seen.add(h);
+                        res.push({href: h, filename: txt || h.split('/').pop()});
                     }
                 });
-                return out;
-            }""", parent_id)
+                return res;
+            }""") or []
+
+            page_html = page.content() or ""
             browser.close()
+
+        for dlk in dom_links:
+            ch = clean_and_normalize_url(dlk.get("href", ""))
+            if ch and ch not in [f["href"] for f in found_files]:
+                found_files.append({"href": ch, "filename": dlk.get("filename", "dropbox_item"), "bytes": 0})
+
+        unescaped_html = page_html.replace("\\/", "/").replace("\\u0026", "&")
+        for m_fi in re.findall(r"https://www\.dropbox\.com/scl/fi/[a-zA-Z0-9_-]+/[^\"'\s<>\\]+", unescaped_html):
+            ch = clean_and_normalize_url(m_fi)
+            if ch and ch not in [f["href"] for f in found_files]:
+                fn = unquote(os.path.basename(urlparse(ch).path)) or "dropbox_file"
+                found_files.append({"href": ch, "filename": fn, "bytes": 0})
     except Exception as exc:
-        print(f"   -> Drive scan note: {exc}")
+        print(f"   -> Dropbox inspection note: {exc}")
 
-    real_videos, overlay_banners, texts_out, discovered_urls, subfolders = [], [], [], [], []
-    for item in items:
-        fid = item["id"]
-        label = item["label"] or f"item_{fid[:8]}"
-        low_l = label.lower()
+    print(f"   -> Dropbox discovered {len(found_files)} individual file(s) & {len(found_dirs)} subfolder(s).")
 
-        if low_l.endswith((".xlsx", ".xls", ".csv")) or "xlsx" in low_l:
-            px = download_gdrive_file(fid, label if low_l.endswith(".xlsx") else label + ".xlsx", gdrive_dir)
-            if px:
-                xt, xu = parse_xlsx_links(px)
-                if xt:
-                    texts_out.append(xt)
-                discovered_urls.extend(xu)
-        elif any(low_l.endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".webm")):
-            if len(real_videos) >= 3 and len(overlay_banners) >= 1:
-                continue
-            print(f"   ⬇️ Downloading Drive video: '{label}'...")
-            pv = download_gdrive_file(fid, label, gdrive_dir)
-            if pv and get_duration(pv) >= 8.0:
-                if is_black_screen_cta_overlay(pv):
-                    print(f"   🏷️ Detected CTA Overlay Banner (black-screen): '{label}'")
-                    overlay_banners.append(pv)
-                elif not has_burned_in_center_subtitles(pv):
-                    print(f"   ✅ Clean raw Drive video: '{label}' ({get_duration(pv):.1f}s)")
-                    real_videos.append(pv)
-                else:
-                    print(f"   ⚠️ Skipped '{label}' (pre-burned subtitles detected).")
-        elif item.get("is_folder"):
-            subfolders.append(build_safe_url(["drive", "google", "com"], ["drive", "folders", fid]))
+    for f_ent in found_files:
+        fn = f_ent["filename"]
+        fh = f_ent["href"]
+        if DOC_EXT_RE.search(fn):
+            print(f"   📄 Reading Dropbox document: '{fn}'...")
+            safe_fn = re.sub(r"[^a-zA-Z0-9._-]", "_", fn)
+            p_doc = _download_dropbox_single_file(fh, os.path.join(work_dir, f"dbx_{safe_fn}"), max_mb=40)
+            if p_doc:
+                dt, du = extract_text_and_links_from_local_file(p_doc)
+                if dt:
+                    print(f"   ✅ Extracted {len(dt)} chars from Dropbox doc '{fn}'.")
+                    docs_texts.append(f"[Dropbox Doc: {fn}]\n{dt}")
+                discovered_urls.extend(du)
+        elif VIDEO_EXT_RE.search(fn) or "/scl/fi/" in fh:
+            video_candidates.append({"source": "dropbox_file", "url": fh, "label": fn, "bytes": f_ent.get("bytes", 0)})
 
-    if len(real_videos) < 2 and depth < 2:
-        for sf in list(dict.fromkeys(subfolders))[:4]:
-            rv, ov, tx, du = harvest_gdrive_folder(sf, gdrive_dir, depth=depth + 1)
-            real_videos.extend(rv)
-            overlay_banners.extend(ov)
-            texts_out.extend(tx)
-            discovered_urls.extend(du)
-            if len(real_videos) >= 2:
-                break
+    if not found_files and not found_dirs:
+        dl_zip_u = _to_dropbox_direct_dl_url(clean_u)
+        try:
+            with requests.get(
+                dl_zip_u,
+                headers={"User-Agent": "Mozilla/5.0"},
+                stream=True,
+                allow_redirects=True,
+                timeout=45,
+            ) as r:
+                ctype = (r.headers.get("content-type") or "").lower()
+                clen = int(r.headers.get("content-length") or 0)
+                max_zip_mb = 550
+                if r.status_code == 200 and "text/html" not in ctype:
+                    if clen > max_zip_mb * 1024 * 1024:
+                        print(f"   ⚠️ Dropbox folder ZIP is {clen / (1024 * 1024):.0f} MB (too large for bulk ZIP); skipping.")
+                    else:
+                        tmp_zip = os.path.join(work_dir, f"dbx_small_{int(time.time())}.bin")
+                        got = 0
+                        exceeded = False
+                        with open(tmp_zip, "wb") as f:
+                            for chunk in r.iter_content(chunk_size=1048576):
+                                if chunk:
+                                    f.write(chunk)
+                                    got += len(chunk)
+                                    if got > max_zip_mb * 1024 * 1024:
+                                        exceeded = True
+                                        break
+                        if not exceeded and zipfile.is_zipfile(tmp_zip):
+                            ex_dir = os.path.join(work_dir, f"dbx_unzip_{int(time.time())}")
+                            os.makedirs(ex_dir, exist_ok=True)
+                            with zipfile.ZipFile(tmp_zip, "r") as zf:
+                                zf.extractall(ex_dir)
+                            _scan_extracted_dir_for_media(ex_dir, docs_texts, discovered_urls, video_candidates)
+                        elif not exceeded and get_duration(tmp_zip) >= 8.0:
+                            mp4_p = tmp_zip + ".mp4"
+                            os.rename(tmp_zip, mp4_p)
+                            video_candidates.append({"source": "local", "path": mp4_p, "label": "dropbox_video.mp4"})
+        except Exception as exc:
+            print(f"   -> Dropbox safe ZIP fallback note: {exc}")
 
-    return real_videos, overlay_banners, texts_out, discovered_urls
+    if depth < 1 and found_dirs:
+        for d_ent in found_dirs[:3]:
+            sd, su, sv = inventory_dropbox_url(d_ent["href"], work_dir, depth=depth + 1, visited_dbx=visited_dbx)
+            docs_texts.extend(sd)
+            discovered_urls.extend(su)
+            video_candidates.extend(sv)
+
+    return docs_texts, list(dict.fromkeys(discovered_urls)), video_candidates
+
+
+# ==============================================================================
+# YOUTUBE & UNIVERSAL VIDEO DOWNLOADERS (Intact WARP + ProxyChains4 + 1080p60)
+# ==============================================================================
 
 
 def is_youtube_channel_or_tab_url(url):
@@ -894,7 +1360,6 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
                     os.remove(old_f)
                 except Exception:
                     pass
-            # جلب أعلى دقة حقيقية حتى 1080p (بما فيها 1080p60 للألعاب) دون السقوط إلى 480p
             base_cmd = (
                 [
                     "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
@@ -911,13 +1376,12 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
             res = run_cmd(_wrap_net_cmd(base_cmd, use_warp=use_warp), timeout=150)
             dl_file = _find_downloaded_file(out_base)
             if dl_file:
-                if not has_burned_in_center_subtitles(dl_file) and not is_black_screen_cta_overlay(dl_file):
+                if not is_black_screen_cta_overlay(dl_file):
                     res_str = get_video_resolution(dl_file)
-                    print(f"   ✅ Sliced clean clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s | {res_str})!")
+                    print(f"   ✅ Sliced clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s | {res_str})!")
                     harvested.append(dl_file)
                     slice_ok = True
                     break
-                print(f"   ⚠️ Skipped clip #{idx} (burned subtitles or black banner).")
                 slice_ok = True
                 break
             print(f"   ⚠️ Slice #{idx} failed ({pname}): {_short_err(res.stderr)}")
@@ -929,21 +1393,26 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
 
 def download_universal_video_fallback(url, dl_dir, idx_tag=0):
     clean_u = clean_and_normalize_url(url)
+    parsed = urlparse(clean_u)
+    host = (parsed.netloc or "").lower().split(":")[0]
+    if not (_host_matches(host, KNOWN_VIDEO_PLATFORM_DOMAINS) or VIDEO_EXT_RE.search(parsed.path or "")):
+        return None
+
     print(f"🌐 [Universal Video Harvester] Trying URL: {clean_u[:80]}...")
     out_base = os.path.join(dl_dir, f"univ_{idx_tag}")
 
-    if any(clean_u.lower().split("?")[0].endswith(ext) for ext in (".mp4", ".mov", ".mkv", ".webm")):
+    if VIDEO_EXT_RE.search(parsed.path or ""):
         out_mp4 = f"{out_base}.mp4"
         try:
-            r = requests.get(clean_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120)
-            if r.status_code == 200:
-                with open(out_mp4, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1048576):
-                        if chunk:
-                            f.write(chunk)
-                if get_duration(out_mp4) >= 8.0 and not has_burned_in_center_subtitles(out_mp4):
-                    print(f"   ✅ Downloaded direct video ({get_duration(out_mp4):.1f}s)")
-                    return out_mp4
+            with requests.get(clean_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120) as r:
+                if r.status_code == 200:
+                    with open(out_mp4, "wb") as f:
+                        for chunk in r.iter_content(chunk_size=1048576):
+                            if chunk:
+                                f.write(chunk)
+                    if get_duration(out_mp4) >= 8.0:
+                        print(f"   ✅ Downloaded direct video ({get_duration(out_mp4):.1f}s)")
+                        return out_mp4
         except Exception:
             pass
 
@@ -960,11 +1429,16 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
         )
         run_cmd(cmd, timeout=150)
         dl_f = _find_downloaded_file(out_base)
-        if dl_f and not has_burned_in_center_subtitles(dl_f) and not is_black_screen_cta_overlay(dl_f):
+        if dl_f and not is_black_screen_cta_overlay(dl_f):
             print(f"   ✅ Extracted video via Universal Harvester ({get_duration(dl_f):.1f}s | {get_video_resolution(dl_f)})")
             return dl_f
 
     return None
+
+
+# ==============================================================================
+# RULE & BLUEPRINT ANALYSIS
+# ==============================================================================
 
 
 def extract_platform_specific_mentions(full_text, ai_platform_mentions):
@@ -988,7 +1462,11 @@ def extract_platform_specific_mentions(full_text, ai_platform_mentions):
                 if mentions_yt and h not in explicit_map["youtube"]:
                     explicit_map["youtube"].append(h)
 
-    plat_map = {"tiktok": list(explicit_map["tiktok"]), "instagram": list(explicit_map["instagram"]), "youtube": list(explicit_map["youtube"])}
+    plat_map = {
+        "tiktok": list(explicit_map["tiktok"]),
+        "instagram": list(explicit_map["instagram"]),
+        "youtube": list(explicit_map["youtube"]),
+    }
 
     if isinstance(ai_platform_mentions, dict):
         for p_key in ("tiktok", "instagram", "youtube"):
@@ -1001,6 +1479,34 @@ def extract_platform_specific_mentions(full_text, ai_platform_mentions):
                         plat_map[p_key].append(v)
 
     return plat_map
+
+
+def extract_mandatory_caption_notes(full_text):
+    """يستخرج أي شروط وصف إلزامية صريحة (مثل Caption must say / #ad / Utiliser une légende) لضمان التزام Stage 3 بها."""
+    notes = []
+    priority_tags = []
+    for line in full_text.splitlines():
+        st = line.strip()
+        low = st.lower()
+        if not st or len(st) < 6:
+            continue
+        if any(
+            k in low
+            for k in (
+                "caption must",
+                "must include #",
+                "must say",
+                "utiliser une légende",
+                "use caption",
+                "tag ",
+                "first line of caption",
+            )
+        ):
+            notes.append(st[:220])
+            for tg in re.findall(r"#[a-zA-Z0-9_éèêàùç]{2,30}", st):
+                if tg not in priority_tags:
+                    priority_tags.append(tg)
+    return " | ".join(list(dict.fromkeys(notes))[:4]), priority_tags
 
 
 def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit_platforms, all_user_urls):
@@ -1063,9 +1569,11 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         if not plat_mentions[p_k]:
             plat_mentions[p_k] = all_mentions[:4]
 
+    mandatory_notes, priority_tags = extract_mandatory_caption_notes(full_text)
     hashtags = list(
         dict.fromkeys(
-            [h for h in ai_res.get("required_hashtags", []) if isinstance(h, str) and h.startswith("#")]
+            priority_tags
+            + [h for h in ai_res.get("required_hashtags", []) if isinstance(h, str) and h.startswith("#")]
             + re.findall(r"#[a-zA-Z0-9_éèêàùç]{2,30}", full_text)
         )
     )
@@ -1076,7 +1584,10 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     must_edit_cut = bool(ai_res.get("must_edit_cut", False)) or any(k in low for k in ("no raw clips", "must be edited", "edited + cut", "edited and cut"))
     require_creator_focus = content_mode == "gaming_visual" or any(k in low for k in ("main focus", "must appear", "streamer"))
     allow_hook = False if (content_mode == "gaming_visual" or no_branding) else bool(ai_res.get("allow_top_hook_overlay", True))
-    constraints = str(ai_res.get("owner_constraints", "")).strip()
+
+    ai_constraints = str(ai_res.get("owner_constraints", "")).strip()
+    constraints_parts = [p for p in (mandatory_notes, ai_constraints) if p]
+    constraints = " | ".join(constraints_parts)[:600]
 
     prod_kws = [str(k).lower().strip() for k in ai_res.get("product_keywords", []) if isinstance(k, str) and len(k.strip()) >= 3]
     if "kitsch" in low and "kitsch" not in prod_kws:
@@ -1088,7 +1599,7 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
 
     print(
         f"🧠 [Stage 2 Blueprint] Mode={content_mode} | Lang={language.upper()} | "
-        f"MustCut={must_edit_cut} | PlatformMentions={plat_mentions}"
+        f"MustCut={must_edit_cut} | Tags={hashtags[:5]} | PlatformMentions={plat_mentions}"
     )
 
     return {
@@ -1135,20 +1646,31 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
 def harvest_single_brief(b_meta):
     c_name = b_meta["campaign_name"]
     print(f"\n🎯 [Stage 2] Processing '{c_name}' ({b_meta['payout_rate']})")
-    print(f"🔗 [Discovered URLs in Brief] {b_meta['asset_urls']}")
+    print(f"🔗 [Valid Asset/Rule URLs in Brief] {b_meta['asset_urls']}")
 
     all_docs = [b_meta["user_pasted_content"]]
-    initial_urls = list(b_meta["asset_urls"])
+    expanded_urls = list(b_meta["asset_urls"])
 
-    expanded_urls = list(initial_urls)
     visited_docs = set()
-    idx_d = 0
-    while idx_d < len(expanded_urls) and idx_d < 20:
-        u = expanded_urls[idx_d]
-        idx_d += 1
+    visited_gdrive_folders = set()
+    visited_dropbox = set()
+
+    gdrive_video_queue = []
+    dropbox_video_queue = []
+    local_video_queue = []
+
+    # ------------------------------------------------------------------
+    # PHASE 1: قراءة كل الروابط والمستندات أولاً لفهم كامل شروط الحملة
+    # ------------------------------------------------------------------
+    print("📚 [Phase 1] Reading all campaign rules, Notion pages, Google Docs & folder documents...")
+    idx_u = 0
+    while idx_u < len(expanded_urls) and idx_u < 28:
+        u = expanded_urls[idx_u]
+        idx_u += 1
         if u in visited_docs:
             continue
         ul = u.lower()
+
         if "docs.google.com/document" in ul:
             visited_docs.add(u)
             txt, hidden_links = fetch_google_doc_text_and_links(u)
@@ -1164,20 +1686,44 @@ def harvest_single_brief(b_meta):
             visited_docs.add(u)
             sh = fetch_google_sheet_text(u)
             if sh:
-                all_docs.append(sh[:4000])
+                all_docs.append(sh[:5000])
                 for cu in extract_all_clean_urls(sh):
                     if is_real_asset_url(cu) and cu not in expanded_urls:
                         expanded_urls.append(cu)
-        elif "notion.site" in ul or "notion.so" in ul:
+        elif is_notion_url(u):
             visited_docs.add(u)
             nt_txt, nt_links = fetch_notion_page_text_and_links(u)
             if nt_txt:
-                all_docs.append(nt_txt[:4500])
+                all_docs.append(f"[Notion Rules]\n{nt_txt}")
             for cu in nt_links:
-                if cu not in expanded_urls:
+                if is_real_asset_url(cu) and cu not in expanded_urls:
                     expanded_urls.append(cu)
+        elif "drive.google.com" in ul and ("/folders/" in ul or "drive/u/" in ul):
+            visited_docs.add(u)
+            d_docs, d_urls, d_vids = inventory_gdrive_folder(u, TEMP_DL, depth=0, visited_folders=visited_gdrive_folders)
+            all_docs.extend(d_docs)
+            for du in d_urls:
+                if is_real_asset_url(du) and du not in expanded_urls:
+                    expanded_urls.append(du)
+            for vc in d_vids:
+                if vc["id"] not in [x["id"] for x in gdrive_video_queue]:
+                    gdrive_video_queue.append(vc)
+        elif "dropbox.com" in ul:
+            visited_docs.add(u)
+            x_docs, x_urls, x_vids = inventory_dropbox_url(u, TEMP_DL, depth=0, visited_dbx=visited_dropbox)
+            all_docs.extend(x_docs)
+            for xu in x_urls:
+                if is_real_asset_url(xu) and xu not in expanded_urls:
+                    expanded_urls.append(xu)
+            for vc in x_vids:
+                if vc["source"] == "local":
+                    local_video_queue.append(vc)
+                elif vc["url"] not in [x["url"] for x in dropbox_video_queue]:
+                    dropbox_video_queue.append(vc)
 
-    combined_rules_text = "\n\n".join(all_docs)
+    combined_rules_text = "\n\n".join(doc for doc in all_docs if doc and doc.strip())
+    print(f"🧠 [Phase 1 Complete] Total campaign context gathered: {len(combined_rules_text)} chars | Drive videos={len(gdrive_video_queue)} | Dropbox videos={len(dropbox_video_queue)}")
+
     rules = build_rules_schema_with_ai(
         combined_rules_text,
         c_name,
@@ -1186,45 +1732,66 @@ def harvest_single_brief(b_meta):
         expanded_urls,
     )
 
+    # ------------------------------------------------------------------
+    # PHASE 2: سحب الفيديوهات (أولوية: Drive -> Dropbox -> YouTube -> أخرى)
+    # ------------------------------------------------------------------
     ignore_set = set(rules["ai_ignore_urls"])
-    work_urls = [u for u in list(dict.fromkeys(rules["ai_source_urls"] + expanded_urls)) if u not in ignore_set and u not in visited_docs and is_real_asset_url(u)]
-    print(f"🗂️ [Harvest Queue] Media URLs to process ({len(work_urls)}): {work_urls}")
+    remaining_urls = [
+        u for u in list(dict.fromkeys(rules["ai_source_urls"] + expanded_urls))
+        if u not in ignore_set and u not in visited_docs and is_real_asset_url(u)
+    ]
 
     real_raw_videos = []
+    fallback_videos = []
     cta_overlays = []
-    yt_video_queue = []
-    other_video_urls = []
 
-    for u in list(work_urls):
+    for l_item in local_video_queue:
         if len(real_raw_videos) >= 3:
             break
+        classify_video_candidate(l_item["path"], l_item["label"], real_raw_videos, fallback_videos, cta_overlays)
+
+    # 1) Google Drive single file links pasted directly
+    for u in list(remaining_urls):
         ul = u.lower()
-        if "dropbox.com" in ul:
-            rv, ov, tx, du = harvest_dropbox_url(u, TEMP_DL)
-            real_raw_videos.extend(rv)
-            cta_overlays.extend(ov)
-            all_docs.extend(tx)
-            for extra_u in du:
-                if extra_u not in work_urls and is_real_asset_url(extra_u):
-                    work_urls.append(extra_u)
-        elif "drive.google.com" in ul and ("/folders/" in ul or "drive/u/" in ul):
-            rv, ov, tx, du = harvest_gdrive_folder(u, TEMP_DL)
-            real_raw_videos.extend(rv)
-            cta_overlays.extend(ov)
-            all_docs.extend(tx)
-            for extra_u in du:
-                if extra_u not in work_urls and is_real_asset_url(extra_u):
-                    work_urls.append(extra_u)
-        elif "drive.google.com/file/d/" in ul or "drive.google.com/open?id=" in ul:
+        if "drive.google.com/file/d/" in ul or "drive.google.com/open?id=" in ul:
             m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", u)
-            if m_fid:
-                pv = download_gdrive_file(m_fid.group(1), f"drive_file_{len(real_raw_videos)}.mp4", TEMP_DL)
-                if pv and get_duration(pv) >= 8.0:
-                    if is_black_screen_cta_overlay(pv):
-                        cta_overlays.append(pv)
-                    elif not has_burned_in_center_subtitles(pv):
-                        real_raw_videos.append(pv)
-        elif is_youtube_channel_or_tab_url(u):
+            if m_fid and m_fid.group(1) not in [x["id"] for x in gdrive_video_queue]:
+                gdrive_video_queue.insert(0, {"source": "gdrive", "id": m_fid.group(1), "label": f"drive_file_{m_fid.group(1)[:8]}.mp4"})
+            remaining_urls.remove(u)
+
+    # 2) Download from Google Drive inventoried videos FIRST
+    if gdrive_video_queue and len(real_raw_videos) < 3:
+        print(f"⬇️ [Phase 2 - Google Drive] Downloading up to 3 videos from {len(gdrive_video_queue)} candidate(s)...")
+        for g_item in gdrive_video_queue[:10]:
+            if len(real_raw_videos) >= 3:
+                break
+            print(f"   ⬇️ Downloading Drive video: '{g_item['label']}'...")
+            pv = download_gdrive_file(g_item["id"], g_item["label"], TEMP_DL, expect_doc=False)
+            if pv:
+                classify_video_candidate(pv, g_item["label"], real_raw_videos, fallback_videos, cta_overlays)
+
+    # 3) Download from Dropbox individual files SECOND
+    if dropbox_video_queue and len(real_raw_videos) < 3:
+        sorted_dbx = sorted(dropbox_video_queue, key=lambda x: (x.get("bytes") or 0) if (x.get("bytes") or 0) > 50000 else 10**12)
+        print(f"⬇️ [Phase 2 - Dropbox] Downloading from {len(sorted_dbx)} individual Dropbox video(s)...")
+        for idx_dbx, d_item in enumerate(sorted_dbx[:8]):
+            if len(real_raw_videos) >= 3:
+                break
+            print(f"   ⬇️ Downloading Dropbox file: '{d_item['label']}'...")
+            safe_l = re.sub(r"[^a-zA-Z0-9._-]", "_", d_item["label"])
+            if not VIDEO_EXT_RE.search(safe_l):
+                safe_l += ".mp4"
+            out_p = os.path.join(TEMP_DL, f"dbx_{idx_dbx:02d}_{safe_l}")
+            pv = _download_dropbox_single_file(d_item["url"], out_p, max_mb=950)
+            if pv:
+                classify_video_candidate(pv, d_item["label"], real_raw_videos, fallback_videos, cta_overlays)
+
+    # 4) YouTube channels/videos THIRD
+    yt_video_queue = []
+    other_video_urls = []
+    for u in remaining_urls:
+        ul = u.lower()
+        if is_youtube_channel_or_tab_url(u):
             yt_video_queue.extend(resolve_youtube_channel_to_videos(u))
         elif "youtube.com/watch?v=" in ul or "youtu.be/" in ul:
             yt_video_queue.append(u)
@@ -1236,20 +1803,29 @@ def harvest_single_brief(b_meta):
             break
         needed = 3 - len(real_raw_videos)
         clips = download_youtube_smart_slices(yt_u, TEMP_DL, max_slices=needed)
-        real_raw_videos.extend(clips)
+        for cp in clips:
+            classify_video_candidate(cp, os.path.basename(cp), real_raw_videos, fallback_videos, cta_overlays)
 
+    # 5) Other known video hosts FOURTH
     for idx_o, oth_u in enumerate(list(dict.fromkeys(other_video_urls))):
         if len(real_raw_videos) >= 3:
             break
         uv = download_universal_video_fallback(oth_u, TEMP_DL, idx_tag=idx_o)
         if uv:
-            real_raw_videos.append(uv)
+            classify_video_candidate(uv, os.path.basename(uv), real_raw_videos, fallback_videos, cta_overlays)
 
-    if not real_raw_videos:
+    # استخدام الفيديوهات ذات الجرافيكس/الترجمة المدمجة كاحتياطي بدلاً من الفشل إذا لم تتوفر مقاطع خام تماماً
+    final_video_pool = list(real_raw_videos)
+    if len(final_video_pool) < 3 and fallback_videos:
+        needed = 3 - len(final_video_pool)
+        print(f"ℹ️ [Fallback Pool] Adding {min(needed, len(fallback_videos))} campaign clip(s) (Stage 3 Subtitle Guard will prevent double captions).")
+        final_video_pool.extend(fallback_videos[:needed])
+
+    if not final_video_pool:
         if cta_overlays:
             print("❌ [Banner-Only Warning] Source folder contains ONLY black-screen CTA overlay banners and NO raw footage.")
         else:
-            print("❌ [Harvest Failed] Could not download any clean raw video clips from the provided links.")
+            print("❌ [Harvest Failed] Could not download any usable video clips from the provided links.")
         return False
 
     for item in os.listdir(POOL_DIR):
@@ -1260,13 +1836,13 @@ def harvest_single_brief(b_meta):
                 pass
 
     saved_files = []
-    for idx, rv in enumerate(real_raw_videos[:3], start=1):
+    for idx, rv in enumerate(final_video_pool[:3], start=1):
         dest = os.path.join(POOL_DIR, f"source_clip_{idx:02d}.mp4")
         if normalize_to_pool_clip(rv, dest, max_len=56.0):
             size_mb = os.path.getsize(dest) / (1024 * 1024)
             res_str = get_video_resolution(dest)
             saved_files.append(os.path.basename(dest))
-            print(f"📦 Saved clean raw pool clip #{idx}: {dest} ({get_duration(dest):.1f}s | {res_str} | {size_mb:.1f} MB)")
+            print(f"📦 Saved pool clip #{idx}: {dest} ({get_duration(dest):.1f}s | {res_str} | {size_mb:.1f} MB)")
 
     if not saved_files:
         return False
@@ -1287,7 +1863,7 @@ def harvest_single_brief(b_meta):
         "pool_videos": saved_files,
         "cta_overlay": saved_overlay,
         "rules_schema": rules,
-        "full_instructions": "\n\n".join(all_docs)[:14000],
+        "full_instructions": combined_rules_text[:18000],
     }
     with open(os.path.join(POOL_DIR, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
@@ -1311,7 +1887,7 @@ def main():
             print(f"✅ STAGE 2 SUCCESS: Ready for Stage 3 -> '{b_meta['campaign_name']}'")
             sys.exit(0)
 
-    print("❌ STAGE 2 FAILED: No clean raw footage could be harvested.")
+    print("❌ STAGE 2 FAILED: No usable footage could be harvested.")
     sys.exit(1)
 
 

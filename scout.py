@@ -5,6 +5,7 @@ import re
 import sys
 
 from playwright.sync_api import sync_playwright
+import requests
 
 import ai_brain
 
@@ -42,6 +43,18 @@ BIO_LINK_REQUIRED_PATTERNS = [
     r"\bajouter\s+le\s+lien\s+dans\s+la\s+bio\b",
     r"\blien\s+(?:dans\s+la|en)\s+bio\b",
     r"\bmettre\s+le\s+lien\s+(?:dans\s+la|en)\s+bio\b",
+]
+
+ENGAGEMENT_REQUIRED_PATTERNS = [
+    r"\b\d+(?:[.,]\d+)?\s*%\s*engagement\b",
+    r"\b(?:min(?:imum)?|at\s+least|reach|require[sd]?|must\s+(?:have|reach|get|maintain))\s+(?:a\s+|an\s+)?(?:\d+(?:[.,]\d+)?\s*%\s*)?engagement\b",
+    r"\bengagement\s+(?:rate\s+)?(?:of\s+|above\s+|over\s+|>=?\s*)?\d+(?:[.,]\d+)?\s*%",
+    r"\b(?:min(?:imum)?|at\s+least|must\s+(?:have|get|reach))\s+\d+\+?\s*(?:likes?|comments?|shares?|saves?)\b",
+    r"\b(?:likes?\s+and\s+comments?\s+(?:are\s+)?required|require[sd]?\s+likes?|require[sd]?\s+comments?)\b",
+    r"\b(?:high|good|strong)\s+engagement\s+(?:only|required|to\s+be\s+approved)\b",
+    r"\bdo\s+not\s+post\s+to\s+accounts\s+with\s+low\s+engagement\b",
+    r"\btaux\s+d['’]engagement\b",
+    r"\bminimum\s+de\s+(?:likes?|j['’]aime|commentaires?)\b",
 ]
 
 T1_AUDIENCE_SIGNALS = [
@@ -83,7 +96,6 @@ def build_safe_url(host_parts, path_parts=None):
 
 def is_ethically_clean(text):
     low = (text or "").lower()
-    # تجاهل عبارات المنع القياسية في شروط الحملات النظيفة (مثل "no gambling" أو "no nsfw")
     sanitized = re.sub(
         r"\b(?:no|avoid|without|ban|banned|prohibited|not\s+allowed|interdit)\s+"
         r"(?:casino|gambling|betting|nsfw|porn|nudity|adult|dating|sex|erotic|credit\s+card)\b",
@@ -108,6 +120,49 @@ def requires_bio_link(text):
         if re.search(pat, sanitized):
             return True
     return False
+
+
+def requires_engagement_or_likes(text):
+    low = (text or "").lower()
+    sanitized = re.sub(
+        r"\b(?:no|without|zero|not\s+required|optional|sans)\s+"
+        r"(?:minimum\s+|min\s+)?(?:engagement|likes?|comments?)\b",
+        " ",
+        low,
+    )
+    for pat in ENGAGEMENT_REQUIRED_PATTERNS:
+        m = re.search(pat, sanitized)
+        if m:
+            return True, m.group(0)
+    return False, ""
+
+
+def fetch_linked_google_docs_text(doc_urls):
+    """يقرأ نص مستندات Google Docs/Sheets المرفقة بصفحة الحملة لاكتشاف الشروط المخفية مثل التفاعل أو رابط البايو."""
+    chunks = []
+    seen = set()
+    for u in (doc_urls or []):
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        if len(chunks) >= 2:
+            break
+        m_doc = re.search(r"docs\.google\.com/document/d/([a-zA-Z0-9_-]+)", u)
+        m_sh = re.search(r"docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]+)", u)
+        export_u = ""
+        if m_doc:
+            export_u = build_safe_url(["docs", "google", "com"], ["document", "d", m_doc.group(1), "export"]) + "?format=txt"
+        elif m_sh:
+            export_u = build_safe_url(["docs", "google", "com"], ["spreadsheets", "d", m_sh.group(1), "export"]) + "?format=csv"
+        if not export_u:
+            continue
+        try:
+            r = requests.get(export_u, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
+            if r.status_code == 200 and len(r.text.strip()) > 20:
+                chunks.append(r.text[:6000])
+        except Exception:
+            pass
+    return "\n\n".join(chunks)
 
 
 def detect_audience_rule(text):
@@ -212,11 +267,9 @@ def extract_best_rpm_rate(text):
 
 
 def extract_allowed_platforms(text):
-    # حذف الروابط قبل الفحص حتى لا يُحسب رابط مصدر يوتيوب كمنصة نشر مدعومة بالخطأ
     no_urls = re.sub(r"https?://\S+", " ", text or "")
     low = no_urls.lower()
 
-    # أولاً: محاولة قراءة المنصات التي لها بطاقة دفع حقيقية داخل الصفحة
     payout_plats = []
     for plat, pat in (
         ("tiktok", r"\btik\s?tok\b.{0,120}?(?:\$|€)\s*\d"),
@@ -257,20 +310,26 @@ def parse_json_campaigns_recursively(obj, found_list):
                 parse_json_campaigns_recursively(v, found_list)
 
 
-def evaluate_campaign_record(title, url, page_text, status_hint=""):
-    combined_low = f"{status_hint} {page_text}".lower()
+def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hint=""):
+    full_rules_text = f"{page_text}\n{extra_doc_text}".strip()
+    combined_low = f"{status_hint} {full_rules_text}".lower()
 
-    clean_ok, bad_word = is_ethically_clean(f"{title} {page_text[:3000]}")
+    clean_ok, bad_word = is_ethically_clean(f"{title} {full_rules_text[:4500]}")
     if not clean_ok:
         print(f"   🚫 Rejected '{title[:40]}': keyword filter ({bad_word})")
         return None
 
-    if requires_bio_link(page_text):
+    if requires_bio_link(full_rules_text):
         print(f"   🔗 Rejected '{title[:40]}': requires link in bio (auto-excluded)")
         return None
 
+    has_eng_req, eng_match = requires_engagement_or_likes(full_rules_text)
+    if has_eng_req:
+        print(f"   👍 Rejected '{title[:40]}': requires engagement/likes/comments ('{eng_match}')")
+        return None
+
     for marker in INACTIVE_OR_DEPLETED_MARKERS:
-        if marker in combined_low:
+        if marker in f"{status_hint} {page_text}".lower():
             print(f"   ⏸️ Rejected '{title[:40]}': inactive/depleted ('{marker}')")
             return None
 
@@ -293,13 +352,13 @@ def evaluate_campaign_record(title, url, page_text, status_hint=""):
 
     rpm = extract_best_rpm_rate(page_text)
     rem_label = f"${rem_usd:,.0f}" if rem_usd is not None else "Open"
-    ai_verdict = ai_brain.evaluate_campaign_stage1(title, page_text, rpm, rem_label)
+    ai_verdict = ai_brain.evaluate_campaign_stage1(title, full_rules_text[:4000], rpm, rem_label)
     if not ai_verdict["is_ethically_safe"]:
         print(f"   🧠🚫 AI Brain Rejected '{title[:40]}': {ai_verdict['rejection_reason']}")
         return None
 
-    accurate_niche = detect_accurate_niche(title, page_text, ai_verdict.get("niche"))
-    audience_rule = detect_audience_rule(page_text)
+    accurate_niche = detect_accurate_niche(title, full_rules_text, ai_verdict.get("niche"))
+    audience_rule = detect_audience_rule(full_rules_text)
     supports_youtube = "youtube" in platforms
 
     niche_hits = sum(1 for kw in HIGH_VALUE_NICHES if kw in combined_low)
@@ -333,7 +392,6 @@ def evaluate_campaign_record(title, url, page_text, status_hint=""):
 
 
 def expand_collapsed_descriptions(page):
-    """يضغط تلقائياً على أزرار Show more / Voir plus لقراءة كل الشروط المخفية مثل رابط البايو أو T1."""
     try:
         page.evaluate("""() => {
             const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
@@ -429,6 +487,19 @@ def scout_contentrewards_with_playwright():
                 expand_collapsed_descriptions(page)
 
                 body_text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
+                doc_links = page.evaluate("""() => {
+                    const out = [];
+                    document.querySelectorAll('a[href]').forEach(a => {
+                        const h = a.href || '';
+                        if (h.includes('docs.google.com/document') || h.includes('docs.google.com/spreadsheets')) {
+                            out.push(h);
+                        }
+                    });
+                    return out;
+                }""") or []
+                doc_links.extend(re.findall(r"https?://docs\.google\.com/(?:document|spreadsheets)/d/[^\s\"'<>)\]]+", body_text))
+                extra_doc_text = fetch_linked_google_docs_text(doc_links)
+
                 h1_title = page.evaluate("""() => {
                     const h = document.querySelector('h1, h2');
                     return h ? h.innerText.trim() : document.title;
@@ -441,7 +512,7 @@ def scout_contentrewards_with_playwright():
                 if clean_title.lower() in seen_names:
                     continue
 
-                evaluated = evaluate_campaign_record(clean_title, c_url, body_text)
+                evaluated = evaluate_campaign_record(clean_title, c_url, body_text, extra_doc_text=extra_doc_text)
                 if evaluated:
                     seen_names.add(clean_title.lower())
                     valid_campaigns.append(evaluated)
@@ -521,6 +592,7 @@ def write_campaign_brief_files(top_campaigns):
             f"NICHE: {c['niche']}\n"
             f"AUDIENCE_RULE: {c['audience_rule']}\n"
             f"BIO_LINK_REQUIRED: NO (VERIFIED)\n"
+            f"ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)\n"
             f"PAYOUT_RATE: {rpm_str}\n"
             f"REMAINING_BUDGET: {budget_str}\n"
             f"ALLOWED_PLATFORMS: {plats_str}\n"
@@ -547,11 +619,11 @@ def main():
     candidates = scout_contentrewards_with_playwright()
     top_3 = select_top_3_campaigns(candidates)
     if not top_3:
-        print("❌ [Stage 1] No active campaigns met budget, YouTube & clean criteria.")
+        print("❌ [Stage 1] No active views-only campaigns met budget, YouTube & clean criteria.")
         sys.exit(1)
 
     created = write_campaign_brief_files(top_3)
-    print(f"✅ STAGE 1 SUCCESS: Generated {len(created)} clean active briefs (No Bio-Link Required):")
+    print(f"✅ STAGE 1 SUCCESS: Generated {len(created)} clean views-only briefs:")
     for fn in created:
         print(f"   📄 {fn}")
 

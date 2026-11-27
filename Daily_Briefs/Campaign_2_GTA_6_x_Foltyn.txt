@@ -2,8 +2,10 @@ CAMPAIGN_NAME: GTA 6 x Foltyn
 CREATOR_BRAND: GTA 6
 STATUS: ACTIVE
 NICHE: gaming
+AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
+BIO_LINK_REQUIRED: NO (VERIFIED)
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $5,000 left / $5,000 (100% remaining)
+REMAINING_BUDGET: $4,993 left / $5,000 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/ec9a0d02-4ff0-4d0d-a85f-9b5bcf699388

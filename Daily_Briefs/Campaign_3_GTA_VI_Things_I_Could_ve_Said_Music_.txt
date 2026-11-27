@@ -1,0 +1,13 @@
+CAMPAIGN_NAME: GTA VI "Things I Could've Said" Music Campaign
+CREATOR_BRAND: GTA VI "Things I Could've Said" Mus
+STATUS: ACTIVE
+NICHE: gaming
+AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
+BIO_LINK_REQUIRED: NO (VERIFIED)
+PAYOUT_RATE: $1.50 / 1K Views
+REMAINING_BUDGET: $1,000 left / $1,000 (100% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+AI_SCOUT_NOTE: Gaming campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/2e5951c8-a46b-404a-b88b-79fbac7ce6e4
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

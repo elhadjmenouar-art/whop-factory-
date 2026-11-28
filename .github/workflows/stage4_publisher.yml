@@ -1,0 +1,81 @@
+name: Stage 4 - Auto Publisher (Pause Mode)
+
+on:
+  workflow_run:
+    workflows: ["Stage 3 - AI Video Studio"]
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish_queued_videos:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Fast Early-Exit Check (Saves Free Minutes)
+        id: check
+        env:
+          PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE || 'false' }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+        run: |
+          if [ "$PAUSE_PIPELINE" = "true" ]; then
+            echo "⏸️ Pipeline paused via PAUSE_PIPELINE variable."
+            echo "should_run=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          if ! ls Ready_To_Publish/*_meta.json >/dev/null 2>&1; then
+            echo "⏸️ Queue is empty (no *_meta.json in Ready_To_Publish/)."
+            echo "should_run=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          if [ -z "$YT_REFRESH_TOKEN" ] && [ -z "$TIKTOK_ACCESS_TOKEN" ] && [ -z "$TIKTOK_REFRESH_TOKEN" ]; then
+            echo "⏸️ No YouTube/TikTok secrets connected yet. Videos remain safely in Ready_To_Publish/."
+            echo "should_run=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          echo "should_run=true" >> $GITHUB_OUTPUT
+
+      - name: Setup Python & Requests
+        if: steps.check.outputs.should_run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Lightweight HTTP Client
+        if: steps.check.outputs.should_run == 'true'
+        run: pip install --quiet requests
+
+      - name: Run Stage 4 Publisher
+        if: steps.check.outputs.should_run == 'true'
+        env:
+          PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE || 'false' }}
+          YT_PRIVACY_STATUS: ${{ vars.YT_PRIVACY_STATUS || 'private' }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
+        run: python publisher.py
+
+      - name: Commit Queue Cleanup & Publish History
+        if: steps.check.outputs.should_run == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Ready_To_Publish Published_History || true
+          if ! git diff --cached --quiet; then
+            git commit -m "Stage 4: Uploaded queued video(s) & updated history [skip ci]"
+            git push
+          fi

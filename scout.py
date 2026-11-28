@@ -68,6 +68,11 @@ PODCAST_SIGNALS = [
     "discussion", "debate", "keynote", "speech", "commentary", "documentary",
 ]
 
+DUAL_SPEAKER_SIGNALS = [
+    "interview", "guest", "co-host", "cohost", "debate", "two speakers",
+    "panel", "roundtable", "conversation", "talk show", "podcast episode",
+]
+
 BUSINESS_FINANCE_SIGNALS = [
     "finance", "business", "entrepreneur", "investing", "wealth", "startup",
     "founder", "saas", "ai tool", "tech", "trading", "crypto", "money",
@@ -77,12 +82,79 @@ GAMING_SIGNALS = [
     "gameplay", "twitch", "kick stream", "livestream", "fortnite", "minecraft",
     "valorant", "call of duty", "warzone", "roblox", "league of legends",
     "counter-strike", "cs2", "apex legends", "gta", "esports", "facecam",
+    "streamer", "gaming",
+]
+
+PRODUCT_APP_SIGNALS = [
+    "app demo", "mobile app", "web app", "saas", "software", "ai tool",
+    "screen recording", "tutorial", "walkthrough", "dashboard", "interface",
+    "product showcase", "unboxing", "ugc", "brand logo", "show the app",
+    "show the product", "website demo", "chrome extension", "ecommerce",
+]
+
+MUSIC_PROMO_SIGNALS = [
+    "official sound", "use this sound", "use the sound", "music promo",
+    "song promo", "new single", "new track", "album", "rapper", "singer",
+    "lyrics", "music video", "audio track", "spotify", "apple music",
+]
+
+SPORTS_ACTION_SIGNALS = [
+    "sports", "football", "soccer", "basketball", "nba", "nfl", "ufc", "mma",
+    "boxing", "fitness", "workout", "gym", "highlights", "athlete", "match",
+]
+
+COMEDY_CLIPS_SIGNALS = [
+    "comedy", "funny", "meme", "memes", "skit", "prank", "reaction",
+    "laugh", "humor", "humour", "viral clips", "standup", "stand-up", "parody",
+]
+
+SPLIT_SCREEN_FORBIDDEN_SIGNALS = [
+    "no split screen", "no split-screen", "no splitscreen", "no gameplay",
+    "no subway surfers", "no gta", "no brainrot", "no satisfying",
+    "full screen only", "fullscreen only", "clean clips only", "raw clip only",
+    "do not add gameplay", "don't add gameplay", "no bottom video",
+    "sans écran partagé", "pas de gameplay",
+]
+
+SPLIT_SCREEN_REQUIRED_SIGNALS = [
+    "split screen", "split-screen", "splitscreen", "subway surfers",
+    "satisfying background", "gameplay underneath", "gameplay below",
+    "bottom gameplay", "dual screen", "écran partagé",
+]
+
+NO_CROP_PROTECT_SIGNALS = [
+    "do not crop", "don't crop", "no crop", "keep full frame", "full frame",
+    "original aspect ratio", "show full screen", "keep logo visible",
+    "keep watermark", "show ui", "show interface", "keep text readable",
+    "ne pas rogner", "ne pas couper",
+]
+
+FACE_TRACK_SIGNALS = [
+    "keep face", "face centered", "speaker centered", "talking head",
+    "focus on speaker", "close up", "close-up", "active speaker",
 ]
 
 HIGH_VALUE_NICHES = [
     "podcast", "finance", "business", "ai", "tech", "crypto", "trading",
     "entrepreneur", "investing", "money", "clipping", "clips", "interview", "wealth",
 ]
+
+ASSET_URL_DOMAINS = (
+    "drive.google.com",
+    "dropbox.com",
+    "mega.nz",
+    "youtube.com",
+    "youtu.be",
+    "twitch.tv",
+    "kick.com",
+    "frame.io",
+    "vimeo.com",
+    "box.com",
+    "notion.so",
+    "notion.site",
+    "tiktok.com",
+    "instagram.com",
+)
 
 
 def build_safe_url(host_parts, path_parts=None):
@@ -138,14 +210,14 @@ def requires_engagement_or_likes(text):
 
 
 def fetch_linked_google_docs_text(doc_urls):
-    """يقرأ نص مستندات Google Docs/Sheets المرفقة بصفحة الحملة لاكتشاف الشروط المخفية مثل التفاعل أو رابط البايو."""
+    """يقرأ نص مستندات Google Docs/Sheets المرفقة بصفحة الحملة لاكتشاف الشروط وقواعد المونتاج المخفية."""
     chunks = []
     seen = set()
     for u in (doc_urls or []):
         if not u or u in seen:
             continue
         seen.add(u)
-        if len(chunks) >= 2:
+        if len(chunks) >= 3:
             break
         m_doc = re.search(r"docs\.google\.com/document/d/([a-zA-Z0-9_-]+)", u)
         m_sh = re.search(r"docs\.google\.com/spreadsheets/d/([a-zA-Z0-9_-]+)", u)
@@ -159,10 +231,296 @@ def fetch_linked_google_docs_text(doc_urls):
         try:
             r = requests.get(export_u, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
             if r.status_code == 200 and len(r.text.strip()) > 20:
-                chunks.append(r.text[:6000])
+                chunks.append(r.text[:8000])
         except Exception:
             pass
     return "\n\n".join(chunks)
+
+
+def extract_asset_links(raw_urls, text):
+    """يستخرج روابط الخامات الرسمية (Google Drive, YouTube, Twitch, Dropbox...) من صفحة الحملة أو المستندات."""
+    candidates = list(raw_urls or [])
+    candidates.extend(re.findall(r"https?://[^\s\"'<>)\]]+", text or ""))
+
+    cleaned = []
+    seen = set()
+    for u in candidates:
+        u = u.strip().rstrip(".,;:!?")
+        low = u.lower()
+        if not low.startswith("http"):
+            continue
+        if "contentrewards.com" in low or "docs.google.com/document" in low or "docs.google.com/spreadsheets" in low:
+            continue
+        if any(x in low for x in ("/privacy", "/terms", "/login", "/signup", "accounts.google.com", "support.google.com")):
+            continue
+        if not any(dom in low for dom in ASSET_URL_DOMAINS):
+            continue
+        # استبعاد الروابط الجذرية الفارغة مثل https://youtube.com/
+        path_part = re.sub(r"^https?://[^/]+", "", low).strip("/")
+        if not path_part:
+            continue
+        if u not in seen:
+            seen.add(u)
+            cleaned.append(u)
+        if len(cleaned) >= 12:
+            break
+    return cleaned
+
+
+def extract_duration_limits(text):
+    """يستخرج المدة المطلوبة من شروط الحملة مع حصرها دائماً داخل الحدود الآمنة لـ Shorts (12-55 ثانية)."""
+    low = (text or "").lower()
+    min_s, max_s = 18, 52
+
+    m_range = re.search(
+        r"\b(\d{1,2})\s*(?:-|to|–|—|à)\s*(\d{1,2})\s*(?:s|sec|secs|second|seconds|secondes)\b",
+        low,
+    )
+    if m_range:
+        a, b = int(m_range.group(1)), int(m_range.group(2))
+        if 5 <= a < b <= 120:
+            min_s, max_s = a, b
+    else:
+        m_min = re.search(
+            r"\b(?:min(?:imum)?|at\s+least|over|more\s+than|au\s+moins)\s*(\d{1,2})\s*(?:s|sec|secs|second|seconds|secondes)\b",
+            low,
+        )
+        if m_min:
+            v = int(m_min.group(1))
+            if 5 <= v <= 55:
+                min_s = v
+
+        m_max = re.search(
+            r"\b(?:max(?:imum)?|under|less\s+than|up\s+to|moins\s+de)\s*(\d{1,2})\s*(?:s|sec|secs|second|seconds|secondes)\b",
+            low,
+        )
+        if m_max:
+            v = int(m_max.group(1))
+            if 10 <= v <= 90:
+                max_s = v
+
+    # احترام حدود YouTube Shorts القصيرة دائماً
+    min_s = max(12, min(min_s, 42))
+    max_s = max(min(max_s, 55), min_s + 8)
+    max_s = min(max_s, 55)
+    return min_s, max_s
+
+
+def extract_required_tags_and_mentions(text):
+    """يستخرج الهاشتاغات والحسابات المطلوبة ذِكرها في شروط الحملة دون التقاط أكواد ألوان أو إيميلات."""
+    raw = text or ""
+    hashtags = []
+    for m in re.finditer(r"(?<![A-Za-z0-9_])#([A-Za-z][A-Za-z0-9_]{1,28})\b", raw):
+        tag = "#" + m.group(1)
+        if tag.lower() not in [t.lower() for t in hashtags]:
+            hashtags.append(tag)
+        if len(hashtags) >= 6:
+            break
+
+    mentions = []
+    for m in re.finditer(r"(?<![A-Za-z0-9._%+-])@([A-Za-z][A-Za-z0-9_.]{1,28})\b", raw):
+        handle = "@" + m.group(1).rstrip(".")
+        if handle.lower() not in [h.lower() for h in mentions]:
+            mentions.append(handle)
+        if len(mentions) >= 4:
+            break
+
+    return hashtags, mentions
+
+
+def extract_key_visual_rules(text):
+    """يلتقط الجمل الإرشادية المهمة حول المونتاج، الإطار، الترجمة، الشعارات، والصوت من نص الحملة."""
+    lines = [re.sub(r"\s+", " ", ln).strip(" -•*\t") for ln in (text or "").splitlines()]
+    rule_keywords = (
+        "must", "required", "require", "do not", "don't", "never", "avoid",
+        "no split", "split screen", "caption", "subtitle", "watermark", "logo",
+        "vertical", "9:16", "aspect ratio", "crop", "zoom", "face", "audio",
+        "sound", "music", "seconds", "clip", "footage", "b-roll", "edit",
+        "original", "reused", "hashtag", "tag @",
+    )
+    picked = []
+    seen = set()
+    for ln in lines:
+        if not (18 <= len(ln) <= 180):
+            continue
+        low = ln.lower()
+        if any(k in low for k in rule_keywords):
+            norm = re.sub(r"[^a-z0-9]", "", low)
+            if norm not in seen:
+                seen.add(norm)
+                picked.append(ln)
+        if len(picked) >= 6:
+            break
+    return picked
+
+
+def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
+    """
+    محلّل خبير قابل لإعادة الاستخدام في Stage 1 و Stage 2 و Stage 3.
+    يقرأ معطيات الحملة بالكامل (بما فيها الروابط والشروط التي يضيفها المستخدم يدوياً)
+    ويستنتج: نوع الحملة، قالب الإطار، زاوية التصوير، سقف التكبير الآمن، سياسة الشاشة المقسّمة،
+    سياسة الصوت، المدة، وملف الفحص الصارم للسكانر قبل التصدير النهائي.
+    """
+    combined = f"{title or ''}\n{full_rules_text or ''}"
+    low = combined.lower()
+    clean_niche = (niche or "").strip().lower()
+
+    def count_hits(signals):
+        return sum(1 for s in signals if s in low)
+
+    scores = {
+        "PODCAST_INTERVIEW": count_hits(PODCAST_SIGNALS) + (2 if clean_niche == "podcast" else 0),
+        "GAMING_STREAMER": count_hits(GAMING_SIGNALS) + (2 if clean_niche == "gaming" else 0),
+        "APP_PRODUCT_DEMO": count_hits(PRODUCT_APP_SIGNALS) + (2 if clean_niche in ("product_app", "tech", "saas") else 0),
+        "MUSIC_AUDIO_PROMO": count_hits(MUSIC_PROMO_SIGNALS) + (2 if clean_niche == "music" else 0),
+        "SPORTS_ACTION": count_hits(SPORTS_ACTION_SIGNALS) + (2 if clean_niche == "sports" else 0),
+        "COMEDY_CLIPS_REACTION": count_hits(COMEDY_CLIPS_SIGNALS) + (2 if clean_niche in ("comedy", "comedy_clips") else 0),
+    }
+
+    best_archetype = max(scores, key=scores.get)
+    if scores[best_archetype] == 0:
+        best_archetype = "GENERAL_CREATOR_CLIPS"
+
+    has_dual_speaker = any(s in low for s in DUAL_SPEAKER_SIGNALS)
+    forbids_split = any(s in low for s in SPLIT_SCREEN_FORBIDDEN_SIGNALS)
+    requires_split = (not forbids_split) and any(s in low for s in SPLIT_SCREEN_REQUIRED_SIGNALS)
+    forbids_crop = any(s in low for s in NO_CROP_PROTECT_SIGNALS)
+    prefers_face_track = any(s in low for s in FACE_TRACK_SIGNALS)
+
+    # ضبط الإطار، زاوية التصوير، سقف التكبير، وسياسة الشاشة المقسّمة لكل نمط حملة
+    if best_archetype == "APP_PRODUCT_DEMO":
+        layout = "CONTAIN_FIT_BLUR_BG"
+        framing_mode = "FULL_FRAME_CONTAIN_NO_CROP"
+        max_zoom = 1.05
+        split_policy = "FORBIDDEN"
+        audio_policy = "PRIMARY_ONLY_MUTE_BG"
+        subtitle_policy = "CLEAN_AUTO_CAPTIONS_SAFE_ZONE"
+        camera_note = "Protect full app/product UI and logos; zero aggressive zoom or edge cropping."
+
+    elif best_archetype == "GAMING_STREAMER":
+        layout = "GAMING_SMART_VERTICAL"
+        framing_mode = "GAMING_FACECAM_AND_HUD_SAFE"
+        max_zoom = 1.15
+        split_policy = "FORBIDDEN"
+        audio_policy = "PRIMARY_ONLY_MUTE_BG"
+        subtitle_policy = "CLEAN_AUTO_CAPTIONS_AVOID_EXISTING_SUBS"
+        camera_note = "Preserve streamer facecam and gameplay HUD; never stack a second gameplay clip underneath."
+
+    elif best_archetype == "MUSIC_AUDIO_PROMO":
+        layout = "FULL_VERTICAL_CLEAN"
+        framing_mode = "DYNAMIC_CENTER_SUBJECT"
+        max_zoom = 1.20
+        split_policy = "FORBIDDEN"
+        audio_policy = "CAMPAIGN_SOUND_PRIORITY"
+        subtitle_policy = "OPTIONAL_LYRICS_ONLY"
+        camera_note = "Keep full-bleed clean visual centered on main subject with campaign audio priority."
+
+    elif best_archetype == "SPORTS_ACTION":
+        layout = "CONTAIN_FIT_BLUR_BG"
+        framing_mode = "WIDE_ACTION_SAFE_FIT"
+        max_zoom = 1.15
+        split_policy = "FORBIDDEN"
+        audio_policy = "PRIMARY_ONLY_MUTE_BG"
+        subtitle_policy = "MINIMAL_TOP_HOOK_ONLY"
+        camera_note = "Keep wide action field visible so players/ball never get cropped out of frame."
+
+    elif best_archetype == "PODCAST_INTERVIEW":
+        if requires_split:
+            layout = "SPLIT_TOP_CLEAN_BOTTOM_MUTE"
+            split_policy = "REQUIRED_SILENT_BG_ONLY"
+        elif forbids_split:
+            layout = "FULL_VERTICAL_SMART_FRAME"
+            split_policy = "FORBIDDEN"
+        else:
+            layout = "FULL_VERTICAL_SMART_FRAME"
+            split_policy = "OPTIONAL_IF_HORIZONTAL_SILENT_BG_ONLY"
+
+        if forbids_crop or has_dual_speaker:
+            framing_mode = "DUAL_SPEAKER_SAFE_FIT"
+            max_zoom = 1.15
+            camera_note = "Keep both speakers or full interview table framed cleanly; never blind-zoom into the empty center gap."
+        else:
+            framing_mode = "FACE_CENTER_TRACKING"
+            max_zoom = 1.30
+            camera_note = "Track active speaker face safely with capped zoom to avoid blur or cut faces."
+        audio_policy = "PRIMARY_ONLY_MUTE_BG"
+        subtitle_policy = "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS"
+
+    else:  # COMEDY_CLIPS_REACTION or GENERAL_CREATOR_CLIPS
+        if requires_split:
+            layout = "SPLIT_TOP_CLEAN_BOTTOM_MUTE"
+            split_policy = "REQUIRED_SILENT_BG_ONLY"
+        elif forbids_split:
+            layout = "FULL_VERTICAL_ADAPTIVE"
+            split_policy = "FORBIDDEN"
+        else:
+            layout = "ADAPTIVE_VERTICAL_OR_CLEAN_SPLIT"
+            split_policy = "OPTIONAL_IF_HORIZONTAL_SILENT_BG_ONLY"
+
+        if forbids_crop:
+            framing_mode = "FULL_FRAME_CONTAIN_NO_CROP"
+            max_zoom = 1.05
+            camera_note = "Preserve complete scene without cropping edges; pad horizontally with clean blurred background."
+        elif prefers_face_track:
+            framing_mode = "FACE_CENTER_TRACKING"
+            max_zoom = 1.25
+            camera_note = "Keep primary speaker/action centered; if source is already 9:16 use native passthrough."
+        else:
+            framing_mode = "ADAPTIVE_CENTER_FACE_SAFE"
+            max_zoom = 1.25
+            camera_note = "If source is 9:16 keep native full vertical; if 16:9 use safe zoom <= 1.25x or clean blur-fit."
+
+        audio_policy = "PRIMARY_ONLY_MUTE_BG"
+        subtitle_policy = "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS"
+
+    # احترام صريح لشروط عدم القص أو تفضيل الشاشة الكاملة حتى لو تداخلت الإشارات
+    if forbids_crop and max_zoom > 1.08:
+        max_zoom = 1.05
+        framing_mode = "FULL_FRAME_CONTAIN_NO_CROP"
+        if layout == "SPLIT_TOP_CLEAN_BOTTOM_MUTE":
+            layout = "CONTAIN_FIT_BLUR_BG"
+
+    if any(w in low for w in ("no captions", "no subtitles", "without captions", "without subtitles", "sans sous-titres")):
+        subtitle_policy = "NO_CAPTIONS_ALLOWED"
+    elif any(w in low for w in ("must have captions", "add captions", "subtitles required", "must include captions", "sous-titres obligatoires")):
+        subtitle_policy = "MANDATORY_CLEAN_CAPTIONS"
+
+    min_sec, max_sec = extract_duration_limits(combined)
+    hashtags, mentions = extract_required_tags_and_mentions(combined)
+    key_rules = extract_key_visual_rules(full_rules_text)
+
+    scanner_checks = [
+        "PRE_RENDER_FRAME_AUDIT",
+        "REJECT_BLUR_OR_OVERZOOM",
+        "ENFORCE_PRIMARY_AUDIO_ONLY" if audio_policy == "PRIMARY_ONLY_MUTE_BG" else "VERIFY_CAMPAIGN_AUDIO_SYNC",
+        "SMART_SILENCE_OUTRO_CUT",
+        "PREVENT_DOUBLE_SUBTITLES",
+    ]
+    if split_policy != "FORBIDDEN":
+        scanner_checks.extend([
+            "CHECK_TOP_AND_BOTTOM_ZONES_SEPARATELY",
+            "REJECT_BG_WITH_SPEECH_OR_BURNED_SUBS",
+        ])
+    if framing_mode in ("FULL_FRAME_CONTAIN_NO_CROP", "DUAL_SPEAKER_SAFE_FIT", "GAMING_FACECAM_AND_HUD_SAFE"):
+        scanner_checks.append("VERIFY_NO_EDGE_OR_FACE_CUTOFF")
+
+    return {
+        "archetype": best_archetype,
+        "recommended_layout": layout,
+        "framing_angle_mode": framing_mode,
+        "max_safe_zoom": f"{max_zoom:.2f}x",
+        "split_screen_policy": split_policy,
+        "audio_policy": audio_policy,
+        "subtitle_policy": subtitle_policy,
+        "duration_min_sec": min_sec,
+        "duration_max_sec": max_sec,
+        "duration_range": f"{min_sec}-{max_sec}s",
+        "camera_framing_note": camera_note,
+        "scanner_profile": " | ".join(scanner_checks),
+        "required_hashtags": hashtags,
+        "required_mentions": mentions,
+        "extracted_rules": key_rules,
+    }
 
 
 def detect_audience_rule(text):
@@ -173,17 +531,29 @@ def detect_audience_rule(text):
 
 
 def detect_accurate_niche(title, page_text, ai_niche):
-    combined = f"{title} {page_text[:2500]}".lower()
+    combined = f"{title} {page_text[:3000]}".lower()
     clean_ai = str(ai_niche or "general").strip().lower()
 
     has_podcast = any(k in combined for k in PODCAST_SIGNALS)
     has_gaming = any(k in combined for k in GAMING_SIGNALS)
     has_biz = any(k in combined for k in BUSINESS_FINANCE_SIGNALS)
+    has_product = any(k in combined for k in PRODUCT_APP_SIGNALS)
+    has_music = any(k in combined for k in MUSIC_PROMO_SIGNALS)
+    has_sports = any(k in combined for k in SPORTS_ACTION_SIGNALS)
+    has_comedy = any(k in combined for k in COMEDY_CLIPS_SIGNALS)
 
     if has_podcast and not has_gaming:
         return "podcast"
     if has_gaming and not has_podcast:
         return "gaming"
+    if has_music and not has_podcast:
+        return "music"
+    if has_product and not has_gaming:
+        return "product_app"
+    if has_sports and not has_gaming:
+        return "sports"
+    if has_comedy and not has_biz:
+        return "comedy_clips"
     if clean_ai == "gaming" and not has_gaming:
         if has_biz:
             return "business"
@@ -310,7 +680,7 @@ def parse_json_campaigns_recursively(obj, found_list):
                 parse_json_campaigns_recursively(v, found_list)
 
 
-def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hint=""):
+def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hint="", page_links=None):
     full_rules_text = f"{page_text}\n{extra_doc_text}".strip()
     combined_low = f"{status_hint} {full_rules_text}".lower()
 
@@ -360,11 +730,14 @@ def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hi
     accurate_niche = detect_accurate_niche(title, full_rules_text, ai_verdict.get("niche"))
     audience_rule = detect_audience_rule(full_rules_text)
     supports_youtube = "youtube" in platforms
+    blueprint = analyze_campaign_production_blueprint(title, full_rules_text, niche=accurate_niche)
+    detected_assets = extract_asset_links(page_links, full_rules_text)
 
     niche_hits = sum(1 for kw in HIGH_VALUE_NICHES if kw in combined_low)
     freshness = 0.4 if any(w in combined_low for w in ["hour", "heure", "today", "1 day", "2 days", "3 days", "new"]) else 0.0
     yt_bonus = 6.0 if supports_youtube else -4.0
     worldwide_bonus = 1.5 if audience_rule.startswith("WORLDWIDE") else 0.0
+    asset_bonus = 1.0 if detected_assets else 0.0
 
     score = (
         (rpm * 10.0)
@@ -374,6 +747,7 @@ def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hi
         + freshness
         + yt_bonus
         + worldwide_bonus
+        + asset_bonus
     )
 
     return {
@@ -387,6 +761,8 @@ def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hi
         "audience_rule": audience_rule,
         "niche": accurate_niche,
         "ai_summary": ai_verdict["short_summary"],
+        "blueprint": blueprint,
+        "detected_assets": detected_assets,
         "score": round(score, 2),
     }
 
@@ -487,16 +863,18 @@ def scout_contentrewards_with_playwright():
                 expand_collapsed_descriptions(page)
 
                 body_text = page.evaluate("() => document.body ? document.body.innerText : ''") or ""
-                doc_links = page.evaluate("""() => {
+                all_page_links = page.evaluate("""() => {
                     const out = [];
                     document.querySelectorAll('a[href]').forEach(a => {
-                        const h = a.href || '';
-                        if (h.includes('docs.google.com/document') || h.includes('docs.google.com/spreadsheets')) {
-                            out.push(h);
-                        }
+                        if (a.href) out.push(a.href);
                     });
                     return out;
                 }""") or []
+
+                doc_links = [
+                    h for h in all_page_links
+                    if ("docs.google.com/document" in h or "docs.google.com/spreadsheets" in h)
+                ]
                 doc_links.extend(re.findall(r"https?://docs\.google\.com/(?:document|spreadsheets)/d/[^\s\"'<>)\]]+", body_text))
                 extra_doc_text = fetch_linked_google_docs_text(doc_links)
 
@@ -512,15 +890,23 @@ def scout_contentrewards_with_playwright():
                 if clean_title.lower() in seen_names:
                     continue
 
-                evaluated = evaluate_campaign_record(clean_title, c_url, body_text, extra_doc_text=extra_doc_text)
+                evaluated = evaluate_campaign_record(
+                    clean_title,
+                    c_url,
+                    body_text,
+                    extra_doc_text=extra_doc_text,
+                    page_links=all_page_links,
+                )
                 if evaluated:
                     seen_names.add(clean_title.lower())
                     valid_campaigns.append(evaluated)
+                    bp = evaluated["blueprint"]
                     rem_s = f"${evaluated['budget']['remaining_usd']:.0f}" if evaluated["budget"]["remaining_usd"] is not None else "Open"
                     aud_tag = "T1" if "T1 REQUIRED" in evaluated["audience_rule"] else "WORLDWIDE"
                     print(
                         f"   ✅ QUALIFIED: '{evaluated['campaign_name']}' | RPM=${evaluated['rpm_usd']:.2f} "
-                        f"| Left={rem_s} | Niche={evaluated['niche']} | YT={evaluated['supports_youtube']} | {aud_tag}"
+                        f"| Left={rem_s} | Type={bp['archetype']} | Frame={bp['framing_angle_mode']} "
+                        f"| Layout={bp['recommended_layout']} | YT={evaluated['supports_youtube']} | {aud_tag}"
                     )
             except Exception as e:
                 print(f"   -> Detail note ({c_url}): {e}")
@@ -562,7 +948,7 @@ def write_campaign_brief_files(top_campaigns):
     readme_lines = [
         f"# Daily Top 3 Active High-RPM Campaigns ({today_str})",
         "",
-        "| # | Campaign | Payout (RPM) | Remaining Budget | Niche | Audience | Platforms | Link |",
+        "| # | Campaign | Payout (RPM) | Remaining Budget | Archetype & Framing | Audience | Platforms | Link |",
         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
 
@@ -584,6 +970,18 @@ def write_campaign_brief_files(top_campaigns):
         rpm_str = f"${c['rpm_usd']:.2f} / 1K Views" if c["rpm_usd"] > 0 else "$1.50 / 1K Views"
         plats_str = ", ".join(c["allowed_platforms"])
         aud_short = "T1 (Use YT)" if "T1 REQUIRED" in c["audience_rule"] else "Worldwide"
+        bp = c["blueprint"]
+
+        hashtags_str = " ".join(bp["required_hashtags"]) if bp["required_hashtags"] else "NONE"
+        mentions_str = " ".join(bp["required_mentions"]) if bp["required_mentions"] else "NONE"
+
+        rules_block = ""
+        if bp["extracted_rules"]:
+            rules_block = "EXTRACTED_CAMPAIGN_RULES:\n" + "\n".join(f"- {r}" for r in bp["extracted_rules"]) + "\n"
+
+        assets_block = ""
+        if c["detected_assets"]:
+            assets_block = "DETECTED_ASSET_LINKS:\n" + "\n".join(f"- {u}" for u in c["detected_assets"]) + "\n"
 
         content = (
             f"CAMPAIGN_NAME: {c['campaign_name']}\n"
@@ -598,6 +996,21 @@ def write_campaign_brief_files(top_campaigns):
             f"ALLOWED_PLATFORMS: {plats_str}\n"
             f"AI_SCOUT_NOTE: {c['ai_summary']}\n"
             f"CAMPAIGN_PAGE_URL: {c['campaign_url']}\n\n"
+            "=== SMART_PRODUCTION_BLUEPRINT ===\n"
+            f"CONTENT_ARCHETYPE: {bp['archetype']}\n"
+            f"RECOMMENDED_LAYOUT: {bp['recommended_layout']}\n"
+            f"FRAMING_AND_ANGLE_MODE: {bp['framing_angle_mode']}\n"
+            f"MAX_SAFE_ZOOM: {bp['max_safe_zoom']}\n"
+            f"SPLIT_SCREEN_POLICY: {bp['split_screen_policy']}\n"
+            f"AUDIO_POLICY: {bp['audio_policy']}\n"
+            f"SUBTITLE_POLICY: {bp['subtitle_policy']}\n"
+            f"TARGET_DURATION_RANGE: {bp['duration_range']}\n"
+            f"CAMERA_FRAMING_NOTE: {bp['camera_framing_note']}\n"
+            f"SCANNER_STRICT_PROFILE: {bp['scanner_profile']}\n"
+            f"REQUIRED_HASHTAGS: {hashtags_str}\n"
+            f"REQUIRED_MENTIONS: {mentions_str}\n"
+            f"{rules_block}"
+            f"{assets_block}\n"
             "--- PASTE_OWNER_FILES_AND_RULES_BELOW ---\n"
         )
         with open(fpath, "w", encoding="utf-8") as f:
@@ -605,7 +1018,8 @@ def write_campaign_brief_files(top_campaigns):
         created_files.append(fname)
 
         readme_lines.append(
-            f"| {idx} | **{c['campaign_name']}** | {rpm_str} | {budget_str} | {c['niche']} | {aud_short} | {plats_str} | [Open Campaign]({c['campaign_url']}) |"
+            f"| {idx} | **{c['campaign_name']}** | {rpm_str} | {budget_str} | "
+            f"`{bp['archetype']}` / `{bp['framing_angle_mode']}` | {aud_short} | {plats_str} | [Open Campaign]({c['campaign_url']}) |"
         )
 
     with open(os.path.join(BRIEFS_DIR, "README.md"), "w", encoding="utf-8") as f:
@@ -623,7 +1037,7 @@ def main():
         sys.exit(1)
 
     created = write_campaign_brief_files(top_3)
-    print(f"✅ STAGE 1 SUCCESS: Generated {len(created)} clean views-only briefs:")
+    print(f"✅ STAGE 1 SUCCESS: Generated {len(created)} smart campaign briefs:")
     for fn in created:
         print(f"   📄 {fn}")
 

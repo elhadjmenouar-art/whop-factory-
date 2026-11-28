@@ -17,6 +17,11 @@ from playwright.sync_api import sync_playwright
 
 import ai_brain
 
+try:
+    import scout as scout_analyzer
+except Exception:
+    scout_analyzer = None
+
 POOL_DIR = "Harvested_Pool"
 OUTPUT_DIR = "Ready_To_Publish"
 WORK_DIR = "temp_stage3_studio"
@@ -234,9 +239,49 @@ def get_video_dimensions(file_path):
     return 1920, 1080
 
 
-def resolve_effective_content_mode(manifest):
+def resolve_production_blueprint(manifest):
+    """يقرأ خطة الإنتاج الذكية من manifest أو يعيد توليدها تلقائياً من نصوص الحملة عبر scout.py."""
+    bp = manifest.get("production_blueprint") or manifest.get("rules_schema", {}).get("production_blueprint")
+    if isinstance(bp, dict) and bp.get("framing_angle_mode"):
+        return bp
+
+    c_name = str(manifest.get("campaign_name") or "")
+    full_inst = str(manifest.get("full_instructions") or "")
+    constraints = str(manifest.get("rules_schema", {}).get("owner_constraints") or "")
+    combined = f"{full_inst}\n{constraints}".strip()
+
+    if scout_analyzer and hasattr(scout_analyzer, "analyze_campaign_production_blueprint"):
+        return scout_analyzer.analyze_campaign_production_blueprint(c_name, combined)
+
+    return {
+        "archetype": "GENERAL_CREATOR_CLIPS",
+        "recommended_layout": "ADAPTIVE_VERTICAL_OR_CLEAN_SPLIT",
+        "framing_angle_mode": "ADAPTIVE_CENTER_FACE_SAFE",
+        "max_safe_zoom": "1.25x",
+        "split_screen_policy": "OPTIONAL_IF_HORIZONTAL_SILENT_BG_ONLY",
+        "audio_policy": "PRIMARY_ONLY_MUTE_BG",
+        "subtitle_policy": "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS",
+        "duration_min_sec": 18,
+        "duration_max_sec": 52,
+        "duration_range": "18-52s",
+        "camera_framing_note": "Adaptive safe framing with zero aggressive zoom.",
+        "scanner_profile": "PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT",
+    }
+
+
+def _parse_max_zoom(val, default=1.25):
+    try:
+        z = float(str(val).lower().replace("x", "").strip())
+        return max(1.0, min(2.0, z))
+    except Exception:
+        return default
+
+
+def resolve_effective_content_mode(manifest, blueprint):
     rules_schema = manifest.get("rules_schema", {})
     raw_mode = rules_schema.get("content_mode", "podcast_speech")
+    archetype = blueprint.get("archetype", "GENERAL_CREATOR_CLIPS")
+
     text = " ".join(
         [
             str(manifest.get("campaign_name") or ""),
@@ -249,16 +294,24 @@ def resolve_effective_content_mode(manifest):
     has_podcast_signal = any(t in text for t in PODCAST_SIGNAL_TERMS)
     has_gaming_signal = any(t in text for t in GAMING_SIGNAL_TERMS)
 
-    if has_podcast_signal and not has_gaming_signal:
+    if archetype == "APP_PRODUCT_DEMO":
+        return "product_demo", True
+    if archetype == "SPORTS_ACTION":
+        return "sports_action", False
+    if archetype == "MUSIC_AUDIO_PROMO":
+        return "music_promo", False
+    if archetype == "PODCAST_INTERVIEW" or (has_podcast_signal and not has_gaming_signal):
         if raw_mode != "podcast_speech":
-            print("🎙️ [Mode Guard] Podcast/interview campaign detected -> overriding gaming mode to PODCAST_SPEECH.")
+            print("🎙️ [Mode Guard] Podcast/interview campaign detected -> using PODCAST_SPEECH.")
         return "podcast_speech", False
+    if archetype == "GAMING_STREAMER":
+        return "gaming_visual", True
 
     req_focus = bool(rules_schema.get("require_creator_focus", raw_mode == "gaming_visual"))
     return raw_mode, req_focus
 
 
-def resolve_adaptive_duration_bounds(manifest):
+def resolve_adaptive_duration_bounds(manifest, blueprint):
     full_inst = (manifest.get("full_instructions") or "").lower()
     constraints = (manifest.get("rules_schema", {}).get("owner_constraints") or "").lower()
     text = f"{full_inst}\n{constraints}"
@@ -293,74 +346,211 @@ def resolve_adaptive_duration_bounds(manifest):
         if 12.0 <= v_max <= 59.0:
             explicit_max = v_max
 
-    min_dur = explicit_min if explicit_min is not None else 15.0
+    bp_min = float(blueprint.get("duration_min_sec", 15))
+    bp_max = float(blueprint.get("duration_max_sec", 55))
+
+    min_dur = explicit_min if explicit_min is not None else max(12.0, min(35.0, bp_min))
     if explicit_max is not None:
-        max_dur = max(min_dur + 5.0, min(58.5, explicit_max))
+        max_dur = max(min_dur + 5.0, min(58.0, explicit_max))
         is_explicit_max = True
     else:
-        max_dur = 57.5
+        max_dur = max(min_dur + 8.0, min(56.5, bp_max))
         is_explicit_max = False
 
     print(
         f"⏱️ [Adaptive Duration] Bounds={min_dur:.0f}s..{max_dur:.1f}s "
-        f"({'Owner Explicit Limit' if is_explicit_max else 'Content-Driven Natural Story Arc'})"
+        f"({'Owner Explicit Limit' if is_explicit_max else 'Shorts Safe Story Arc'})"
     )
     return min_dur, max_dur, is_explicit_max
 
 
-def verify_video_qa_gate(video_path, min_dur=10.0, max_dur=59.5):
-    """بوابة الفحص الذكي النهائية: تتحقق من المدة، الأبعاد، الصوت، الحركة، عدم السواد، والحدة البصرية."""
+# ==============================================================================
+# SPLIT-ZONE PRE-RENDER AUDIT & FINAL QA SCANNER (Eliminates Blurry Top/Bottom)
+# ==============================================================================
+
+
+def _measure_zone_metrics(gray_roi):
+    if gray_roi is None or gray_roi.size == 0:
+        return 0.0, 0.0, 0.0
+    rh, rw = gray_roi.shape[:2]
+    target_w = 270
+    target_h = max(40, int(round(rh * (target_w / float(max(1, rw))))))
+    small = cv2.resize(gray_roi, (target_w, target_h))
+    sharp = float(cv2.Laplacian(small, cv2.CV_64F).var())
+    std_v = float(np.std(small))
+    mean_v = float(np.mean(small))
+    return sharp, std_v, mean_v
+
+
+def audit_framed_video_zones(video_path, layout_mode, blueprint=None, check_audio=False, min_dur=8.0, max_dur=59.5):
+    """
+    السكانر البصري متعدد المناطق (Split-Zone Scanner):
+    يفحص النصف العلوي والسفلي كلّاً على حدة في وضع الشاشة المقسّمة، ويفحص منطقة المحتوى النشطة في وضع
+    الاحتواء (contain_blur_bg) لضمان عدم مرور أي تشويش أو تكبير مدمّر أو كاميرا وهمية فارغة.
+    """
     dur = get_duration(video_path)
-    if dur < max(8.0, min_dur - 3.0) or dur > max(59.8, max_dur + 2.0):
-        print(f"❌ [QA Scanner] Duration {dur:.1f}s outside allowed window ({min_dur:.0f}s-{max_dur:.1f}s).")
-        return False
+    if dur < max(6.0, min_dur - 3.0) or dur > max(59.8, max_dur + 2.0):
+        return False, f"duration_out_of_bounds ({dur:.1f}s)", {}
 
     w, h = get_video_dimensions(video_path)
     if w != 1080 or h != 1920:
-        print(f"❌ [QA Scanner] Invalid dimensions: {w}x{h}")
-        return False
+        return False, f"invalid_dimensions ({w}x{h})", {}
 
-    if not has_audio_stream(video_path):
-        print("❌ [QA Scanner] Missing audio stream in rendered output.")
-        return False
+    if check_audio and not has_audio_stream(video_path):
+        return False, "missing_audio_stream", {}
 
     cap = cv2.VideoCapture(video_path)
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if total_f < 60:
+    if total_f < 30:
         cap.release()
-        print("❌ [QA Scanner] Insufficient frame count.")
-        return False
+        return False, f"insufficient_frames ({total_f})", {}
 
-    frames = []
+    cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+    haar_clf = cv2.CascadeClassifier(cascade_path) if os.path.exists(cascade_path) else None
+
+    frames_full = []
     black_hits = 0
-    sharp_vals = []
-    for ratio in (0.06, 0.22, 0.42, 0.62, 0.80, 0.93):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(total_f * ratio))
+    top_sharps, top_stds = [], []
+    bot_sharps, bot_stds = [], []
+    center_sharps, center_stds = [], []
+    top_face_hits = 0
+
+    for ratio in (0.08, 0.24, 0.42, 0.60, 0.78, 0.92):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, min(total_f - 1, max(0, int(total_f * ratio))))
         ret, frm = cap.read()
-        if ret and frm is not None:
-            gray_sm = cv2.resize(cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY), (270, 480))
-            frames.append(gray_sm)
-            if float(np.mean(gray_sm)) < 11.0:
-                black_hits += 1
-            sharp_vals.append(float(cv2.Laplacian(gray_sm, cv2.CV_64F).var()))
+        if not ret or frm is None:
+            continue
+
+        gray = cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY)
+        fh, fw = gray.shape[:2]
+        gray_sm = cv2.resize(gray, (270, 480))
+        frames_full.append(gray_sm)
+        if float(np.mean(gray_sm)) < 11.0:
+            black_hits += 1
+
+        if layout_mode == "split_screen":
+            split_y = int(fh * (680.0 / 1920.0))
+            top_roi = gray[:split_y, :]
+            bot_roi = gray[split_y:, :]
+            ts, tstd, _ = _measure_zone_metrics(top_roi)
+            bs, bstd, _ = _measure_zone_metrics(bot_roi)
+            top_sharps.append(ts)
+            top_stds.append(tstd)
+            bot_sharps.append(bs)
+            bot_stds.append(bstd)
+
+            if haar_clf is not None:
+                top_small = cv2.resize(top_roi, (360, max(120, int(360 * top_roi.shape[0] / max(1, fw)))))
+                faces = haar_clf.detectMultiScale(top_small, scaleFactor=1.12, minNeighbors=4, minSize=(36, 36))
+                if len(faces) > 0:
+                    top_face_hits += 1
+
+        elif layout_mode == "split_clean_bg":
+            split_y = fh // 2
+            ts, tstd, _ = _measure_zone_metrics(gray[:split_y, :])
+            bs, bstd, _ = _measure_zone_metrics(gray[split_y:, :])
+            top_sharps.append(ts)
+            top_stds.append(tstd)
+            bot_sharps.append(bs)
+            bot_stds.append(bstd)
+
+        elif layout_mode in ("contain_blur_bg", "hybrid_ui_fit"):
+            # فحص الحزام المركزي حيث يظهر الفيديو الحقيقي بدقة كاملة دون التأثر بالخلفية الضبابية المقصودة
+            c_roi = gray[int(fh * 0.28) : int(fh * 0.72), :]
+            cs, cstd, _ = _measure_zone_metrics(c_roi)
+            center_sharps.append(cs)
+            center_stds.append(cstd)
+
+        else:  # full_screen / native_vertical
+            ts, tstd, _ = _measure_zone_metrics(gray[: int(fh * 0.40), :])
+            cs, cstd, _ = _measure_zone_metrics(gray[int(fh * 0.20) : int(fh * 0.80), :])
+            bs, bstd, _ = _measure_zone_metrics(gray[int(fh * 0.60) :, :])
+            top_sharps.append(ts)
+            top_stds.append(tstd)
+            center_sharps.append(cs)
+            center_stds.append(cstd)
+            bot_sharps.append(bs)
+            bot_stds.append(bstd)
+
     cap.release()
 
-    if len(frames) >= 4 and black_hits >= len(frames) - 1:
-        print(f"❌ [QA Scanner] Video appears predominantly black ({black_hits}/{len(frames)} dark frames).")
+    if len(frames_full) < 3:
+        return False, "unreadable_sampled_frames", {}
+
+    if black_hits >= len(frames_full) - 1:
+        return False, f"predominantly_black ({black_hits}/{len(frames_full)})", {}
+
+    diffs = [float(np.mean(cv2.absdiff(frames_full[i], frames_full[i + 1]))) for i in range(len(frames_full) - 1)]
+    if max(diffs) < 1.0 and float(np.mean(diffs)) < 0.6:
+        return False, f"frozen_static_video (max_diff={max(diffs):.2f})", {}
+
+    metrics = {
+        "dur": round(dur, 2),
+        "motion_max": round(max(diffs), 2),
+    }
+
+    if layout_mode == "split_screen":
+        med_top_sh = float(np.median(top_sharps)) if top_sharps else 0.0
+        med_top_std = float(np.median(top_stds)) if top_stds else 0.0
+        med_bot_sh = float(np.median(bot_sharps)) if bot_sharps else 0.0
+        metrics.update(
+            {
+                "top_sharp": round(med_top_sh, 1),
+                "top_std": round(med_top_std, 1),
+                "bot_sharp": round(med_bot_sh, 1),
+                "top_face_hits": top_face_hits,
+            }
+        )
+        # قفل صارم يمنع تكرار كارثة النصف العلوي المشوّه نهائياً
+        if med_top_sh < 42.0 or med_top_std < 22.0:
+            return False, f"split_top_cam_blurry_or_empty (top_sharp={med_top_sh:.1f}, top_std={med_top_std:.1f})", metrics
+        if top_face_hits < 1 and med_top_sh < 85.0:
+            return False, f"split_top_cam_no_verified_face (face_hits={top_face_hits}, top_sharp={med_top_sh:.1f})", metrics
+        if med_bot_sh < 20.0:
+            return False, f"split_bottom_blurry (bot_sharp={med_bot_sh:.1f})", metrics
+
+    elif layout_mode == "split_clean_bg":
+        med_top_sh = float(np.median(top_sharps)) if top_sharps else 0.0
+        med_top_std = float(np.median(top_stds)) if top_stds else 0.0
+        med_bot_sh = float(np.median(bot_sharps)) if bot_sharps else 0.0
+        metrics.update({"top_sharp": round(med_top_sh, 1), "bot_sharp": round(med_bot_sh, 1)})
+        if med_top_sh < 28.0 or med_top_std < 18.0:
+            return False, f"split_primary_top_blurry (top_sharp={med_top_sh:.1f})", metrics
+        if med_bot_sh < 18.0:
+            return False, f"split_bg_bottom_blurry (bot_sharp={med_bot_sh:.1f})", metrics
+
+    elif layout_mode in ("contain_blur_bg", "hybrid_ui_fit"):
+        med_c_sh = float(np.median(center_sharps)) if center_sharps else 0.0
+        med_c_std = float(np.median(center_stds)) if center_stds else 0.0
+        metrics.update({"center_sharp": round(med_c_sh, 1), "center_std": round(med_c_std, 1)})
+        if med_c_sh < 18.0 or med_c_std < 14.0:
+            return False, f"center_content_blurry (center_sharp={med_c_sh:.1f})", metrics
+
+    else:
+        med_c_sh = float(np.median(center_sharps)) if center_sharps else 0.0
+        med_top_sh = float(np.median(top_sharps)) if top_sharps else 0.0
+        metrics.update({"center_sharp": round(med_c_sh, 1), "top_sharp": round(med_top_sh, 1)})
+        if med_c_sh < 22.0:
+            return False, f"fullscreen_overzoomed_or_blurry (center_sharp={med_c_sh:.1f})", metrics
+
+    return True, "ok", metrics
+
+
+def verify_video_qa_gate(video_path, layout_mode="full_screen", blueprint=None, min_dur=10.0, max_dur=59.5):
+    """بوابة الفحص النهائية الشاملة بعد حرق الترجمة والصوت."""
+    ok, reason, metrics = audit_framed_video_zones(
+        video_path,
+        layout_mode=layout_mode,
+        blueprint=blueprint,
+        check_audio=True,
+        min_dur=min_dur,
+        max_dur=max_dur,
+    )
+    if not ok:
+        print(f"❌ [Final QA Scanner] Rejected output ({layout_mode}): {reason} | {metrics}")
         return False
 
-    if len(frames) >= 3:
-        diffs = [float(np.mean(cv2.absdiff(frames[i], frames[i + 1]))) for i in range(len(frames) - 1)]
-        if max(diffs) < 1.0 and float(np.mean(diffs)) < 0.6:
-            print(f"❌ [QA Scanner] Video appears frozen/static (diffs={[round(d, 2) for d in diffs]}).")
-            return False
-
-    med_sharp = float(np.median(sharp_vals)) if sharp_vals else 0.0
-    if med_sharp < 14.0:
-        print(f"❌ [QA Scanner] Output visual quality too blurry (sharpness={med_sharp:.1f}).")
-        return False
-
-    print(f"✅ [QA Scanner Passed] {dur:.1f}s | 1080x1920 HD | Sharpness={med_sharp:.0f} | Motion & Audio verified.")
+    print(f"✅ [Final QA Scanner Passed] {metrics.get('dur', 0):.1f}s | 1080x1920 HD | Layout={layout_mode} | {metrics}")
     return True
 
 
@@ -371,13 +561,54 @@ def load_wav_as_float32(wav_path):
 
 
 def opening_audio_has_speech(audio_np, window_sec=4.5, sr=16000):
-    """يتحقق هل توجد طاقة صوتية/كلامية حقيقية في أول 4.5 ثانية لمنع اختفاء الترجمة الافتتاحية."""
     if audio_np is None or len(audio_np) < sr:
         return False
     seg = audio_np[: int(min(len(audio_np), window_sec * sr))]
     rms = float(np.sqrt(np.mean(seg * seg)))
     peak = float(np.max(np.abs(seg)))
     return rms >= 0.012 and peak >= 0.08
+
+
+def snap_end_to_audio_silence(audio_np, min_dur, target_end_t, max_dur, sr=16000):
+    """
+    مصحّح نهاية الصوت الذكي: يمسح آخر 6 ثوانٍ قبل الحد الأقصى للبحث عن وقفة صمت طبيعية (>= 140ms)
+    حتى لا ينقطع الفيديو أبداً في منتصف كلمة حتى لو غابت علامات الترقيم في Whisper.
+    """
+    if audio_np is None or len(audio_np) < int(sr * 5):
+        return min(target_end_t, max_dur)
+
+    total_sec = len(audio_np) / float(sr)
+    search_end = min(total_sec - 0.06, max_dur, target_end_t)
+    search_start = max(min_dur - 0.5, search_end - 6.5)
+    if search_end <= search_start + 0.5:
+        return search_end
+
+    win_sec = 0.04
+    win_n = int(sr * win_sec)
+    quiet_run = 0
+    needed_quiet = 4  # 160ms of real pause
+
+    idx_end = int(search_end / win_sec)
+    idx_start = int(search_start / win_sec)
+
+    for w_i in range(idx_end, idx_start, -1):
+        s_pos = w_i * win_n
+        e_pos = min(len(audio_np), s_pos + win_n)
+        if e_pos - s_pos < win_n // 2:
+            continue
+        seg = audio_np[s_pos:e_pos]
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        if rms < 0.016:
+            quiet_run += 1
+            if quiet_run >= needed_quiet:
+                snapped_t = (w_i + needed_quiet * 0.5) * win_sec
+                if snapped_t >= min_dur - 0.5:
+                    print(f"🔇 [Smart Silence Cut] Snapped ending cleanly into natural speech pause at {snapped_t:.2f}s (no mid-word cutoff).")
+                    return min(search_end, snapped_t)
+        else:
+            quiet_run = 0
+
+    return search_end
 
 
 def clean_text_tokens(text, lang_code="en"):
@@ -424,10 +655,6 @@ def merge_words_cleanly(raw_words, lang_code="en"):
 
 
 def transcribe_audio_with_opening_guard(whisper_model, audio_np, lang_code, init_prompt):
-    """
-    مراقب الصوت والترجمة: يفرّغ الصوت أولاً بـ VAD خفيف، وإذا اكتشف وجود كلام في أول 4.5s
-    دون ظهور ترجمة (كما حدث في اختبار Arcade)، يعيد التفريغ تلقائياً بدون VAD لضمان ظهورها من 00:00.
-    """
     def _run(use_vad):
         kwargs = {
             "beam_size": 3,
@@ -541,6 +768,7 @@ def snap_end_to_scene_boundary(video_path, speech_end_t, target_end_t, max_allow
 
 
 def detect_burned_in_subtitles(video_path, words_timed=None):
+    """يكشف الترجمة المدمجة مسبقاً في الفيديوهات العمودية والأفقية لمنع الترجمة المزدوجة على كل القوالب."""
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -550,6 +778,7 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
         cap.release()
         return False
 
+    is_portrait = h > w
     frame_indices = []
     if words_timed and len(words_timed) >= 4:
         picks = np.linspace(0, len(words_timed) - 1, min(10, len(words_timed)), dtype=int)
@@ -577,7 +806,11 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
         rh = max(300, int(round(h * (rw / float(w)))))
         resized = cv2.resize(frame, (rw, rh))
 
-        roi = resized[int(rh * 0.50) : int(rh * 0.88), int(rw * 0.06) : int(rw * 0.94)]
+        if is_portrait:
+            roi = resized[int(rh * 0.48) : int(rh * 0.88), int(rw * 0.06) : int(rw * 0.94)]
+        else:
+            roi = resized[int(rh * 0.58) : int(rh * 0.94), int(rw * 0.10) : int(rw * 0.90)]
+
         gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
         hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
 
@@ -737,20 +970,27 @@ def pick_natural_sentence_end(words_list, min_dur, max_dur, clip_len):
     for i in range(len(words_list) - 1):
         et = words_list[i]["end"]
         gap = words_list[i + 1]["start"] - et
-        if min_dur <= et <= cap and gap >= 0.32 and not is_incomplete_leadin_ending(words_list, i):
+        if min_dur <= et <= cap and gap >= 0.30 and not is_incomplete_leadin_ending(words_list, i):
             pause_ends.append((et, i))
 
     if pause_ends:
         chosen_t, _ = pause_ends[-1]
-        return chosen_t, min(clip_len, chosen_t + 0.45)
+        return chosen_t, min(clip_len, chosen_t + 0.42)
 
     if fallback_punct_ends:
         chosen_t, _ = fallback_punct_ends[-1]
-        return chosen_t, min(clip_len, chosen_t + 0.45)
+        return chosen_t, min(clip_len, chosen_t + 0.42)
+
+    # تجنب القطع وسط آخر كلمة إذا تجاوزت الكلمات الحد
+    word_ends_in_cap = [(w["end"], i) for i, w in enumerate(words_list) if min_dur <= w["end"] <= cap - 0.15]
+    if word_ends_in_cap:
+        for et, idx_w in reversed(word_ends_in_cap):
+            if not is_incomplete_leadin_ending(words_list, idx_w):
+                return et, min(clip_len, et + 0.25)
 
     if clip_len <= max_dur:
         last_t = words_list[-1]["end"]
-        return last_t, min(clip_len, last_t + 0.60)
+        return last_t, min(clip_len, last_t + 0.55)
 
     return None, None
 
@@ -1162,7 +1402,6 @@ def _detect_faces_in_frame(frame, mp_detector=None, haar_clf=None):
 
 
 def _frame_looks_like_desktop_ui(frame):
-    """يميز واجهات الحاسوب والشرائح والتطبيقات عبر بنية الحواف والمساحات الموحّدة."""
     small = cv2.resize(frame, (320, 180))
     gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
@@ -1193,13 +1432,17 @@ def detect_facecam_box(video_path):
     haar_clf = cv2.CascadeClassifier(cascade_path) if os.path.exists(cascade_path) else None
 
     detections = []
+    mp_hits = 0
     try:
         import mediapipe as mp
 
         for model_sel in (0, 1):
-            with mp.solutions.face_detection.FaceDetection(model_selection=model_sel, min_detection_confidence=0.45) as fd:
+            with mp.solutions.face_detection.FaceDetection(model_selection=model_sel, min_detection_confidence=0.60) as fd:
                 for frm in sampled_frames:
-                    detections.extend(_detect_faces_in_frame(frm, mp_detector=fd, haar_clf=None))
+                    found = _detect_faces_in_frame(frm, mp_detector=fd, haar_clf=None)
+                    if found:
+                        mp_hits += 1
+                    detections.extend(found)
             if len(detections) >= 4:
                 break
     except Exception:
@@ -1209,16 +1452,16 @@ def detect_facecam_box(video_path):
         for frm in sampled_frames:
             detections.extend(_detect_faces_in_frame(frm, mp_detector=None, haar_clf=haar_clf))
 
-    if len(detections) < 2:
+    if len(detections) < 3:
         return None
 
     best_cluster = []
     for cand in detections:
-        cluster = [d for d in detections if abs(d[0] - cand[0]) < 0.14 and abs(d[1] - cand[1]) < 0.16]
+        cluster = [d for d in detections if abs(d[0] - cand[0]) < 0.12 and abs(d[1] - cand[1]) < 0.14]
         if len(cluster) > len(best_cluster):
             best_cluster = cluster
 
-    if len(best_cluster) < 2:
+    if len(best_cluster) < 3:
         return None
 
     cx = float(np.median([d[0] for d in best_cluster]))
@@ -1227,14 +1470,21 @@ def detect_facecam_box(video_path):
     bh = float(np.median([d[3] for d in best_cluster]))
     min_top_y = float(min(max(0.0, d[1] - d[3] * 0.5) for d in detections))
 
-    in_outer_corner = (cx <= 0.28 or cx >= 0.72) or (cy <= 0.24 or cy >= 0.76)
-    is_small_webcam = bw <= 0.16 and bh <= 0.30
+    # شروط صارمة لتمييز كاميرا الستريمر الحقيقية ومنع التقاط شخصيات ألعاب أو رسوم كرتونية
+    in_outer_corner = (cx <= 0.26 or cx >= 0.74) and (cy <= 0.30 or cy >= 0.70)
+    is_real_webcam_size = (0.045 <= bw <= 0.18) and (0.08 <= bh <= 0.32)
     stability_ratio = float(len(best_cluster)) / float(max(1, len(detections)))
-    is_true_corner_cam = in_outer_corner and is_small_webcam and stability_ratio >= 0.65
+    coverage_ratio = float(len(best_cluster)) / float(max(1, len(sampled_frames)))
+    is_true_corner_cam = (
+        in_outer_corner
+        and is_real_webcam_size
+        and stability_ratio >= 0.72
+        and coverage_ratio >= 0.45
+    )
 
     print(
         f"👤 [Face Detector] Face at ({cx:.2f}, {cy:.2f}) size=({bw:.2f}x{bh:.2f}) | "
-        f"Stability={stability_ratio:.2f} | TrueCornerCam={is_true_corner_cam}"
+        f"Stability={stability_ratio:.2f} | Coverage={coverage_ratio:.2f} | TrueCornerCam={is_true_corner_cam}"
     )
     return {
         "cx": cx,
@@ -1246,11 +1496,11 @@ def detect_facecam_box(video_path):
     }
 
 
-def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x):
+def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x, protect_dual_speakers=True):
     """
-    مراقب الكادر والقص الذكي لكل مشهد:
-    - مشهد متحدث/بودكاست -> قص عمودي بملء الشاشة مع قفل التوسيط ومنع انزياح الوجه.
-    - مشهد واجهة حاسوب/شرح/شعارات/عرض شاشة -> عرض كامل بالعرض (ui_fit) مع خلفية ضبابية بلا قصّ حرف واحد.
+    مراقب الكادر وزاوية التصوير لكل مشهد:
+    - متحدث واحد واضح -> قص عمودي بملء الشاشة مع قفل التوسيط.
+    - شخصان متباعدان (مقابلة/بودكاست) أو واجهة تطبيق/شرح -> عرض كامل (ui_fit) بلا قصّ أي شخص أو نص.
     """
     if safe_dur < 3.0 or scaled_w <= 1080:
         return [[0.0, safe_dur, "face_crop", fallback_x]]
@@ -1318,8 +1568,8 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x):
             ratios = (0.15, 0.38, 0.62, 0.85) if s_dur >= 2.0 else (0.25, 0.50, 0.75)
             xs = []
             face_frames = 0
+            dual_wide_hits = 0
             corner_bubble_hits = 0
-            ui_hits = 0
             checked = 0
 
             for r in ratios:
@@ -1331,8 +1581,6 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x):
                     continue
                 checked += 1
                 is_ui_frm = _frame_looks_like_desktop_ui(frm)
-                if is_ui_frm:
-                    ui_hits += 1
 
                 faces = _detect_faces_in_frame(frm, mp_detector=mp_fd, haar_clf=haar_clf)
                 if faces:
@@ -1345,10 +1593,18 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x):
                         xs.append(fx)
                     else:
                         fxs = [f[0] for f in faces]
+                        if protect_dual_speakers and (max(fxs) - min(fxs)) >= 0.24:
+                            dual_wide_hits += 1
                         xs.append(0.5 * (min(fxs) + max(fxs)))
 
-            has_real_speaker = checked > 0 and (face_frames / float(checked)) >= 0.45 and corner_bubble_hits < max(1, face_frames)
-            if has_real_speaker and xs:
+            is_dual_wide_shot = dual_wide_hits >= max(1, face_frames // 2)
+            has_real_single_speaker = (
+                checked > 0
+                and (face_frames / float(checked)) >= 0.45
+                and corner_bubble_hits < max(1, face_frames)
+                and not is_dual_wide_shot
+            )
+            if has_real_single_speaker and xs:
                 cx = float(np.median(xs))
                 cx_px = int(round(max(0, min(scaled_w - 1080, (scaled_w * cx) - 540))))
                 cx_px -= cx_px % 2
@@ -1364,9 +1620,8 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x):
         cap.release()
 
     if not shot_plans:
-        return [[0.0, safe_dur, "face_crop", fallback_x]]
+        return [[0.0, safe_dur, "ui_fit", fallback_x]]
 
-    # منع القفزات العابرة القصيرة (< 1.3s) التي تسبب انزياح الوجه المفاجئ وسط مشهد المتحدث
     for i in range(1, len(shot_plans) - 1):
         prev_s, cur_s, next_s = shot_plans[i - 1], shot_plans[i], shot_plans[i + 1]
         if (cur_s[1] - cur_s[0]) < 1.35 and prev_s[2] == "face_crop" and next_s[2] == "face_crop" and cur_s[2] == "face_crop":
@@ -1374,7 +1629,6 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x):
                 cur_s[3] = int(round(0.5 * (prev_s[3] + next_s[3])))
                 cur_s[3] -= cur_s[3] % 2
 
-    # دمج المشاهد المتجاورة المتشابهة لتجنب الاهتزاز وتقليل عدد القصات
     merged = [shot_plans[0]]
     for seg in shot_plans[1:]:
         prev = merged[-1]
@@ -1404,8 +1658,298 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x):
 
     ui_count = sum(1 for m in merged if m[2] == "ui_fit")
     face_count = sum(1 for m in merged if m[2] == "face_crop")
-    print(f"🎥 [Smart Framing Monitor] Planned {len(merged)} shot(s): FaceCrop={face_count} | FullWidth-UI={ui_count}")
+    print(f"🎥 [Smart Framing Monitor] Planned {len(merged)} shot(s): FaceCrop={face_count} | FullWidth-SafeFit={ui_count}")
     return merged
+
+
+def _render_contain_blur_bg(source_clip, safe_dur, out_v, subtle_grade=True):
+    """القالب الآمن عالي الجودة: يعرض الإطار كاملاً بلا قصّ وبحدّته الأصلية فوق خلفية ضبابية ناعمة."""
+    grade = ",eq=contrast=1.02:saturation=1.03" if subtle_grade else ""
+    fc = (
+        "[0:v]fps=30,split=2[bg][fg];"
+        "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:1920,gblur=sigma=24,eq=brightness=-0.14:saturation=0.82,setsar=1[bgo];"
+        "[fg]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fgo];"
+        f"[bgo][fgo]overlay=(W-w)/2:(H-h)/2{grade},format=yuv420p[vout]"
+    )
+    run_cmd(
+        [
+            "ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an",
+            "-filter_complex", fc, "-map", "[vout]",
+            "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            out_v,
+        ],
+        check=True,
+        timeout=180,
+    )
+    return out_v, min(safe_dur, get_duration(out_v) or safe_dur), "contain_blur_bg"
+
+
+def _render_clean_split_with_silent_bg(source_clip, bg_clip_path, safe_dur, out_v):
+    """شاشة مقسّمة نظيفة 50/50: المحتوى الأساسي واضح بالكامل في الأعلى + خلفية صامتة معزولة 100% في الأسفل."""
+    fc = (
+        "[0:v]fps=30,split=2[tbg][tfg];"
+        "[tbg]scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:960,gblur=sigma=18,eq=brightness=-0.14,setsar=1[tbgo];"
+        "[tfg]scale=1080:960:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[tfgo];"
+        "[tbgo][tfgo]overlay=(W-w)/2:(H-h)/2,setsar=1[top];"
+        "[1:v]fps=30,scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
+        "crop=1080:960:(iw-1080)/2:(ih-960)/2,setsar=1[bot];"
+        "[top][bot]vstack=inputs=2,"
+        "drawbox=x=0:y=958:w=1080:h=4:color=0x000000@0.9:t=fill,"
+        "format=yuv420p[vout]"
+    )
+    run_cmd(
+        [
+            "ffmpeg", "-y", "-i", source_clip, "-stream_loop", "-1", "-i", bg_clip_path,
+            "-t", f"{safe_dur:.2f}", "-an",
+            "-filter_complex", fc, "-map", "[vout]",
+            "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
+            out_v,
+        ],
+        check=True,
+        timeout=200,
+    )
+    return out_v, min(safe_dur, get_duration(out_v) or safe_dur), "split_clean_bg"
+
+
+def build_vertical_track_with_scanner(
+    source_clip,
+    target_duration,
+    active_mode,
+    blueprint,
+    clip_profile=None,
+    silent_bg_path="",
+    require_creator_focus=False,
+    must_edit_cut=False,
+):
+    """
+    محرك الإطار وزاوية التصوير المرن + السكانر المصحّح تلقائياً قبل التصدير النهائي:
+    يختار القالب الأنسب لخطة الحملة وهندسة المقطع، ثم يفحص النتيجة فوراً عبر السكانر متعدد المناطق،
+    وإذا اكتشف أي تشويش أو قصّ مدمّر يُصحّح الإطار تلقائياً إلى contain_blur_bg ويعيد الفحص.
+    """
+    src_w, src_h = get_video_dimensions(source_clip)
+    safe_dur = min(target_duration, max(8.0, get_duration(source_clip) - 0.05))
+    aspect = float(src_w) / float(max(1, src_h))
+    out_v = os.path.join(WORK_DIR, "vertical_hd.mp4")
+
+    framing_mode = blueprint.get("framing_angle_mode", "ADAPTIVE_CENTER_FACE_SAFE")
+    split_policy = blueprint.get("split_screen_policy", "OPTIONAL_IF_HORIZONTAL_SILENT_BG_ONLY")
+    bp_max_zoom = _parse_max_zoom(blueprint.get("max_safe_zoom", "1.25x"), default=1.25)
+
+    clip_prof = clip_profile or {}
+    clip_framing = clip_prof.get("recommended_clip_framing", "")
+    clip_zoom = _parse_max_zoom(clip_prof.get("recommended_max_zoom", bp_max_zoom), default=bp_max_zoom)
+    effective_max_zoom = min(bp_max_zoom, clip_zoom)
+
+    print(
+        f"📐 [Adaptive Framing Engine] Source={src_w}x{src_h} (AR={aspect:.2f}) | "
+        f"Blueprint={framing_mode} | ClipHint={clip_framing or 'auto'} | "
+        f"MaxZoom={effective_max_zoom:.2f}x | SplitPolicy={split_policy}"
+    )
+
+    layout_mode = "full_screen"
+    final_dur = safe_dur
+
+    # 1) فيديو عمودي أصلي (9:16) -> تمرير مباشر نظيف بلا قصّ أو تكبير عشوائي
+    if aspect <= 0.72:
+        base_vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"
+        vf = f"{base_vf},eq=contrast=1.02:saturation=1.03,fps=30,format=yuv420p" if must_edit_cut else f"{base_vf},fps=30,format=yuv420p"
+        run_cmd(
+            ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
+            check=True,
+            timeout=160,
+        )
+        layout_mode = "full_screen"
+
+    # 2) شاشة مقسّمة مطلوبة صراحةً في الحملة مع خلفية صامتة معزولة ومفحوصة من Harvester
+    elif (
+        aspect >= 1.15
+        and split_policy == "REQUIRED_SILENT_BG_ONLY"
+        and silent_bg_path
+        and os.path.exists(silent_bg_path)
+    ):
+        print(f"🧩 [Clean Split Layout] Primary clip on top + verified silent background '{os.path.basename(silent_bg_path)}' on bottom.")
+        out_v, final_dur, layout_mode = _render_clean_split_with_silent_bg(source_clip, silent_bg_path, safe_dur, out_v)
+
+    # 3) حملات تحظر القص أو تحتاج كامل العرض (تطبيقات/منتجات، رياضة، مقابلات بشخصين، أو دقة منخفضة)
+    elif aspect >= 1.15 and (
+        framing_mode in ("FULL_FRAME_CONTAIN_NO_CROP", "WIDE_ACTION_SAFE_FIT", "DUAL_SPEAKER_SAFE_FIT")
+        or clip_framing in ("FULL_FRAME_CONTAIN_NO_CROP", "DUAL_SPEAKER_SAFE_FIT")
+        or effective_max_zoom <= 1.12
+        or min(src_w, src_h) < 640
+    ):
+        print(f"🖼️ [Full-Frame Protect] Applying zero-crop contain layout ({framing_mode}, maxZoom={effective_max_zoom:.2f}x).")
+        out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+
+    # 4) الفيديوهات الأفقية الأخرى (ألعاب بكاميرا حقيقية / بودكاست / كوميديا / مقاطع عامة)
+    elif aspect >= 1.15:
+        face_info = detect_facecam_box(source_clip)
+
+        # حماية صارمة: لا نفعّل split_screen للألعاب إلا لكاميرا زاوية حقيقية بدقة كافية (منع تكبير 5x المدمّر)
+        can_try_gaming_cam_split = False
+        cam_box = None
+        if active_mode == "gaming_visual" and face_info is not None and bool(face_info.get("is_true_corner_cam", False)):
+            fx_px = face_info["cx"] * src_w
+            fy_px = face_info["cy"] * src_h
+            fw_px = face_info["bw"] * src_w
+            fh_px = face_info["bh"] * src_h
+            top_slot_h = 680
+
+            edge_bound_w = fx_px * 1.90 if face_info["cx"] <= 0.35 else (src_w - fx_px) * 1.90
+            cam_w_raw = min(fw_px * 2.65, edge_bound_w)
+            cam_w_raw = max(min(src_w * 0.22, edge_bound_w), min(src_w * 0.34, cam_w_raw))
+            cam_w = int(round(max(128, min(src_w, cam_w_raw))))
+            cam_w = max(128, cam_w - (cam_w % 2))
+
+            cam_h = int(round(cam_w * float(top_slot_h) / 1080.0))
+            if cam_h > src_h:
+                cam_h = src_h - (src_h % 2)
+                cam_w = int(round(cam_h * 1080.0 / float(top_slot_h)))
+                cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
+            cam_h = max(96, cam_h - (cam_h % 2))
+
+            # قفل الدقة: إذا كانت الكاميرا أصغر من 380px عرضاً (تكبير > 2.8x) نرفض القصّ العنيف فوراً
+            if cam_w >= 380 and cam_h >= 220:
+                x0 = int(round(max(0, min(src_w - cam_w, fx_px - (cam_w * 0.5)))))
+                y0 = int(round(max(0, min(src_h - cam_h, (fy_px + fh_px * 0.10) - (cam_h * 0.48)))))
+                x0 = max(0, min(src_w - cam_w, x0 - (x0 % 2)))
+                y0 = max(0, min(src_h - cam_h, y0 - (y0 % 2)))
+                can_try_gaming_cam_split = True
+                cam_box = (cam_w, cam_h, x0, y0, top_slot_h)
+            else:
+                print(f"🛡️ [Zoom Guard] Corner webcam too small ({cam_w}x{cam_h}) -> blocked blurry upscale, using clean wide fit.")
+
+        if can_try_gaming_cam_split and cam_box is not None:
+            cam_w, cam_h, x0, y0, top_slot_h = cam_box
+            bot_slot_h = 1920 - top_slot_h
+            print(f"✂️ [Gaming Split-Cam] Verified HD webcam crop={cam_w}x{cam_h}@{x0},{y0} -> 1080x{top_slot_h} | Gameplay -> 1080x{bot_slot_h}")
+            fc = (
+                f"[0:v]crop={cam_w}:{cam_h}:{x0}:{y0},"
+                f"scale=1080:{top_slot_h}:flags=lanczos,"
+                f"unsharp=5:5:0.65:3:3:0.20,eq=contrast=1.03:saturation=1.04,setsar=1[cam];"
+                f"[0:v]scale=1080:{bot_slot_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop=1080:{bot_slot_h}:(iw-1080)/2:(ih-{bot_slot_h})/2,setsar=1[game];"
+                f"[cam][game]vstack=inputs=2,"
+                f"drawbox=x=0:y={top_slot_h - 2}:w=1080:h=4:color=0x000000@0.9:t=fill,"
+                f"fps=30,format=yuv420p[vout]"
+            )
+            run_cmd(
+                ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", fc, "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
+                check=True,
+                timeout=160,
+            )
+            layout_mode = "split_screen"
+
+        elif active_mode == "gaming_visual":
+            # ألعاب بدون كاميرا زاوية صالحة -> إطار عريض كامل يحمي اللعبة والـ HUD دون تشويه
+            print("🎮 [Gaming Safe-Frame] No high-res corner facecam -> preserving full gameplay HUD via clean blur-fit.")
+            out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+
+        else:
+            # بودكاست / كوميديا / مقاطع عامة: تخطيط ذكي لكل مشهد (متحدث واحد = قص متمركز، شخصان أو شاشة = إطار كامل)
+            face_x = face_info["cx"] if face_info else float(clip_prof.get("face_center_x", 0.5))
+            scaled_w = max(1080, int(round(1920 * aspect)))
+            scaled_w += scaled_w % 2
+            fallback_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
+            fallback_x -= fallback_x % 2
+
+            shot_plans = plan_smart_horizontal_shots(source_clip, safe_dur, scaled_w, fallback_x, protect_dual_speakers=True)
+            has_ui_shots = any(s[2] == "ui_fit" for s in shot_plans)
+            layout_mode = "hybrid_ui_fit" if has_ui_shots else "full_screen"
+
+            if len(shot_plans) == 1:
+                mode0, cx0 = shot_plans[0][2], shot_plans[0][3]
+                if mode0 == "ui_fit":
+                    out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+                    res = subprocess.CompletedProcess([], 0)
+                else:
+                    vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{cx0}:0,eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p"
+                    res = run_cmd(
+                        ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
+                        timeout=180,
+                    )
+            else:
+                valid_plans = [s for s in shot_plans if (s[1] - s[0]) >= 0.08]
+                n_seg = len(valid_plans)
+                split_labels = "".join(f"[s{i}]" for i in range(n_seg))
+                fc_parts = [f"[0:v]fps=30,split={n_seg}{split_labels}"]
+                concat_in = []
+                for idx, (s_st, s_en, mode, cx_px) in enumerate(valid_plans):
+                    if mode == "ui_fit":
+                        fc_parts.append(
+                            f"[s{idx}]trim=start={s_st:.3f}:end={s_en:.3f},setpts=PTS-STARTPTS,split=2[bg{idx}][fg{idx}]"
+                        )
+                        fc_parts.append(
+                            f"[bg{idx}]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
+                            f"crop=1080:1920,gblur=sigma=24,eq=brightness=-0.14:saturation=0.82,setsar=1[bgo{idx}]"
+                        )
+                        fc_parts.append(f"[fg{idx}]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fgo{idx}]")
+                        fc_parts.append(f"[bgo{idx}][fgo{idx}]overlay=(W-w)/2:(H-h)/2,setsar=1[v{idx}]")
+                    else:
+                        fc_parts.append(
+                            f"[s{idx}]trim=start={s_st:.3f}:end={s_en:.3f},setpts=PTS-STARTPTS,"
+                            f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{cx_px}:0,setsar=1[v{idx}]"
+                        )
+                    concat_in.append(f"[v{idx}]")
+                fc_parts.append(f"{''.join(concat_in)}concat=n={n_seg}:v=1:a=0,eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p[vout]")
+                res = run_cmd(
+                    ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", ";".join(fc_parts), "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
+                    timeout=200,
+                )
+
+            if res.returncode != 0 or get_duration(out_v) < 5.0:
+                print("⚠️ [Framing Fallback] Complex shot filter note -> switching to clean full-width contain layout.")
+                out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+
+    # 5) فيديوهات مربعة (1:1) أو عمودية شبه مربعة (4:5)
+    else:
+        if framing_mode == "FULL_FRAME_CONTAIN_NO_CROP":
+            out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+        else:
+            face_info = detect_facecam_box(source_clip)
+            face_x = face_info["cx"] if face_info else float(clip_prof.get("face_center_x", 0.5))
+            scaled_w = max(1080, int(round(1920 * aspect)))
+            scaled_w += scaled_w % 2
+            crop_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
+            crop_x -= crop_x % 2
+            vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{crop_x}:0,eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p"
+            run_cmd(
+                ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
+                check=True,
+                timeout=160,
+            )
+            layout_mode = "full_screen"
+
+    # ------------------------------------------------------------------
+    # بوابة السكانر المدمج والتصحيح التلقائي BEFORE التصدير النهائي
+    # ------------------------------------------------------------------
+    auto_corrected = False
+    ok, reason, metrics = audit_framed_video_zones(
+        out_v, layout_mode=layout_mode, blueprint=blueprint, check_audio=False, min_dur=6.0, max_dur=59.5
+    )
+    if not ok:
+        print(f"🔧 [Pre-Render Auto-Corrector] Caught framing defect in '{layout_mode}': {reason} | {metrics}")
+        if layout_mode != "contain_blur_bg":
+            print("   🔁 Auto-correcting framing to zero-crop high-clarity 'contain_blur_bg' and re-auditing...")
+            out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+            auto_corrected = True
+            ok2, reason2, metrics2 = audit_framed_video_zones(
+                out_v, layout_mode=layout_mode, blueprint=blueprint, check_audio=False, min_dur=6.0, max_dur=59.5
+            )
+            if ok2:
+                print(f"   ✅ [Auto-Corrector Verified] Clean frame recovered: {metrics2}")
+            else:
+                print(f"   ❌ [Auto-Corrector Failed] Source remains unusable after correction: {reason2}")
+                return None, 0.0, layout_mode, auto_corrected
+        else:
+            print(f"   ❌ [Pre-Render Scanner] Even safe contain layout failed visual check: {reason}")
+            return None, 0.0, layout_mode, auto_corrected
+    else:
+        print(f"🔍 [Pre-Render Scanner Passed] Layout='{layout_mode}' verified clean: {metrics}")
+
+    final_dur = min(safe_dur, get_duration(out_v) or safe_dur)
+    return out_v, final_dur, layout_mode, auto_corrected
 
 
 def detect_opening_head_top_px(video_path, window_sec=3.0):
@@ -1485,13 +2029,17 @@ def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_pa
         print("🧹 [Title Policy] Disabled per explicit campaign owner rule.")
         return False, 165
 
-    if layout_mode == "split_screen" and not explicit_require:
-        print("🧹 [Title Policy] Disabled in Split-Screen mode to keep top facecam clear.")
+    if layout_mode in ("split_screen", "split_clean_bg") and not explicit_require:
+        print("🧹 [Title Policy] Disabled in Split-Screen mode to keep top slot clear.")
         return False, 165
 
-    if bool(rules_schema.get("no_third_party_branding", False)) and active_mode == "gaming_visual" and not explicit_require:
-        print("🧹 [Title Policy] Disabled per gaming/no-branding constraint.")
+    if bool(rules_schema.get("no_third_party_branding", False)) and active_mode in ("gaming_visual", "product_demo") and not explicit_require:
+        print("🧹 [Title Policy] Disabled per gaming/product no-branding constraint.")
         return False, 165
+
+    if layout_mode == "contain_blur_bg":
+        print("✨ [Title Policy] Safe top blur zone available -> sleek 2.8s intro title at y=165px.")
+        return True, 165
 
     min_head_top_px = detect_opening_head_top_px(framed_v_path, window_sec=3.0)
     if min_head_top_px is None:
@@ -1516,8 +2064,9 @@ def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_pa
 
 
 def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_dur, max_dur, effective_mode):
-    """يُقيّم كل مقاطع الحملة ويُرجع قائمة مرتّبة بالمرشحين الأفضل (حتى يتمكن المراقب من التبديل تلقائياً عند فشل #1)."""
+    """يُقيّم كل المقاطع الأساسية في الحملة ويحفظ بطاقة هندسة كل مقطع ويرجع قائمة مرتّبة للتبديل التلقائي."""
     rules_schema = manifest.get("rules_schema", {})
+    clip_profiles = manifest.get("clip_profiles", {})
     lang_code = rules_schema.get("language", "en")
     topic_kws = rules_schema.get("topic_keywords", [])
     prod_kws = rules_schema.get("product_keywords", [])
@@ -1529,6 +2078,8 @@ def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_du
     visual_candidates = []
 
     for idx, vp in enumerate(video_paths, start=1):
+        base_fn = os.path.basename(vp)
+        c_prof = clip_profiles.get(base_fn, {})
         total_dur = get_duration(vp)
         if total_dur < 10.0:
             continue
@@ -1536,12 +2087,12 @@ def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_du
         if total_dur <= 65.0:
             _, excitement_score = find_excitement_window(vp, target_len=min(max_dur, total_dur))
             clip_start = 0.0
-            clip_len = min(max_dur, max(min(min_dur, total_dur - 0.05), total_dur - 0.05))
+            clip_len = min(max_dur + 4.0, max(min(min_dur, total_dur - 0.05), total_dur - 0.05))
         else:
             eval_win = min(max_dur, max(35.0, min(52.0, total_dur)))
             clip_start, excitement_score = find_excitement_window(vp, target_len=eval_win)
             rem_avail = max(min(min_dur, total_dur - 0.05), total_dur - clip_start - 0.05)
-            clip_len = min(rem_avail, max_dur + 14.0)
+            clip_len = min(rem_avail, max_dur + 12.0)
 
         sub_mp4 = os.path.join(WORK_DIR, f"eval_{idx:02d}.mp4")
         wav_16k = os.path.join(WORK_DIR, f"eval_{idx:02d}.wav")
@@ -1553,6 +2104,7 @@ def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_du
 
         words_list = []
         transcript = ""
+        audio_np = None
 
         if has_audio_stream(sub_mp4):
             run_cmd(["ffmpeg", "-y", "-i", sub_mp4, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", wav_16k], timeout=35)
@@ -1594,7 +2146,12 @@ def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_du
             )
             trim_dur = max(min_dur - 1.5, snapped_abs - trim_start)
         else:
-            trim_dur = min(rem_len, max_dur)
+            # مصحّح صمت صوتي تلقائي لمنع الانقطاع وسط الكلام إذا غاب الترقيم
+            if audio_np is not None:
+                shifted_audio = audio_np[int(trim_start * 16000) :]
+                trim_dur = snap_end_to_audio_silence(shifted_audio, min_dur, min(rem_len, max_dur), max_dur)
+            else:
+                trim_dur = min(rem_len, max_dur)
 
         final_sub, final_words = sub_mp4, shifted_words
         if trim_start > 0.05 or trim_dur < (rem_len - 0.15):
@@ -1614,211 +2171,53 @@ def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_du
         sub_dur = get_duration(final_sub)
         prod_bonus = sum(15 for pk in prod_kws if pk in transcript.lower())
         dur_bonus = min(14.0, max(0.0, sub_dur - 18.0) * 0.45) if sub_dur >= 20.0 else -10.0
-        print(f"   🎬 Clip #{idx} (start={clip_start + trim_start:.1f}s): dur={sub_dur:.1f}s | words={len(final_words)} | excitement={excitement_score:.1f} | brandBonus={prod_bonus}")
+        sharp_bonus = min(10.0, float(c_prof.get("sharpness_score", 40.0)) / 15.0)
+        print(
+            f"   🎬 Clip #{idx} ({base_fn}, start={clip_start + trim_start:.1f}s): "
+            f"dur={sub_dur:.1f}s | words={len(final_words)} | excitement={excitement_score:.1f} | brandBonus={prod_bonus}"
+        )
 
-        vis_score = excitement_score + (min(45, len(final_words)) * 0.5) + prod_bonus + dur_bonus
+        vis_score = excitement_score + (min(45, len(final_words)) * 0.5) + prod_bonus + dur_bonus + sharp_bonus
         visual_candidates.append(
             {
                 "score": vis_score,
                 "clip": final_sub,
+                "source_filename": base_fn,
+                "clip_profile": c_prof,
                 "words": final_words if len(final_words) >= 4 else [],
                 "transcript": transcript,
-                "mode": "gaming_visual",
+                "mode": effective_mode if effective_mode in ("gaming_visual", "product_demo", "sports_action", "music_promo") else "gaming_visual",
             }
         )
 
         if len(final_words) >= 8:
             kw_hits = sum(4 for kw in topic_kws if kw in transcript.lower())
-            sp_score = len(final_words) + kw_hits + (excitement_score * 0.8) + prod_bonus + dur_bonus
+            sp_score = len(final_words) + kw_hits + (excitement_score * 0.8) + prod_bonus + dur_bonus + sharp_bonus
             speech_candidates.append(
                 {
                     "score": sp_score,
                     "clip": final_sub,
+                    "source_filename": base_fn,
+                    "clip_profile": c_prof,
                     "words": final_words,
                     "transcript": transcript,
-                    "mode": "podcast_speech",
+                    "mode": "podcast_speech" if effective_mode == "podcast_speech" else effective_mode,
                 }
             )
 
     visual_candidates.sort(key=lambda x: x["score"], reverse=True)
     speech_candidates.sort(key=lambda x: x["score"], reverse=True)
 
-    if effective_mode == "gaming_visual" and visual_candidates:
-        print("🎮 [Stage 3 Mode] GAMING / STREAMER MODE selected.")
+    if effective_mode in ("gaming_visual", "sports_action", "music_promo") and visual_candidates:
+        print(f"🎮 [Stage 3 Mode] {effective_mode.upper()} MODE selected.")
         return visual_candidates
     if speech_candidates:
-        print("🎙️ [Stage 3 Mode] PODCAST / CREATOR SPEECH MODE selected.")
+        print(f"🎙️ [Stage 3 Mode] {effective_mode.upper()} / SPEECH MODE selected.")
         return speech_candidates
     if visual_candidates:
         print("🎮 [Stage 3 Mode] Auto-switched to VISUAL ACTION MODE.")
         return visual_candidates
     return []
-
-
-def build_vertical_track(source_clip, target_duration, active_mode, require_creator_focus=False, must_edit_cut=False):
-    src_w, src_h = get_video_dimensions(source_clip)
-    safe_dur = min(target_duration, max(8.0, get_duration(source_clip) - 0.05))
-    face_info = detect_facecam_box(source_clip)
-    aspect = float(src_w) / float(max(1, src_h))
-
-    out_v = os.path.join(WORK_DIR, "vertical_hd.mp4")
-
-    use_split_screen = (
-        aspect >= 1.25
-        and active_mode == "gaming_visual"
-        and face_info is not None
-        and bool(face_info.get("is_true_corner_cam", False))
-    )
-
-    if use_split_screen:
-        fx_px = face_info["cx"] * src_w
-        fy_px = face_info["cy"] * src_h
-        fw_px = face_info["bw"] * src_w
-        fh_px = face_info["bh"] * src_h
-
-        top_slot_h = 680
-        bot_slot_h = 1920 - top_slot_h
-
-        if face_info["cx"] <= 0.35:
-            edge_bound_w = fx_px * 1.90
-        elif face_info["cx"] >= 0.65:
-            edge_bound_w = (src_w - fx_px) * 1.90
-        else:
-            edge_bound_w = src_w * 0.28
-
-        tight_face_w = fw_px * 2.55
-        cam_w_raw = min(tight_face_w, edge_bound_w)
-        cam_w_raw = max(min(src_w * 0.16, edge_bound_w), min(src_w * 0.28, cam_w_raw))
-        cam_w = int(round(max(128, min(src_w, cam_w_raw))))
-        cam_w = max(128, cam_w - (cam_w % 2))
-
-        cam_h = int(round(cam_w * float(top_slot_h) / 1080.0))
-        if cam_h > src_h:
-            cam_h = src_h - (src_h % 2)
-            cam_w = int(round(cam_h * 1080.0 / float(top_slot_h)))
-            cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
-        cam_h = max(96, cam_h - (cam_h % 2))
-
-        x0 = int(round(max(0, min(src_w - cam_w, fx_px - (cam_w * 0.5)))))
-        y0 = int(round(max(0, min(src_h - cam_h, (fy_px + fh_px * 0.10) - (cam_h * 0.48)))))
-        x0 = max(0, min(src_w - cam_w, x0 - (x0 % 2)))
-        y0 = max(0, min(src_h - cam_h, y0 - (y0 % 2)))
-
-        print(
-            f"✂️ [Split-Screen Tight Cam] Source={src_w}x{src_h} | "
-            f"Cam crop={cam_w}x{cam_h}@{x0},{y0} -> 1080x{top_slot_h} (Sharpened) | "
-            f"Gameplay -> 1080x{bot_slot_h}"
-        )
-        fc = (
-            f"[0:v]crop={cam_w}:{cam_h}:{x0}:{y0},"
-            f"scale=1080:{top_slot_h}:flags=lanczos,"
-            f"unsharp=5:5:0.75:3:3:0.25,eq=contrast=1.03:saturation=1.04,setsar=1[cam];"
-            f"[0:v]scale=1080:{bot_slot_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-            f"crop=1080:{bot_slot_h}:(iw-1080)/2:(ih-{bot_slot_h})/2,setsar=1[game];"
-            f"[cam][game]vstack=inputs=2,"
-            f"drawbox=x=0:y={top_slot_h - 2}:w=1080:h=4:color=0x000000@0.9:t=fill,"
-            f"fps=30,format=yuv420p[vout]"
-        )
-        run_cmd(
-            ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", fc, "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
-            check=True,
-            timeout=160,
-        )
-        return out_v, safe_dur, "split_screen"
-
-    face_x = face_info["cx"] if face_info else 0.5
-    if aspect >= 1.25:
-        scaled_w = max(1080, int(round(1920 * aspect)))
-        scaled_w += scaled_w % 2
-        fallback_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
-        fallback_x -= fallback_x % 2
-
-        shot_plans = plan_smart_horizontal_shots(source_clip, safe_dur, scaled_w, fallback_x)
-        has_ui_shots = any(s[2] == "ui_fit" for s in shot_plans)
-        layout_tag = "hybrid_ui_fit" if has_ui_shots else "full_screen"
-
-        if len(shot_plans) == 1:
-            mode0, cx0 = shot_plans[0][2], shot_plans[0][3]
-            if mode0 == "ui_fit":
-                fc = (
-                    "[0:v]fps=30,split=2[bg][fg];"
-                    "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-                    "crop=1080:1920,gblur=sigma=24,eq=brightness=-0.12:saturation=0.85,setsar=1[bgo];"
-                    "[fg]scale=1080:-2:flags=lanczos,setsar=1[fgo];"
-                    "[bgo][fgo]overlay=(W-w)/2:(H-h)/2,eq=contrast=1.02:saturation=1.03,format=yuv420p[vout]"
-                )
-                res = run_cmd(
-                    ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", fc, "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
-                    timeout=180,
-                )
-            else:
-                vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{cx0}:0,eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p"
-                res = run_cmd(
-                    ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
-                    timeout=180,
-                )
-        else:
-            valid_plans = [s for s in shot_plans if (s[1] - s[0]) >= 0.08]
-            n_seg = len(valid_plans)
-            split_labels = "".join(f"[s{i}]" for i in range(n_seg))
-            fc_parts = [f"[0:v]fps=30,split={n_seg}{split_labels}"]
-            concat_in = []
-            for idx, (s_st, s_en, mode, cx_px) in enumerate(valid_plans):
-                if mode == "ui_fit":
-                    fc_parts.append(
-                        f"[s{idx}]trim=start={s_st:.3f}:end={s_en:.3f},setpts=PTS-STARTPTS,split=2[bg{idx}][fg{idx}]"
-                    )
-                    fc_parts.append(
-                        f"[bg{idx}]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-                        f"crop=1080:1920,gblur=sigma=24,eq=brightness=-0.12:saturation=0.85,setsar=1[bgo{idx}]"
-                    )
-                    fc_parts.append(f"[fg{idx}]scale=1080:-2:flags=lanczos,setsar=1[fgo{idx}]")
-                    fc_parts.append(f"[bgo{idx}][fgo{idx}]overlay=(W-w)/2:(H-h)/2,setsar=1[v{idx}]")
-                else:
-                    fc_parts.append(
-                        f"[s{idx}]trim=start={s_st:.3f}:end={s_en:.3f},setpts=PTS-STARTPTS,"
-                        f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{cx_px}:0,setsar=1[v{idx}]"
-                    )
-                concat_in.append(f"[v{idx}]")
-            fc_parts.append(f"{''.join(concat_in)}concat=n={n_seg}:v=1:a=0,eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p[vout]")
-            res = run_cmd(
-                ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", ";".join(fc_parts), "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
-                timeout=200,
-            )
-
-        if res.returncode == 0 and get_duration(out_v) >= 5.0:
-            return out_v, min(safe_dur, get_duration(out_v)), layout_tag
-
-        print("⚠️ [Framing Fallback] Complex filter note -> falling back to safe horizontal fit-width frame.")
-        fb_fc = (
-            "[0:v]fps=30,split=2[bg][fg];"
-            "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
-            "crop=1080:1920,gblur=sigma=24,eq=brightness=-0.12:saturation=0.85,setsar=1[bgo];"
-            "[fg]scale=1080:-2:flags=lanczos,setsar=1[fgo];"
-            "[bgo][fgo]overlay=(W-w)/2:(H-h)/2,format=yuv420p[vout]"
-        )
-        run_cmd(
-            ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-filter_complex", fb_fc, "-map", "[vout]", "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
-            check=True,
-            timeout=160,
-        )
-        return out_v, safe_dur, "hybrid_ui_fit"
-
-    if aspect >= 1.0:
-        scaled_w = max(1080, int(round(1920 * aspect)))
-        scaled_w += scaled_w % 2
-        crop_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
-        base_vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{crop_x}:0"
-    else:
-        base_vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"
-
-    vf = f"{base_vf},eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p" if must_edit_cut else f"{base_vf},fps=30,format=yuv420p"
-    run_cmd(
-        ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
-        check=True,
-        timeout=160,
-    )
-    return out_v, safe_dur, "full_screen"
 
 
 def _is_campaign_title_echo(hook, campaign_name, creator):
@@ -1867,10 +2266,6 @@ def _trim_at_word_boundary(text, max_len):
 
 
 def extract_verbatim_caption_requirements(manifest):
-    """
-    مراقب شروط الوصف الحرفية: يستخرج أي نص إلزامي في الحملة (مثل Caption must say / #ad / Utiliser une légende)
-    لإدماجه حرفياً في الوصف النهائي دون أن يحرفه أو يحذفه الذكاء الاصطناعي.
-    """
     raw_text = str(manifest.get("full_instructions") or "") + "\n" + str(manifest.get("rules_schema", {}).get("owner_constraints") or "")
     norm_text = raw_text.replace("“", '"').replace("”", '"').replace("«", '"').replace("»", '"')
 
@@ -2026,22 +2421,18 @@ def build_packaging(manifest, transcript_text, active_mode):
             lead = f"{clean_creator}: {hook.title()}" if clean_creator else hook.title()
             base = lead
 
-        # 1) حقن النص الحرفي الإلزامي إن وُجد (مثل Utiliser une légende)
         v_block = verbatim_req["verbatim_caption_block"]
         if v_block and v_block.lower() not in base.lower():
             base = f"{v_block}\n\n{base}".strip()
 
-        # 2) التأكد من وجود إحدى جمل "one of" الإلزامية
         for grp in verbatim_req["one_of_groups"]:
             if not any(opt.lower() in base.lower() for opt in grp):
                 base = f"{grp[0]} {base}".strip()
 
-        # 3) التأكد من وجود كل عبارة أو رابط إلزامي حرفياً (مثل arcade.software)
         for req_p in verbatim_req["required_exact_phrases"]:
             if req_p.lower() not in base.lower():
                 base = f"{base} {req_p}".strip()
 
-        # 4) ضبط منشن المنصة الصحيحة وحذف منشن المنصات الأخرى
         all_known_m = set(tt_mentions + ig_mentions + yt_mentions)
         for m_other in all_known_m:
             if m_other not in specific_mentions:
@@ -2050,7 +2441,6 @@ def build_packaging(manifest, transcript_text, active_mode):
             if m_req.lower() not in base.lower():
                 base += f" {m_req}"
 
-        # 5) التأكد من وجود كل الهاشتاجات الإلزامية (مثل #ad) بدون تكرار
         for tag in list(verbatim_req["required_tags"]) + list(hashtags_list) + [extra_tag]:
             if tag and tag.lower() not in base.lower():
                 base += f" {tag}"
@@ -2145,8 +2535,14 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
         return None
 
     active_col = "&H0000FFFF&"
-    margin_v = 1000 if layout_mode == "split_screen" else 440
-    font_size = 64 if layout_mode == "split_screen" else 68
+    if layout_mode == "split_screen":
+        margin_v, font_size = 1000, 62
+    elif layout_mode == "split_clean_bg":
+        margin_v, font_size = 900, 62
+    elif layout_mode == "contain_blur_bg":
+        margin_v, font_size = 380, 66
+    else:
+        margin_v, font_size = 440, 68
 
     header = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
@@ -2213,7 +2609,7 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen"):
     return ass_path
 
 
-def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode, layout_mode, native_subs, use_hook):
+def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode, layout_mode, native_subs, use_hook, blueprint, auto_corrected):
     c_name = manifest["campaign_name"]
     creator = manifest["creator_brand"] or c_name
     payout = manifest.get("payout_rate", "$2.00 / 1K Views")
@@ -2222,6 +2618,7 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
     audience_note, bio_note = detect_campaign_alerts(manifest)
     sub_note = "NATIVE SOURCE CAPTIONS KEPT (NO OVERLAP)" if native_subs else "GENERATED ACTIVE CAPTIONS (ZERO-OVERLAP)"
     hook_note = "SLEEK 2.8s INTRO TITLE (AUTO-FADE)" if use_hook else "CLEAN FRAME (NO OVERLAY)"
+    corr_note = "YES (AUTO-FIXED BLUR/CROP BEFORE EXPORT)" if auto_corrected else "PASSED FIRST TRY"
 
     sections = [
         "================================================================================",
@@ -2231,7 +2628,9 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         f"🌍 AUDIENCE RULE      : {audience_note}",
         f"🔗 BIO LINK CHECK     : {bio_note}",
         f"👤 CREATOR / BRAND    : {creator}",
+        f"🧠 ARCHETYPE / ANGLE  : {blueprint.get('archetype')} / {blueprint.get('framing_angle_mode')}",
         f"🎬 MODE / LAYOUT      : {active_mode.upper()} ({layout_mode.upper()})",
+        f"🔍 PRE-RENDER SCANNER : {corr_note}",
         f"📝 SUBTITLES          : {sub_note}",
         f"✨ INTRO TITLE        : {hook_note}",
         f"📱 ALLOWED PLATFORMS  : {', '.join(plats)}",
@@ -2265,7 +2664,7 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         f.write("\n".join(sections) + "\n")
 
 
-def write_stage4_metadata(meta_path, final_mp4, promo_txt, manifest, ai_plan, final_dur, active_mode, layout_mode):
+def write_stage4_metadata(meta_path, final_mp4, promo_txt, manifest, ai_plan, final_dur, active_mode, layout_mode, blueprint, auto_corrected):
     payload = {
         "video_file": os.path.basename(final_mp4),
         "promo_kit_file": os.path.basename(promo_txt),
@@ -2274,8 +2673,11 @@ def write_stage4_metadata(meta_path, final_mp4, promo_txt, manifest, ai_plan, fi
         "payout_rate": manifest.get("payout_rate", ""),
         "campaign_page_url": manifest.get("campaign_page_url", ""),
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "archetype": blueprint.get("archetype", ""),
+        "framing_angle_mode": blueprint.get("framing_angle_mode", ""),
         "active_mode": active_mode,
         "layout_mode": layout_mode,
+        "auto_corrected_pre_render": bool(auto_corrected),
         "duration_sec": round(float(final_dur), 2),
         "target_platforms": ai_plan["target_platforms"],
         "youtube_title": ai_plan["youtube_title"],
@@ -2290,8 +2692,21 @@ def write_stage4_metadata(meta_path, final_mp4, promo_txt, manifest, ai_plan, fi
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
 
-def render_candidate_clip(cand, manifest, min_d, eval_max_d, hard_max_ceiling, require_focus, must_edit_cut, prod_kws, base_out):
+def render_candidate_clip(
+    cand,
+    manifest,
+    blueprint,
+    silent_bg_path,
+    min_d,
+    eval_max_d,
+    hard_max_ceiling,
+    require_focus,
+    must_edit_cut,
+    prod_kws,
+    base_out,
+):
     best_clip = cand["clip"]
+    clip_prof = cand.get("clip_profile", {})
     words_timed = list(cand["words"])
     transcript_str = cand["transcript"]
     active_mode = cand["mode"]
@@ -2317,13 +2732,28 @@ def render_candidate_clip(cand, manifest, min_d, eval_max_d, hard_max_ceiling, r
     else:
         run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{dur:.2f}", master_wav], check=True, timeout=30)
 
-    framed_v, final_dur, layout_mode = build_vertical_track(
-        best_clip, dur, active_mode, require_creator_focus=require_focus, must_edit_cut=must_edit_cut
+    framed_v, final_dur, layout_mode, auto_corrected = build_vertical_track_with_scanner(
+        best_clip,
+        dur,
+        active_mode,
+        blueprint=blueprint,
+        clip_profile=clip_prof,
+        silent_bg_path=silent_bg_path,
+        require_creator_focus=require_focus,
+        must_edit_cut=must_edit_cut,
     )
+    if not framed_v:
+        return None
 
-    has_native_subs = layout_mode == "full_screen" and detect_burned_in_subtitles(best_clip, words_timed)
-    if has_native_subs:
-        print("🛡️ [Subtitle Guard] Skipping duplicate ASS subtitles because clean native captions already exist.")
+    # حارس الترجمة المزدوجة على جميع القوالب + احترام سياسة الحملة
+    sub_policy = blueprint.get("subtitle_policy", "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS")
+    has_native_subs = bool(clip_prof.get("has_burned_subtitles", False)) or detect_burned_in_subtitles(best_clip, words_timed)
+
+    if sub_policy == "NO_CAPTIONS_ALLOWED":
+        print("🛡️ [Subtitle Policy] Disabled per explicit campaign rule (NO_CAPTIONS_ALLOWED).")
+        ass_p = None
+    elif has_native_subs and sub_policy != "MANDATORY_CLEAN_CAPTIONS":
+        print("🛡️ [Subtitle Guard] Skipping duplicate ASS subtitles because native captions already exist.")
         ass_p = None
     else:
         ass_p = build_active_word_ass(words_timed, os.path.join(WORK_DIR, "subs.ass"), layout_mode=layout_mode) if words_timed else None
@@ -2394,13 +2824,25 @@ def render_candidate_clip(cand, manifest, min_d, eval_max_d, hard_max_ceiling, r
     )
     run_cmd(cmd, check=True, timeout=240)
 
-    if not verify_video_qa_gate(final_mp4, min_dur=min_d, max_dur=hard_max_ceiling):
+    if not verify_video_qa_gate(
+        final_mp4,
+        layout_mode=layout_mode,
+        blueprint=blueprint,
+        min_dur=min_d,
+        max_dur=hard_max_ceiling,
+    ):
         if os.path.exists(final_mp4):
             os.remove(final_mp4)
         return None
 
-    write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode, layout_mode, has_native_subs, use_hook)
-    write_stage4_metadata(meta_json, final_mp4, promo_txt, manifest, ai_plan, final_dur, active_mode, layout_mode)
+    write_promo_kit(
+        promo_txt, manifest, ai_plan, final_dur, transcript_str,
+        active_mode, layout_mode, has_native_subs, use_hook, blueprint, auto_corrected,
+    )
+    write_stage4_metadata(
+        meta_json, final_mp4, promo_txt, manifest, ai_plan,
+        final_dur, active_mode, layout_mode, blueprint, auto_corrected,
+    )
     return {
         "mp4": final_mp4,
         "promo": promo_txt,
@@ -2409,12 +2851,13 @@ def render_candidate_clip(cand, manifest, min_d, eval_max_d, hard_max_ceiling, r
         "layout_mode": layout_mode,
         "native_subs": has_native_subs,
         "use_hook": use_hook,
+        "auto_corrected": auto_corrected,
         "dur": final_dur,
     }
 
 
 def main():
-    print(f"🚀 [Stage 3] Smart AI Video Studio + Inline QA Monitor (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 3] Adaptive AI Video Studio + Split-Zone Auto-Corrector (Brain: {ai_brain.get_active_ollama_model()})...")
     manifest_path = os.path.join(POOL_DIR, "manifest.json")
     if not os.path.exists(manifest_path):
         print("❌ No manifest.json found in Harvested_Pool/. Run Stage 2 first.")
@@ -2431,24 +2874,45 @@ def main():
         print(f"🚫 [Ethical Guard] Campaign blocked due to prohibited platform/theme ('{bad_brand}').")
         sys.exit(1)
 
-    pool_videos = sorted(
-        p for p in glob.glob(os.path.join(POOL_DIR, "*.mp4"))
-        if os.path.basename(p) != "cta_overlay.mp4"
-    )
+    # عزل صارم بين المقاطع الأساسية ومقاطع الخلفية الصامتة
+    manifest_primary = manifest.get("pool_videos") or []
+    pool_videos = [
+        os.path.join(POOL_DIR, fn) for fn in manifest_primary
+        if os.path.exists(os.path.join(POOL_DIR, fn))
+    ]
     if not pool_videos:
-        print("❌ No raw pool videos found in Harvested_Pool/.")
+        pool_videos = sorted(
+            p for p in glob.glob(os.path.join(POOL_DIR, "*.mp4"))
+            if os.path.basename(p) != "cta_overlay.mp4" and not os.path.basename(p).startswith("bg_silent_")
+        )
+    if not pool_videos:
+        print("❌ No primary pool videos found in Harvested_Pool/.")
         sys.exit(1)
+
+    bg_list = manifest.get("background_videos") or []
+    silent_bg_path = ""
+    for bfn in bg_list:
+        cand_bg = os.path.join(POOL_DIR, bfn)
+        if os.path.exists(cand_bg):
+            silent_bg_path = cand_bg
+            break
 
     c_name = manifest["campaign_name"]
     rules_schema = manifest.get("rules_schema", {})
+    blueprint = resolve_production_blueprint(manifest)
     lang_code = rules_schema.get("language", "en")
     prod_kws = rules_schema.get("product_keywords", [])
     must_edit_cut = bool(rules_schema.get("must_edit_cut", False))
 
-    effective_mode, require_focus = resolve_effective_content_mode(manifest)
+    print(
+        f"🧠 [Campaign Blueprint Loaded] Archetype={blueprint.get('archetype')} | "
+        f"Framing={blueprint.get('framing_angle_mode')} | MaxZoom={blueprint.get('max_safe_zoom')} | "
+        f"SplitPolicy={blueprint.get('split_screen_policy')} | SilentBG={bool(silent_bg_path)}"
+    )
 
-    min_d, max_d, is_explicit_max = resolve_adaptive_duration_bounds(manifest)
-    hard_max_ceiling = max_d if is_explicit_max else 58.5
+    effective_mode, require_focus = resolve_effective_content_mode(manifest, blueprint)
+    min_d, max_d, is_explicit_max = resolve_adaptive_duration_bounds(manifest, blueprint)
+    hard_max_ceiling = max_d if is_explicit_max else 57.5
     eval_max_d = max(min_d + 6.0, max_d - 2.6) if (must_edit_cut and max_d >= 26.0) else max_d
 
     whisper_size = "small.en" if lang_code == "en" else "small"
@@ -2466,30 +2930,32 @@ def main():
     base_out = f"Ready_{slug}_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M')}"
 
     result = None
-    for attempt_idx, cand in enumerate(ranked_candidates[:2], start=1):
-        print(f"🎬 [Render Attempt #{attempt_idx}] Building video from ranked candidate #{attempt_idx}...")
+    max_attempts = min(3, len(ranked_candidates))
+    for attempt_idx, cand in enumerate(ranked_candidates[:max_attempts], start=1):
+        print(f"🎬 [Render Attempt #{attempt_idx}/{max_attempts}] Building video from '{cand.get('source_filename', 'clip')}'...")
         try:
             result = render_candidate_clip(
-                cand, manifest, min_d, eval_max_d, hard_max_ceiling, require_focus, must_edit_cut, prod_kws, base_out
+                cand, manifest, blueprint, silent_bg_path,
+                min_d, eval_max_d, hard_max_ceiling, require_focus, must_edit_cut, prod_kws, base_out,
             )
         except Exception as exc:
             print(f"⚠️ [QA Monitor] Candidate #{attempt_idx} failed during render ({exc}).")
             result = None
         if result:
             break
-        if attempt_idx < len(ranked_candidates[:2]):
-            print("🔁 [QA Auto-Fallback] Switching automatically to backup clip #2 from Harvested_Pool...")
+        if attempt_idx < max_attempts:
+            print(f"🔁 [QA Auto-Fallback] Switching automatically to backup clip #{attempt_idx + 1} from Harvested_Pool...")
 
     shutil.rmtree(WORK_DIR, ignore_errors=True)
     if not result:
-        print("❌ STAGE 3 ABORTED: No candidate passed final QA quality gate (channel protected).")
+        print("❌ STAGE 3 ABORTED: No candidate passed final Split-Zone QA quality gate (channel protected).")
         sys.exit(1)
 
     queued_count = len(glob.glob(os.path.join(OUTPUT_DIR, "*_meta.json")))
     print(
         f"✅ STAGE 3 COMPLETE ({result['active_mode']} / {result['layout_mode']} / "
-        f"NativeSubs={result['native_subs']} / IntroTitle={result['use_hook']} / "
-        f"Dur={result['dur']:.1f}s | Queue={queued_count}): {result['mp4']}"
+        f"AutoCorrected={result['auto_corrected']} / NativeSubs={result['native_subs']} / "
+        f"IntroTitle={result['use_hook']} / Dur={result['dur']:.1f}s | Queue={queued_count}): {result['mp4']}"
     )
 
 

@@ -2,7 +2,7 @@ name: Stage 4 - Auto Publisher (Pause Mode)
 
 on:
   workflow_run:
-    workflows: ["Stage 3 - AI Video Studio"]
+    workflows: ["Stage 3 - Dual-Mode AI Video Studio"]
     types:
       - completed
   workflow_dispatch:

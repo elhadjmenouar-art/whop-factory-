@@ -4,8 +4,6 @@ on:
   push:
     paths:
       - 'Daily_Briefs/**.txt'
-  schedule:
-    - cron: '0 9,14,19 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,9 +12,9 @@ permissions:
 
 jobs:
   harvest_campaign_assets:
-    if: "!contains(github.event.head_commit.message, 'Stage 1:') && !contains(github.event.head_commit.message, 'Stage 2:') && !contains(github.event.head_commit.message, 'Stage 3:') && !contains(github.event.head_commit.message, 'Delete ')"
+    if: "vars.PAUSE_PIPELINE != 'true' && !contains(github.event.head_commit.message, 'Stage 1:') && !contains(github.event.head_commit.message, 'Stage 2:') && !contains(github.event.head_commit.message, 'Stage 3:') && !contains(github.event.head_commit.message, 'Stage 4:') && !contains(github.event.head_commit.message, 'Delete ')"
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
       PYTHONUNBUFFERED: "1"
       DEBIAN_FRONTEND: "noninteractive"
@@ -66,7 +64,7 @@ jobs:
       - name: Install System, Cloudflare WARP & ProxyChains4 Bridge
         run: |
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update
-          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg libgl1 curl git gpg proxychains4
+          sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y --no-install-recommends ffmpeg libgl1 curl git gpg proxychains4 poppler-utils
           curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor --output /usr/share/keyrings/cloudflare-warp-archive-keyring.gpg || true
           echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list || true
           sudo apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update && sudo apt-get -o Acquire::ForceIPv4=true install -y cloudflare-warp || true

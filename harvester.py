@@ -20,13 +20,23 @@ import requests
 
 import ai_brain
 
+try:
+    import scout as scout_analyzer
+except Exception:
+    scout_analyzer = None
+
 BRIEFS_DIR = "Daily_Briefs"
 POOL_DIR = "Harvested_Pool"
 TEMP_DL = "temp_stage2_dl"
 LEDGER_FILE = os.path.join(POOL_DIR, "daily_campaigns_ledger.json")
+BLACKLIST_FILE = os.path.join(POOL_DIR, "source_blacklist.json")
 
 os.makedirs(POOL_DIR, exist_ok=True)
 os.makedirs(TEMP_DL, exist_ok=True)
+
+MIN_ACCEPTABLE_WIDTH = 420
+MIN_ACCEPTABLE_HEIGHT = 360
+MIN_ACCEPTABLE_SHARPNESS = 16.0
 
 STRICT_BANNED_KEYWORDS = [
     "casino", "roulette", "gambling", "betting", "sportsbook", "poker", "blackjack",
@@ -73,8 +83,30 @@ KNOWN_VIDEO_PLATFORM_DOMAINS = (
     "medal.tv",
 )
 
+BACKGROUND_ROLE_HINTS = (
+    "subway surfers", "subway_surfers", "satisfying", "parkour", "slime",
+    "soap cutting", "kinetic sand", "b-roll", "broll", "b_roll", "background",
+    "bg_clip", "bg_video", "bottom_clip", "split_bg", "no_copyright_gameplay",
+    "gta_ramp", "mega_ramp", "minecraft_parkour", "temple_run",
+)
+
 VIDEO_EXT_RE = re.compile(r"\.(?:mp4|mov|mkv|webm|m4v|avi)\b", flags=re.IGNORECASE)
 DOC_EXT_RE = re.compile(r"\.(?:txt|md|pdf|docx|doc|xlsx|xls|csv)\b", flags=re.IGNORECASE)
+
+
+def _load_face_cascade():
+    try:
+        cascade_path = os.path.join(cv2.data.haarcascades, "haarcascade_frontalface_default.xml")
+        if os.path.exists(cascade_path):
+            cc = cv2.CascadeClassifier(cascade_path)
+            if not cc.empty():
+                return cc
+    except Exception:
+        pass
+    return None
+
+
+FACE_CASCADE = _load_face_cascade()
 
 
 def build_safe_url(host_parts, path_parts=None):
@@ -146,7 +178,7 @@ def is_direct_media_or_doc_file_url(u):
 
 
 def is_real_asset_url(u):
-    """يقبل روابط المستندات والتخزين ومنصات الفيديو والملفات المباشرة فقط، ويتجاهل الروابط الترويجية مثل arcade.software."""
+    """يقبل روابط المستندات والتخزين ومنصات الفيديو والملفات المباشرة فقط، ويتجاهل الروابط الترويجية."""
     try:
         parsed = urlparse(u.strip())
         host = (parsed.netloc or "").lower().split(":")[0]
@@ -180,6 +212,36 @@ def is_content_ethically_clean(text):
     return True, ""
 
 
+def load_source_blacklist():
+    if os.path.exists(BLACKLIST_FILE):
+        try:
+            with open(BLACKLIST_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def save_source_blacklist(bl_dict):
+    try:
+        with open(BLACKLIST_FILE, "w", encoding="utf-8") as f:
+            json.dump(bl_dict, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+def blacklist_source(bl_dict, source_key, reason):
+    if not source_key:
+        return
+    bl_dict[str(source_key)] = {
+        "reason": str(reason)[:200],
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    save_source_blacklist(bl_dict)
+
+
 def run_cmd(cmd, check=False, timeout=180):
     try:
         return subprocess.run(
@@ -205,15 +267,53 @@ def get_duration(file_path):
         return 0.0
 
 
-def get_video_resolution(file_path):
+def get_video_dimensions(file_path):
     try:
         res = run_cmd(
             ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=s=x:p=0", file_path],
             timeout=15,
         )
-        return res.stdout.strip() or "unknown"
+        raw = res.stdout.strip()
+        if "x" in raw:
+            w_s, h_s = raw.split("x", 1)
+            return int(w_s), int(h_s)
     except Exception:
-        return "unknown"
+        pass
+    return 0, 0
+
+
+def get_video_resolution(file_path):
+    w, h = get_video_dimensions(file_path)
+    return f"{w}x{h}" if (w > 0 and h > 0) else "unknown"
+
+
+def probe_audio_profile(file_path):
+    """يفحص وجود مسار صوتي حقيقي ومستوى شدة الصوت (dB) خلال أول 14 ثانية."""
+    info = {"has_audio_stream": False, "mean_volume_db": -91.0, "max_volume_db": -91.0, "has_audible_sound": False}
+    try:
+        res_s = run_cmd(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", file_path],
+            timeout=12,
+        )
+        if "audio" not in (res_s.stdout or "").lower():
+            return info
+        info["has_audio_stream"] = True
+
+        res_v = run_cmd(
+            ["ffmpeg", "-v", "info", "-i", file_path, "-t", "14", "-vn", "-af", "volumedetect", "-f", "null", "-"],
+            timeout=25,
+        )
+        stderr_txt = res_v.stderr or ""
+        m_mean = re.search(r"mean_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", stderr_txt)
+        m_max = re.search(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB", stderr_txt)
+        if m_mean:
+            info["mean_volume_db"] = float(m_mean.group(1))
+        if m_max:
+            info["max_volume_db"] = float(m_max.group(1))
+        info["has_audible_sound"] = (info["mean_volume_db"] > -48.0) and (info["max_volume_db"] > -30.0)
+    except Exception:
+        pass
+    return info
 
 
 def check_warp_proxy_alive():
@@ -240,6 +340,11 @@ if HAS_PROXYCHAINS:
     print("🔗 [ProxyChains4] Routing yt-dlp and ffmpeg through WARP.")
 
 
+# ==============================================================================
+# PRE-HARVEST VISUAL, GEOMETRY & ROLE SCANNER (Prevents Blurry/Swapped Footage)
+# ==============================================================================
+
+
 def is_black_screen_cta_overlay(video_path):
     cap = cv2.VideoCapture(video_path)
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
@@ -261,43 +366,299 @@ def is_black_screen_cta_overlay(video_path):
     return black_top_hits >= 3
 
 
-def has_burned_in_center_subtitles(video_path):
-    cap = cv2.VideoCapture(video_path)
-    w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
-    h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
-    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if w <= 0 or h <= 0 or total_f < 30 or w > h:
-        cap.release()
+def _detect_burned_subtitles_in_frame(frame, is_portrait):
+    """يكشف الترجمة الصفراء/البيضاء المدمجة على الفيديوهات العمودية والأفقية معاً."""
+    h, w = frame.shape[:2]
+    if is_portrait:
+        roi = frame[int(h * 0.45) : int(h * 0.84), int(w * 0.08) : int(w * 0.92)]
+    else:
+        roi = frame[int(h * 0.62) : int(h * 0.94), int(w * 0.12) : int(w * 0.88)]
+
+    if roi.size == 0:
         return False
 
-    hits = 0
-    for ratio in (0.2, 0.4, 0.6, 0.8):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(total_f * ratio))
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    # نصوص صفراء/زاهية مشبعة أو نصوص بيضاء عالية التباين بحواف سوداء
+    bright_colored = (hsv[:, :, 1] > 155) & (hsv[:, :, 2] > 165)
+    bright_white = (hsv[:, :, 1] < 38) & (hsv[:, :, 2] > 232)
+    gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(gray, 110, 220)
+
+    colored_ratio = float(np.mean(bright_colored))
+    white_edge_ratio = float(np.mean(bright_white & (edges > 0)))
+    return colored_ratio > 0.038 or white_edge_ratio > 0.018
+
+
+def _detect_face_layout_in_frame(gray_frame):
+    """يرصد عدد الوجوه ومواقعها لضبط زاوية التصوير (شخص واحد / شخصان / كاميرا ستريمر زاوية)."""
+    if FACE_CASCADE is None:
+        return []
+    h, w = gray_frame.shape[:2]
+    scale = 480.0 / max(w, h, 1)
+    small = cv2.resize(gray_frame, (max(64, int(w * scale)), max(64, int(h * scale)))) if scale < 1.0 else gray_frame
+    sh, sw = small.shape[:2]
+    min_sz = max(24, int(min(sw, sh) * 0.08))
+    faces = FACE_CASCADE.detectMultiScale(small, scaleFactor=1.12, minNeighbors=5, minSize=(min_sz, min_sz))
+    norm_boxes = []
+    for (fx, fy, fw, fh) in faces:
+        cx = (fx + fw * 0.5) / max(1, sw)
+        cy = (fy + fh * 0.5) / max(1, sh)
+        area = (fw * fh) / max(1.0, float(sw * sh))
+        norm_boxes.append({"cx": round(cx, 3), "cy": round(cy, 3), "area": round(area, 4)})
+    return norm_boxes
+
+
+def is_background_role_candidate(label, url="", rules=None):
+    """يميز المقاطع المخصصة للخلفية (gameplay / satisfying / b-roll) حتى لا تختلط بالمحتوى الرئيسي."""
+    combo = f"{label or ''} {url or ''}".lower()
+    if any(h in combo for h in BACKGROUND_ROLE_HINTS):
+        # في حملات الألعاب، فيديو الستريمر هو المحتوى الأساسي وليس خلفية ثانوية
+        bp = (rules or {}).get("production_blueprint", {})
+        if bp.get("archetype") == "GAMING_STREAMER" and not any(
+            x in combo for x in ("b-roll", "broll", "b_roll", "background", "bg_clip", "split_bg")
+        ):
+            return False
+        return True
+    return False
+
+
+def inspect_video_geometry_and_quality(video_path, label, rules):
+    """
+    سكانر جودة وهندسة شامل لكل مقطع خام قبل حفظه في Pool:
+    يفحص الأبعاد، الحدة، التجمّد، الترجمة المدمجة، مواقع الوجوه، الصوت،
+    ويصدر توصية إطار وزاوية تصوير مخصّصة لهذا المقطع تحديداً لملف studio.py.
+    """
+    dur = get_duration(video_path)
+    w, h = get_video_dimensions(video_path)
+    cap = cv2.VideoCapture(video_path)
+    total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+
+    if w <= 0 or h <= 0:
+        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+
+    profile = {
+        "label": label,
+        "duration_sec": round(dur, 2),
+        "width": w,
+        "height": h,
+        "fps": round(fps, 2),
+        "aspect_ratio": round(w / max(1, h), 3),
+        "orientation": "portrait_9_16" if h > w * 1.15 else ("landscape_16_9" if w > h * 1.15 else "square_1_1"),
+        "sharpness_score": 0.0,
+        "top_zone_sharpness": 0.0,
+        "center_zone_sharpness": 0.0,
+        "black_frame_ratio": 1.0,
+        "motion_score": 0.0,
+        "has_burned_subtitles": False,
+        "face_layout": "unknown",
+        "face_center_x": 0.5,
+        "face_center_y": 0.42,
+        "audio": probe_audio_profile(video_path),
+        "recommended_clip_framing": "ADAPTIVE_CENTER_FACE_SAFE",
+        "recommended_max_zoom": 1.20,
+        "reject_reason": "",
+    }
+
+    if dur < 8.0 or w < MIN_ACCEPTABLE_WIDTH or h < MIN_ACCEPTABLE_HEIGHT or total_f < 15:
+        cap.release()
+        profile["reject_reason"] = f"too_short_or_low_res ({dur:.1f}s, {w}x{h})"
+        return profile
+
+    is_portrait = h > w * 1.15
+    sharp_all, sharp_top, sharp_center = [], [], []
+    black_hits = 0
+    sub_hits = 0
+    prev_small = None
+    motion_vals = []
+    all_faces = []
+    dual_face_frames = 0
+    corner_face_frames = 0
+
+    for ratio in (0.15, 0.30, 0.48, 0.65, 0.82):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, min(total_f - 1, max(0, int(total_f * ratio))))
         ret, frame = cap.read()
-        if ret and frame is not None:
-            roi = frame[int(h * 0.45) : int(h * 0.78), int(w * 0.12) : int(w * 0.88)]
-            hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-            sat_mask = (hsv[:, :, 1] > 165) & (hsv[:, :, 2] > 150)
-            if float(np.mean(sat_mask)) > 0.045:
-                hits += 1
+        if not ret or frame is None:
+            continue
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        fh, fw = gray.shape[:2]
+        if float(np.mean(gray < 16)) > 0.88:
+            black_hits += 1
+
+        # قياس الحدة الكلية والعلوية والوسطى لمنع دخول خامات مشوشة أو مكسورة
+        norm_gray = cv2.resize(gray, (480, max(120, int(480 * fh / max(1, fw))))) if fw > 480 else gray
+        nh, nw = norm_gray.shape[:2]
+        sharp_all.append(float(cv2.Laplacian(norm_gray, cv2.CV_64F).var()))
+        sharp_top.append(float(cv2.Laplacian(norm_gray[: max(10, int(nh * 0.45)), :], cv2.CV_64F).var()))
+        sharp_center.append(float(cv2.Laplacian(norm_gray[int(nh * 0.2) : int(nh * 0.8), int(nw * 0.15) : int(nw * 0.85)], cv2.CV_64F).var()))
+
+        tiny = cv2.resize(norm_gray, (120, 120))
+        if prev_small is not None:
+            motion_vals.append(float(np.mean(cv2.absdiff(tiny, prev_small))))
+        prev_small = tiny
+
+        if _detect_burned_subtitles_in_frame(frame, is_portrait):
+            sub_hits += 1
+
+        faces = _detect_face_layout_in_frame(gray)
+        if faces:
+            all_faces.extend(faces)
+            if len(faces) >= 2:
+                xs = sorted(f["cx"] for f in faces)
+                if xs[-1] - xs[0] >= 0.28:
+                    dual_face_frames += 1
+            elif len(faces) == 1:
+                f0 = faces[0]
+                if f0["area"] < 0.045 and (f0["cx"] < 0.28 or f0["cx"] > 0.72) and (f0["cy"] < 0.35 or f0["cy"] > 0.68):
+                    corner_face_frames += 1
+
     cap.release()
-    return hits >= 2
+
+    if not sharp_all:
+        profile["reject_reason"] = "unreadable_video_frames"
+        return profile
+
+    avg_sharp = float(np.mean(sharp_all))
+    avg_top_sharp = float(np.mean(sharp_top))
+    avg_center_sharp = float(np.mean(sharp_center))
+    avg_motion = float(np.mean(motion_vals)) if motion_vals else 0.0
+    black_ratio = black_hits / 5.0
+
+    profile["sharpness_score"] = round(avg_sharp, 2)
+    profile["top_zone_sharpness"] = round(avg_top_sharp, 2)
+    profile["center_zone_sharpness"] = round(avg_center_sharp, 2)
+    profile["motion_score"] = round(avg_motion, 2)
+    profile["black_frame_ratio"] = round(black_ratio, 2)
+    profile["has_burned_subtitles"] = sub_hits >= 2
+
+    if black_ratio >= 0.6:
+        profile["reject_reason"] = "mostly_black_screen"
+        return profile
+    if avg_sharp < MIN_ACCEPTABLE_SHARPNESS and avg_center_sharp < MIN_ACCEPTABLE_SHARPNESS:
+        profile["reject_reason"] = f"too_blurry (sharpness={avg_sharp:.1f})"
+        return profile
+    if avg_motion < 0.35:
+        profile["reject_reason"] = f"static_frozen_image (motion={avg_motion:.2f})"
+        return profile
+
+    if dual_face_frames >= 2:
+        profile["face_layout"] = "dual_wide"
+        profile["face_center_x"] = 0.5
+        profile["face_center_y"] = round(float(np.mean([f["cy"] for f in all_faces])), 3)
+    elif corner_face_frames >= 2:
+        profile["face_layout"] = "corner_facecam"
+        profile["face_center_x"] = round(float(np.mean([f["cx"] for f in all_faces])), 3)
+        profile["face_center_y"] = round(float(np.mean([f["cy"] for f in all_faces])), 3)
+    elif all_faces:
+        profile["face_layout"] = "single_focus"
+        profile["face_center_x"] = round(float(np.mean([f["cx"] for f in all_faces])), 3)
+        profile["face_center_y"] = round(float(np.mean([f["cy"] for f in all_faces])), 3)
+    else:
+        profile["face_layout"] = "no_face_scene"
+
+    # استنتاج الإطار وزاوية التصوير المثالية لهذا المقطع بناءً على خطة الحملة + هندسة الفيديو الفعلية
+    bp = (rules or {}).get("production_blueprint", {})
+    bp_frame = bp.get("framing_angle_mode", "ADAPTIVE_CENTER_FACE_SAFE")
+    try:
+        bp_zoom = float(str(bp.get("max_safe_zoom", "1.20")).replace("x", "").strip())
+    except Exception:
+        bp_zoom = 1.20
+
+    if profile["orientation"] == "portrait_9_16":
+        profile["recommended_clip_framing"] = "NATIVE_VERTICAL_PASSTHROUGH"
+        profile["recommended_max_zoom"] = 1.05
+    elif bp_frame == "FULL_FRAME_CONTAIN_NO_CROP":
+        profile["recommended_clip_framing"] = "FULL_FRAME_CONTAIN_NO_CROP"
+        profile["recommended_max_zoom"] = 1.05
+    elif profile["face_layout"] == "dual_wide" or bp_frame == "DUAL_SPEAKER_SAFE_FIT":
+        profile["recommended_clip_framing"] = "DUAL_SPEAKER_SAFE_FIT"
+        profile["recommended_max_zoom"] = min(1.15, bp_zoom)
+    elif profile["face_layout"] == "corner_facecam" or bp_frame == "GAMING_FACECAM_AND_HUD_SAFE":
+        profile["recommended_clip_framing"] = "GAMING_FACECAM_AND_HUD_SAFE"
+        profile["recommended_max_zoom"] = min(1.15, bp_zoom)
+    elif profile["face_layout"] == "single_focus":
+        profile["recommended_clip_framing"] = "FACE_CENTER_TRACKING"
+        profile["recommended_max_zoom"] = min(1.25, bp_zoom)
+    else:
+        profile["recommended_clip_framing"] = "CONTAIN_FIT_BLUR_BG"
+        profile["recommended_max_zoom"] = min(1.15, bp_zoom)
+
+    # حماية إضافية: إذا كانت الدقة المتوسطة أقل من 720p نمنع أي تكبير يسبّب بكسلة
+    if min(w, h) < 700:
+        profile["recommended_max_zoom"] = min(profile["recommended_max_zoom"], 1.08)
+
+    return profile
 
 
-def classify_video_candidate(video_path, label, clean_list, fallback_list, overlay_list):
+def classify_video_candidate(
+    video_path,
+    label,
+    clean_list,
+    fallback_list,
+    overlay_list,
+    bg_clean_list,
+    rules,
+    source_key="",
+    source_url="",
+    blacklist=None,
+):
     dur = get_duration(video_path)
     if dur < 8.0:
         return False
+
     if is_black_screen_cta_overlay(video_path):
         print(f"   🏷️ CTA Overlay Banner detected: '{label}'")
         overlay_list.append(video_path)
         return True
-    if not has_burned_in_center_subtitles(video_path):
-        print(f"   ✅ Clean raw video: '{label}' ({dur:.1f}s | {get_video_resolution(video_path)})")
-        clean_list.append(video_path)
+
+    prof = inspect_video_geometry_and_quality(video_path, label, rules)
+    if prof["reject_reason"]:
+        print(f"   🚫 [Pre-Harvest Scanner] Rejected '{label}': {prof['reject_reason']}")
+        if blacklist is not None and source_key:
+            blacklist_source(blacklist, source_key, prof["reject_reason"])
+        return False
+
+    role_is_bg = is_background_role_candidate(label, source_url, rules)
+    if role_is_bg:
+        # قفل صارم للخلفية: نرفض تماماً أي خلفية فيها ترجمة مدمجة أو تعليق صوتي مرتفع (مثل كارثة GTA السابقة)
+        if prof["has_burned_subtitles"]:
+            print(f"   🚫 [BG Guard] Rejected background '{label}': contains burned-in subtitles.")
+            if blacklist is not None and source_key:
+                blacklist_source(blacklist, source_key, "bg_has_burned_subtitles")
+            return False
+        if prof["audio"]["has_audible_sound"] and prof["audio"]["mean_volume_db"] > -24.0:
+            print(f"   🚫 [BG Guard] Rejected background '{label}': loud speech/commentary audio ({prof['audio']['mean_volume_db']:.1f} dB).")
+            if blacklist is not None and source_key:
+                blacklist_source(blacklist, source_key, "bg_has_loud_commentary")
+            return False
+        print(
+            f"   🎮 Clean Silent Background: '{label}' ({prof['duration_sec']}s | {prof['width']}x{prof['height']} | sharp={prof['sharpness_score']})"
+        )
+        bg_clean_list.append({"path": video_path, "profile": prof})
         return True
-    print(f"   ℹ️ Kept '{label}' ({dur:.1f}s) in fallback pool (pre-captioned/graphic visual).")
-    fallback_list.append(video_path)
+
+    # تقييم المقطع الأساسي (Primary)
+    bp = (rules or {}).get("production_blueprint", {})
+    needs_primary_audio = bp.get("audio_policy", "PRIMARY_ONLY_MUTE_BG") == "PRIMARY_ONLY_MUTE_BG" and bp.get("archetype") in (
+        "PODCAST_INTERVIEW", "COMEDY_CLIPS_REACTION", "GENERAL_CREATOR_CLIPS",
+    )
+
+    if not prof["has_burned_subtitles"] and (not needs_primary_audio or prof["audio"]["has_audible_sound"]):
+        print(
+            f"   ✅ Clean Primary Video: '{label}' ({prof['duration_sec']}s | {prof['width']}x{prof['height']} "
+            f"| {prof['orientation']} | faces={prof['face_layout']} | frame={prof['recommended_clip_framing']} "
+            f"| maxZoom={prof['recommended_max_zoom']}x | sharp={prof['sharpness_score']})"
+        )
+        clean_list.append({"path": video_path, "profile": prof})
+        return True
+
+    reason_tag = "burned_subtitles" if prof["has_burned_subtitles"] else "silent_or_low_audio"
+    print(
+        f"   ℹ️ Kept '{label}' ({prof['duration_sec']}s | {prof['width']}x{prof['height']}) in fallback pool ({reason_tag})."
+    )
+    fallback_list.append({"path": video_path, "profile": prof})
     return True
 
 
@@ -332,12 +693,14 @@ def parse_brief_file(filepath):
         "filepath": filepath,
         "campaign_name": os.path.splitext(os.path.basename(filepath))[0],
         "creator_brand": "",
+        "niche": "",
         "payout_rate": "$2.00 / 1K Views",
         "payout_numeric": 2.0,
         "allowed_platforms": [],
         "all_user_urls": [],
         "asset_urls": [],
         "user_pasted_content": "",
+        "full_brief_raw": raw,
         "commit_ts": get_git_commit_timestamp(filepath),
     }
     for line in raw.splitlines():
@@ -347,6 +710,8 @@ def parse_brief_file(filepath):
                 meta["campaign_name"] = val
         elif line.startswith("CREATOR_BRAND:"):
             meta["creator_brand"] = line.split(":", 1)[1].strip()
+        elif line.startswith("NICHE:"):
+            meta["niche"] = line.split(":", 1)[1].strip()
         elif line.startswith("PAYOUT_RATE:"):
             meta["payout_rate"] = line.split(":", 1)[1].strip()
         elif line.startswith("ALLOWED_PLATFORMS:"):
@@ -358,8 +723,14 @@ def parse_brief_file(filepath):
     pasted = raw.split(marker, 1)[1].strip() if marker in raw else raw.strip()
     meta["user_pasted_content"] = pasted if pasted else raw.strip()
     meta["payout_numeric"] = parse_numeric_payout(meta["payout_rate"], raw)
-    meta["all_user_urls"] = extract_all_clean_urls(raw)
-    meta["asset_urls"] = [u for u in meta["all_user_urls"] if is_real_asset_url(u)]
+
+    # أولوية مطلقة للروابط التي لصقها المستخدم يدوياً قبل أي روابط مكتشفة تلقائياً
+    pasted_urls = extract_all_clean_urls(pasted)
+    header_urls = extract_all_clean_urls(raw.split(marker, 1)[0]) if marker in raw else []
+    ordered_urls = list(dict.fromkeys(pasted_urls + header_urls))
+
+    meta["all_user_urls"] = ordered_urls
+    meta["asset_urls"] = [u for u in ordered_urls if is_real_asset_url(u)]
     return meta
 
 
@@ -480,7 +851,7 @@ def fetch_google_sheet_text(sheet_url):
 
 
 def fetch_notion_page_text_and_links(notion_url):
-    """يقرأ جميع نطاقات Notion (app.notion.com وnotion.site وnotion.so) بعد اكتمال تحميل المحتوى ويستخرج النص وكل الروابط."""
+    """يقرأ جميع نطاقات Notion بعد اكتمال تحميل المحتوى ويستخرج النص وكل الروابط."""
     clean_u = clean_and_normalize_url(notion_url)
     print(f"📘 [Notion Reader] Rendering Notion page: {clean_u}")
     try:
@@ -809,7 +1180,6 @@ def _list_gdrive_folder_via_playwright(folder_url):
                     const htmlLow = (el.innerHTML || '').toLowerCase();
                     const hintLow = hint.toLowerCase();
 
-                    // اختيار أطول اسم غير مبتور بـ "..."
                     let bestLabel = candidates.find(c => /\\.(mp4|mov|mkv|webm|pdf|docx|doc|txt|md|xlsx|xls|csv)\\b/i.test(c) && !c.endsWith('...'))
                         || candidates.find(c => !c.endsWith('...') && c.length >= 3)
                         || (innerLines[0] || '');
@@ -905,16 +1275,15 @@ def inventory_gdrive_folder(folder_url, work_dir, depth=0, visited_folders=None)
                     docs_texts.append(f"[Drive Google Doc: {label}]\n{txt}")
                 discovered_urls.extend(links)
         elif kind == "video":
-            video_candidates.append({"source": "gdrive", "id": fid, "label": label})
+            video_candidates.append({"source": "gdrive", "id": fid, "label": label, "hint": hint})
         else:
-            # ملف غير محدد الامتداد: قد يكون Google Doc أو فيديو بدون امتداد ظاهر
             txt, links = fetch_google_doc_by_id(fid)
             if txt or links:
                 if txt:
                     docs_texts.append(f"[Drive Doc: {label}]\n{txt}")
                 discovered_urls.extend(links)
             else:
-                video_candidates.append({"source": "gdrive", "id": fid, "label": label})
+                video_candidates.append({"source": "gdrive", "id": fid, "label": label, "hint": hint})
 
     if depth < 2 and subfolders:
         for sf in list(dict.fromkeys(subfolders))[:5]:
@@ -927,7 +1296,7 @@ def inventory_gdrive_folder(folder_url, work_dir, depth=0, visited_folders=None)
 
 
 # ==============================================================================
-# DROPBOX SMART INDIVIDUAL-FILE INVENTORY (JSON interception — no broken 1.2GB ZIP)
+# DROPBOX SMART INDIVIDUAL-FILE INVENTORY (JSON interception — no broken ZIP)
 # ==============================================================================
 
 
@@ -1174,7 +1543,7 @@ def inventory_dropbox_url(dbx_url, work_dir, depth=0, visited_dbx=None):
 
 
 # ==============================================================================
-# YOUTUBE & UNIVERSAL VIDEO DOWNLOADERS (Intact WARP + ProxyChains4 + 1080p60)
+# YOUTUBE & UNIVERSAL VIDEO DOWNLOADERS (Intact WARP + ProxyChains4 + 1080p)
 # ==============================================================================
 
 
@@ -1379,7 +1748,7 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
                 if not is_black_screen_cta_overlay(dl_file):
                     res_str = get_video_resolution(dl_file)
                     print(f"   ✅ Sliced clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s | {res_str})!")
-                    harvested.append(dl_file)
+                    harvested.append((dl_file, meta["title"] or os.path.basename(dl_file)))
                     slice_ok = True
                     break
                 slice_ok = True
@@ -1437,7 +1806,7 @@ def download_universal_video_fallback(url, dl_dir, idx_tag=0):
 
 
 # ==============================================================================
-# RULE & BLUEPRINT ANALYSIS
+# RULE & SMART BLUEPRINT ANALYSIS (Syncs with scout.py Blueprint Engine)
 # ==============================================================================
 
 
@@ -1482,7 +1851,7 @@ def extract_platform_specific_mentions(full_text, ai_platform_mentions):
 
 
 def extract_mandatory_caption_notes(full_text):
-    """يستخرج أي شروط وصف إلزامية صريحة (مثل Caption must say / #ad / Utiliser une légende) لضمان التزام Stage 3 بها."""
+    """يستخرج أي شروط وصف إلزامية صريحة لضمان التزام Stage 3 بها."""
     notes = []
     priority_tags = []
     for line in full_text.splitlines():
@@ -1509,10 +1878,42 @@ def extract_mandatory_caption_notes(full_text):
     return " | ".join(list(dict.fromkeys(notes))[:4]), priority_tags
 
 
-def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit_platforms, all_user_urls):
+def _fallback_blueprint(campaign_name, full_text):
+    low = f"{campaign_name} {full_text}".lower()
+    is_gaming = any(k in low for k in ("gameplay", "fortnite", "minecraft", "valorant", "gta", "twitch", "streamer", "facecam"))
+    return {
+        "archetype": "GAMING_STREAMER" if is_gaming else "GENERAL_CREATOR_CLIPS",
+        "recommended_layout": "GAMING_SMART_VERTICAL" if is_gaming else "ADAPTIVE_VERTICAL_OR_CLEAN_SPLIT",
+        "framing_angle_mode": "GAMING_FACECAM_AND_HUD_SAFE" if is_gaming else "ADAPTIVE_CENTER_FACE_SAFE",
+        "max_safe_zoom": "1.15x" if is_gaming else "1.25x",
+        "split_screen_policy": "FORBIDDEN" if is_gaming else "OPTIONAL_IF_HORIZONTAL_SILENT_BG_ONLY",
+        "audio_policy": "PRIMARY_ONLY_MUTE_BG",
+        "subtitle_policy": "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS",
+        "duration_min_sec": 18,
+        "duration_max_sec": 52,
+        "duration_range": "18-52s",
+        "camera_framing_note": "Keep main subject centered without blur or edge cutoff.",
+        "scanner_profile": "PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES",
+        "required_hashtags": [],
+        "required_mentions": [],
+        "extracted_rules": [],
+    }
+
+
+def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit_platforms, all_user_urls, niche_hint=""):
     ai_res = ai_brain.analyze_brief_stage2(campaign_name, full_text, all_user_urls) or {}
     low = f"{campaign_name} {full_text}".lower()
     urls_low = " ".join(all_user_urls).lower()
+
+    # إعادة تحليل خطة الإنتاج الذكية على كامل النصوص المستخرجة (بما فيها Docs وNotion وما لصقه المستخدم)
+    if scout_analyzer and hasattr(scout_analyzer, "analyze_campaign_production_blueprint"):
+        blueprint = scout_analyzer.analyze_campaign_production_blueprint(
+            campaign_name,
+            f"{full_text}\n{' '.join(all_user_urls)}",
+            niche=niche_hint,
+        )
+    else:
+        blueprint = _fallback_blueprint(campaign_name, full_text)
 
     ai_lang = str(ai_res.get("language", "")).lower()
     if ai_lang in ("fr", "en"):
@@ -1523,18 +1924,22 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     if "must be in english" in low or "english captions" in low or "subtitles must be in english" in low:
         language = "en"
 
-    strong_gaming_signals = [
-        "gta", "gta 6", "gta vi", "gameplay", "fortnite", "minecraft", "valorant",
-        "gaming", "marathon", "streamer", "vods", "streams", "npc", "/live", "/streams",
-    ]
-    has_gaming_signal = any(sig in low or sig in urls_low for sig in strong_gaming_signals)
+    archetype = blueprint.get("archetype", "GENERAL_CREATOR_CLIPS")
     ai_mode = str(ai_res.get("content_mode", "")).lower()
-    if has_gaming_signal:
+    if archetype == "GAMING_STREAMER" or any(sig in urls_low for sig in ("/live", "/streams", "twitch.tv", "kick.com")):
         content_mode = "gaming_visual"
+    elif archetype == "APP_PRODUCT_DEMO":
+        content_mode = "product_demo"
+    elif archetype == "MUSIC_AUDIO_PROMO":
+        content_mode = "music_promo"
+    elif archetype == "SPORTS_ACTION":
+        content_mode = "sports_action"
+    elif archetype == "PODCAST_INTERVIEW":
+        content_mode = "podcast_speech"
     elif ai_mode in ("gaming_visual", "podcast_speech"):
         content_mode = ai_mode
     else:
-        content_mode = "podcast_speech"
+        content_mode = "comedy_clips" if archetype == "COMEDY_CLIPS_REACTION" else "podcast_speech"
 
     ai_plats = [str(p).lower().strip() for p in ai_res.get("target_platforms", []) if str(p).lower().strip() in ("tiktok", "instagram", "youtube")]
     det_plats = []
@@ -1546,13 +1951,17 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         det_plats.append("youtube")
     final_platforms = ai_plats or det_plats or explicit_platforms or ["tiktok", "instagram", "youtube"]
 
-    min_dur, max_dur = 20.0, 35.0
+    # ضبط المدة باحترام شروط الحملة وحدود Shorts الآمنة (15-52 ثانية كحد أقصى)
+    min_dur = float(blueprint.get("duration_min_sec", 18))
+    max_dur = float(blueprint.get("duration_max_sec", 48))
     try:
         a_min, a_max = float(ai_res.get("min_duration_sec", 0)), float(ai_res.get("max_duration_sec", 0))
         if 12.0 <= a_min < a_max <= 55.0:
-            min_dur, max_dur = a_min, min(48.0, a_max)
+            min_dur, max_dur = a_min, min(52.0, a_max)
     except Exception:
         pass
+    min_dur = max(12.0, min(min_dur, 40.0))
+    max_dur = min(54.0, max(min_dur + 8.0, max_dur))
 
     plat_mentions = extract_platform_specific_mentions(full_text, ai_res.get("platform_mentions", {}))
     all_mentions = list(
@@ -1560,6 +1969,7 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
             plat_mentions["tiktok"]
             + plat_mentions["instagram"]
             + plat_mentions["youtube"]
+            + blueprint.get("required_mentions", [])
             + [m for m in ai_res.get("required_mentions", []) if isinstance(m, str) and m.startswith("@")]
             + re.findall(r"@[a-zA-Z0-9_.-]{2,30}", full_text)
         )
@@ -1573,6 +1983,7 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     hashtags = list(
         dict.fromkeys(
             priority_tags
+            + blueprint.get("required_hashtags", [])
             + [h for h in ai_res.get("required_hashtags", []) if isinstance(h, str) and h.startswith("#")]
             + re.findall(r"#[a-zA-Z0-9_éèêàùç]{2,30}", full_text)
         )
@@ -1582,12 +1993,13 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
 
     no_branding = any(k in low for k in ("no added watermarks", "third-party branding", "no watermark"))
     must_edit_cut = bool(ai_res.get("must_edit_cut", False)) or any(k in low for k in ("no raw clips", "must be edited", "edited + cut", "edited and cut"))
-    require_creator_focus = content_mode == "gaming_visual" or any(k in low for k in ("main focus", "must appear", "streamer"))
-    allow_hook = False if (content_mode == "gaming_visual" or no_branding) else bool(ai_res.get("allow_top_hook_overlay", True))
+    require_creator_focus = content_mode in ("gaming_visual", "product_demo") or any(k in low for k in ("main focus", "must appear", "streamer"))
+    allow_hook = False if (content_mode in ("gaming_visual", "product_demo") or no_branding) else bool(ai_res.get("allow_top_hook_overlay", True))
 
     ai_constraints = str(ai_res.get("owner_constraints", "")).strip()
-    constraints_parts = [p for p in (mandatory_notes, ai_constraints) if p]
-    constraints = " | ".join(constraints_parts)[:600]
+    bp_rules_str = " | ".join(blueprint.get("extracted_rules", [])[:3])
+    constraints_parts = [p for p in (mandatory_notes, bp_rules_str, ai_constraints) if p]
+    constraints = " | ".join(dict.fromkeys(constraints_parts))[:700]
 
     prod_kws = [str(k).lower().strip() for k in ai_res.get("product_keywords", []) if isinstance(k, str) and len(k.strip()) >= 3]
     if "kitsch" in low and "kitsch" not in prod_kws:
@@ -1598,13 +2010,15 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     ai_ignore = {clean_and_normalize_url(u) for u in (ai_res.get("example_urls", []) + ai_res.get("ignore_urls", [])) if isinstance(u, str)}
 
     print(
-        f"🧠 [Stage 2 Blueprint] Mode={content_mode} | Lang={language.upper()} | "
-        f"MustCut={must_edit_cut} | Tags={hashtags[:5]} | PlatformMentions={plat_mentions}"
+        f"🧠 [Stage 2 Smart Blueprint] Archetype={archetype} | Mode={content_mode} | Layout={blueprint['recommended_layout']} "
+        f"| Frame={blueprint['framing_angle_mode']} | MaxZoom={blueprint['max_safe_zoom']} | Split={blueprint['split_screen_policy']} "
+        f"| Lang={language.upper()} | Dur={min_dur:.0f}-{max_dur:.0f}s"
     )
 
     return {
         "language": language,
         "content_mode": content_mode,
+        "production_blueprint": blueprint,
         "require_creator_focus": require_creator_focus,
         "must_edit_cut": must_edit_cut,
         "product_keywords": prod_kws,
@@ -1624,22 +2038,35 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     }
 
 
-def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0):
-    """يحفظ المقطع بدقة 1080p حقيقية ومعدل 30fps بجودة عالية (CRF 18) دون تشويش تفاصيل الوجه."""
+def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0, mute_audio=False):
+    """
+    يحفظ المقطع بدقة 1080p حقيقية مع الحفاظ الكامل على دقة الفيديوهات العمودية (1080x1920)
+    والأفقية (1920x1080) دون تقليصها أو تشويش تفاصيل الوجه.
+    """
     dur = get_duration(raw_path)
     if dur < 8.0:
         return False
+    w, h = get_video_dimensions(raw_path)
+    # إصلاح حاسم: العمودي يُحجّم بالعرض (1080x1920)، والأفقي بالارتفاع (1920x1080)
+    if h > w and w > 0:
+        vf_scale = "scale='min(1080,iw)':-2:flags=lanczos"
+    else:
+        vf_scale = "scale=-2:'min(1080,ih)':flags=lanczos"
+
     clip_d = min(max_len, max(8.0, dur - 0.1))
-    run_cmd(
-        [
-            "ffmpeg", "-y", "-i", raw_path, "-t", f"{clip_d:.2f}",
-            "-vf", "scale=-2:'min(1080,ih)':flags=lanczos", "-r", "30",
-            "-c:v", "libx264", "-preset", "superfast", "-crf", "18",
-            "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", dest_path,
-        ],
-        timeout=180,
-    )
+    cmd = [
+        "ffmpeg", "-y", "-i", raw_path, "-t", f"{clip_d:.2f}",
+        "-vf", vf_scale, "-r", "30",
+        "-c:v", "libx264", "-preset", "superfast", "-crf", "18",
+        "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p",
+    ]
+    if mute_audio:
+        cmd.append("-an")
+    else:
+        cmd.extend(["-c:a", "aac", "-b:a", "192k"])
+    cmd.append(dest_path)
+
+    run_cmd(cmd, timeout=180)
     return get_duration(dest_path) >= 8.0
 
 
@@ -1648,7 +2075,8 @@ def harvest_single_brief(b_meta):
     print(f"\n🎯 [Stage 2] Processing '{c_name}' ({b_meta['payout_rate']})")
     print(f"🔗 [Valid Asset/Rule URLs in Brief] {b_meta['asset_urls']}")
 
-    all_docs = [b_meta["user_pasted_content"]]
+    blacklist = load_source_blacklist()
+    all_docs = [b_meta["full_brief_raw"]]
     expanded_urls = list(b_meta["asset_urls"])
 
     visited_docs = set()
@@ -1730,25 +2158,30 @@ def harvest_single_brief(b_meta):
         b_meta["creator_brand"],
         b_meta["allowed_platforms"],
         expanded_urls,
+        niche_hint=b_meta.get("niche", ""),
     )
 
     # ------------------------------------------------------------------
-    # PHASE 2: سحب الفيديوهات (أولوية: Drive -> Dropbox -> YouTube -> أخرى)
+    # PHASE 2: سحب وفحص الفيديوهات (عزل الأساسي عن الخلفية + القائمة السوداء)
     # ------------------------------------------------------------------
     ignore_set = set(rules["ai_ignore_urls"])
     remaining_urls = [
-        u for u in list(dict.fromkeys(rules["ai_source_urls"] + expanded_urls))
+        u for u in list(dict.fromkeys(expanded_urls + rules["ai_source_urls"]))
         if u not in ignore_set and u not in visited_docs and is_real_asset_url(u)
     ]
 
     real_raw_videos = []
     fallback_videos = []
+    clean_bg_videos = []
     cta_overlays = []
 
     for l_item in local_video_queue:
-        if len(real_raw_videos) >= 3:
+        if len(real_raw_videos) >= 3 and len(clean_bg_videos) >= 2:
             break
-        classify_video_candidate(l_item["path"], l_item["label"], real_raw_videos, fallback_videos, cta_overlays)
+        classify_video_candidate(
+            l_item["path"], l_item["label"], real_raw_videos, fallback_videos,
+            cta_overlays, clean_bg_videos, rules, blacklist=blacklist,
+        )
 
     # 1) Google Drive single file links pasted directly
     for u in list(remaining_urls):
@@ -1761,22 +2194,33 @@ def harvest_single_brief(b_meta):
 
     # 2) Download from Google Drive inventoried videos FIRST
     if gdrive_video_queue and len(real_raw_videos) < 3:
-        print(f"⬇️ [Phase 2 - Google Drive] Downloading up to 3 videos from {len(gdrive_video_queue)} candidate(s)...")
-        for g_item in gdrive_video_queue[:10]:
+        print(f"⬇️ [Phase 2 - Google Drive] Inspecting up to 10 Drive candidate(s)...")
+        for g_item in gdrive_video_queue[:12]:
             if len(real_raw_videos) >= 3:
                 break
+            src_key = f"gdrive:{g_item['id']}"
+            if src_key in blacklist:
+                print(f"   ⏭️ Skipping blacklisted Drive video '{g_item['label']}' ({blacklist[src_key].get('reason')})")
+                continue
             print(f"   ⬇️ Downloading Drive video: '{g_item['label']}'...")
             pv = download_gdrive_file(g_item["id"], g_item["label"], TEMP_DL, expect_doc=False)
             if pv:
-                classify_video_candidate(pv, g_item["label"], real_raw_videos, fallback_videos, cta_overlays)
+                classify_video_candidate(
+                    pv, g_item["label"], real_raw_videos, fallback_videos,
+                    cta_overlays, clean_bg_videos, rules, source_key=src_key, blacklist=blacklist,
+                )
 
     # 3) Download from Dropbox individual files SECOND
     if dropbox_video_queue and len(real_raw_videos) < 3:
         sorted_dbx = sorted(dropbox_video_queue, key=lambda x: (x.get("bytes") or 0) if (x.get("bytes") or 0) > 50000 else 10**12)
-        print(f"⬇️ [Phase 2 - Dropbox] Downloading from {len(sorted_dbx)} individual Dropbox video(s)...")
-        for idx_dbx, d_item in enumerate(sorted_dbx[:8]):
+        print(f"⬇️ [Phase 2 - Dropbox] Inspecting from {len(sorted_dbx)} individual Dropbox video(s)...")
+        for idx_dbx, d_item in enumerate(sorted_dbx[:10]):
             if len(real_raw_videos) >= 3:
                 break
+            src_key = f"dropbox:{d_item['url']}"
+            if src_key in blacklist:
+                print(f"   ⏭️ Skipping blacklisted Dropbox file '{d_item['label']}'")
+                continue
             print(f"   ⬇️ Downloading Dropbox file: '{d_item['label']}'...")
             safe_l = re.sub(r"[^a-zA-Z0-9._-]", "_", d_item["label"])
             if not VIDEO_EXT_RE.search(safe_l):
@@ -1784,7 +2228,10 @@ def harvest_single_brief(b_meta):
             out_p = os.path.join(TEMP_DL, f"dbx_{idx_dbx:02d}_{safe_l}")
             pv = _download_dropbox_single_file(d_item["url"], out_p, max_mb=950)
             if pv:
-                classify_video_candidate(pv, d_item["label"], real_raw_videos, fallback_videos, cta_overlays)
+                classify_video_candidate(
+                    pv, d_item["label"], real_raw_videos, fallback_videos,
+                    cta_overlays, clean_bg_videos, rules, source_key=src_key, source_url=d_item["url"], blacklist=blacklist,
+                )
 
     # 4) YouTube channels/videos THIRD
     yt_video_queue = []
@@ -1801,31 +2248,47 @@ def harvest_single_brief(b_meta):
     for yt_u in list(dict.fromkeys(yt_video_queue)):
         if len(real_raw_videos) >= 3:
             break
+        src_key = f"yt:{yt_u}"
+        if src_key in blacklist:
+            print(f"   ⏭️ Skipping blacklisted YouTube URL: {yt_u}")
+            continue
         needed = 3 - len(real_raw_videos)
         clips = download_youtube_smart_slices(yt_u, TEMP_DL, max_slices=needed)
-        for cp in clips:
-            classify_video_candidate(cp, os.path.basename(cp), real_raw_videos, fallback_videos, cta_overlays)
+        for cp, cp_label in clips:
+            classify_video_candidate(
+                cp, cp_label, real_raw_videos, fallback_videos,
+                cta_overlays, clean_bg_videos, rules, source_key=src_key, source_url=yt_u, blacklist=blacklist,
+            )
 
     # 5) Other known video hosts FOURTH
     for idx_o, oth_u in enumerate(list(dict.fromkeys(other_video_urls))):
         if len(real_raw_videos) >= 3:
             break
+        src_key = f"univ:{oth_u}"
+        if src_key in blacklist:
+            continue
         uv = download_universal_video_fallback(oth_u, TEMP_DL, idx_tag=idx_o)
         if uv:
-            classify_video_candidate(uv, os.path.basename(uv), real_raw_videos, fallback_videos, cta_overlays)
+            classify_video_candidate(
+                uv, os.path.basename(uv), real_raw_videos, fallback_videos,
+                cta_overlays, clean_bg_videos, rules, source_key=src_key, source_url=oth_u, blacklist=blacklist,
+            )
 
-    # استخدام الفيديوهات ذات الجرافيكس/الترجمة المدمجة كاحتياطي بدلاً من الفشل إذا لم تتوفر مقاطع خام تماماً
+    # ترتيب المقاطع الأساسية حسب أعلى جودة وحدة بصرية
+    real_raw_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)
+    fallback_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)
+
     final_video_pool = list(real_raw_videos)
     if len(final_video_pool) < 3 and fallback_videos:
         needed = 3 - len(final_video_pool)
-        print(f"ℹ️ [Fallback Pool] Adding {min(needed, len(fallback_videos))} campaign clip(s) (Stage 3 Subtitle Guard will prevent double captions).")
+        print(f"ℹ️ [Fallback Pool] Adding {min(needed, len(fallback_videos))} campaign clip(s) (Stage 3 Guard active).")
         final_video_pool.extend(fallback_videos[:needed])
 
     if not final_video_pool:
         if cta_overlays:
             print("❌ [Banner-Only Warning] Source folder contains ONLY black-screen CTA overlay banners and NO raw footage.")
         else:
-            print("❌ [Harvest Failed] Could not download any usable video clips from the provided links.")
+            print("❌ [Harvest Failed] Could not download any quality-verified primary video clips from the provided links.")
         return False
 
     for item in os.listdir(POOL_DIR):
@@ -1836,16 +2299,38 @@ def harvest_single_brief(b_meta):
                 pass
 
     saved_files = []
-    for idx, rv in enumerate(final_video_pool[:3], start=1):
+    clip_profiles = {}
+    for idx, item in enumerate(final_video_pool[:3], start=1):
+        rv = item["path"]
+        prof = item["profile"]
         dest = os.path.join(POOL_DIR, f"source_clip_{idx:02d}.mp4")
-        if normalize_to_pool_clip(rv, dest, max_len=56.0):
+        if normalize_to_pool_clip(rv, dest, max_len=56.0, mute_audio=False):
+            fname = os.path.basename(dest)
             size_mb = os.path.getsize(dest) / (1024 * 1024)
-            res_str = get_video_resolution(dest)
-            saved_files.append(os.path.basename(dest))
-            print(f"📦 Saved pool clip #{idx}: {dest} ({get_duration(dest):.1f}s | {res_str} | {size_mb:.1f} MB)")
+            w_out, h_out = get_video_dimensions(dest)
+            prof["normalized_width"] = w_out
+            prof["normalized_height"] = h_out
+            prof["normalized_duration_sec"] = round(get_duration(dest), 2)
+            saved_files.append(fname)
+            clip_profiles[fname] = prof
+            print(
+                f"📦 Saved PRIMARY clip #{idx}: {dest} ({prof['normalized_duration_sec']}s | {w_out}x{h_out} | "
+                f"{size_mb:.1f} MB | Frame={prof['recommended_clip_framing']} | MaxZoom={prof['recommended_max_zoom']}x)"
+            )
 
     if not saved_files:
         return False
+
+    # حفظ مقاطع الخلفية الصامتة المعزولة (مكتومة الصوت إجبارياً 100%)
+    saved_bg_files = []
+    bg_profiles = {}
+    for idx_bg, bg_item in enumerate(clean_bg_videos[:2], start=1):
+        dest_bg = os.path.join(POOL_DIR, f"bg_silent_{idx_bg:02d}.mp4")
+        if normalize_to_pool_clip(bg_item["path"], dest_bg, max_len=56.0, mute_audio=True):
+            bg_name = os.path.basename(dest_bg)
+            saved_bg_files.append(bg_name)
+            bg_profiles[bg_name] = bg_item["profile"]
+            print(f"🎮 Saved SILENT BACKGROUND #{idx_bg}: {dest_bg} (Audio Muted 100%)")
 
     saved_overlay = ""
     if cta_overlays:
@@ -1861,7 +2346,11 @@ def harvest_single_brief(b_meta):
         "payout_numeric": b_meta["payout_numeric"],
         "allowed_platforms": rules["target_platforms"],
         "pool_videos": saved_files,
+        "background_videos": saved_bg_files,
+        "clip_profiles": clip_profiles,
+        "background_profiles": bg_profiles,
         "cta_overlay": saved_overlay,
+        "production_blueprint": rules["production_blueprint"],
         "rules_schema": rules,
         "full_instructions": combined_rules_text[:18000],
     }
@@ -1873,7 +2362,7 @@ def harvest_single_brief(b_meta):
 
 
 def main():
-    print(f"🚀 [Stage 2] Universal AI Harvester (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 2] Universal AI Harvester + Pre-Harvest Scanner (Brain: {ai_brain.get_active_ollama_model()})...")
     briefs = select_target_briefs()
     if not briefs:
         if os.environ.get("TARGET_BRIEF_FILE"):
@@ -1884,10 +2373,10 @@ def main():
     for b_meta in briefs:
         if harvest_single_brief(b_meta):
             shutil.rmtree(TEMP_DL, ignore_errors=True)
-            print(f"✅ STAGE 2 SUCCESS: Ready for Stage 3 -> '{b_meta['campaign_name']}'")
+            print(f"✅ STAGE 2 SUCCESS: Quality-Verified Pool Ready for Stage 3 -> '{b_meta['campaign_name']}'")
             sys.exit(0)
 
-    print("❌ STAGE 2 FAILED: No usable footage could be harvested.")
+    print("❌ STAGE 2 FAILED: No quality-verified footage could be harvested.")
     sys.exit(1)
 
 

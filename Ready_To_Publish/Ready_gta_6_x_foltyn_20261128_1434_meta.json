@@ -1,0 +1,27 @@
+{
+  "video_file": "Ready_gta_6_x_foltyn_20261128_1434.mp4",
+  "promo_kit_file": "Ready_gta_6_x_foltyn_20261128_1434_Promo_Kit.txt",
+  "campaign_name": "GTA 6 x Foltyn",
+  "creator_brand": "GTA 6",
+  "payout_rate": "$1.50 / 1K Views",
+  "campaign_page_url": "",
+  "created_at_utc": "2026-11-28T14:36:22.398308+00:00",
+  "active_mode": "gaming_visual",
+  "layout_mode": "split_screen",
+  "duration_sec": 54.45,
+  "target_platforms": [
+    "youtube"
+  ],
+  "youtube_title": "GTA 6 — best moment #gaming #shorts",
+  "youtube_description": "GTA 6 — best moment #shorts @FoltynFamily #gaming #clips #viral",
+  "tiktok_caption": "GTA 6 — best moment #shorts @klfoltyn #gaming #clips #viral #fyp",
+  "instagram_caption": "GTA 6 — best moment #shorts @realfoltyn #gaming #clips #viral #reels",
+  "pinned_comment_bait": "What do you think about this? Drop a comment!",
+  "required_hashtags": [
+    "#gaming",
+    "#clips",
+    "#viral",
+    "#shorts"
+  ],
+  "qa_passed": true
+}

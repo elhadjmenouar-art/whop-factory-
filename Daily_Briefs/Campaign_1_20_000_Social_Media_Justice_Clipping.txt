@@ -6,7 +6,7 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $3.00 / 1K Views
-REMAINING_BUDGET: $19,505 left / $20,833 (94% remaining)
+REMAINING_BUDGET: $19,490 left / $20,833 (94% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/cc01471a-0dd5-471d-95b7-90955b037974

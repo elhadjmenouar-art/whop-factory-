@@ -10,7 +10,6 @@ import requests
 OUTPUT_DIR = "Ready_To_Publish"
 HISTORY_DIR = "Published_History"
 HISTORY_LOG = os.path.join(HISTORY_DIR, "published_log.json")
-PROMO_GUIDE_MD = os.path.join(HISTORY_DIR, "Latest_Promo_Actions.md")
 
 os.makedirs(HISTORY_DIR, exist_ok=True)
 
@@ -18,6 +17,13 @@ MAX_DRAFTS_PER_RUN = int(os.environ.get("MAX_DRAFTS_PER_RUN", "2"))
 TIKTOK_SAFE_CAPTION_LIMIT = 148
 YOUTUBE_TITLE_LIMIT = 98
 YOUTUBE_DESC_LIMIT = 4900
+
+BROWSER_UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+)
+
+DISCOVERY_PROMO_SERVICES = {"pinterest", "threads", "bluesky", "twitter", "x", "facebook"}
 
 EXTERNAL_PROMO_FORBIDDEN_SIGNALS = (
     "organic only",
@@ -95,74 +101,6 @@ def trim_at_word_boundary(text, max_len):
     return cut if cut else s[:max_len].strip()
 
 
-def build_safe_tiktok_caption(raw_caption, required_hashtags=None, max_len=TIKTOK_SAFE_CAPTION_LIMIT):
-    """
-    مُعدّل طول وصف تيك توك الذكي:
-    يحجز أولاً مكان المنشن (@) والهاشتاغات الإلزامية (#) حتى لا يسقط أي شرط من شروط الحملة،
-    ثم يختصر النص التمهيدي الإضافي فقط ليظل الوصف دائماً ضمن الحد الآمن لـ Buffer وتيك توك.
-    """
-    raw = re.sub(r"\s+", " ", str(raw_caption or "").strip())
-    if not raw:
-        return "#fyp #viral"
-
-    mentions = []
-    tags = []
-    body_words = []
-
-    for tok in raw.split():
-        if tok.startswith("@") and len(tok) > 1:
-            if tok.lower() not in {m.lower() for m in mentions}:
-                mentions.append(tok)
-        elif tok.startswith("#") and len(tok) > 1:
-            if tok.lower() not in {t.lower() for t in tags}:
-                tags.append(tok)
-        else:
-            body_words.append(tok)
-
-    # دمج أي هاشتاغ إلزامي قد يكون مفقوداً مع أولوية قصوى لـ #ad ووسوم العلامة
-    merged_tags = []
-    for t in list(required_hashtags or []) + tags:
-        ts = str(t).strip()
-        if not ts:
-            continue
-        if not ts.startswith("#"):
-            ts = "#" + ts
-        if ts.lower() not in {x.lower() for x in merged_tags}:
-            merged_tags.append(ts)
-
-    # ترتيب الهاشتاغات: الإلزامية والخاصة بالحملة أولاً، ثم العامة
-    generic_tags = {"#fyp", "#viral", "#shorts", "#reels", "#clips", "#foryou"}
-    priority_tags = [t for t in merged_tags if t.lower() not in generic_tags]
-    extra_tags = [t for t in merged_tags if t.lower() in generic_tags]
-    ordered_tags = priority_tags + extra_tags
-
-    reserved_tokens = list(mentions[:3])
-    for tg in ordered_tags:
-        candidate = " ".join(reserved_tokens + [tg])
-        if len(candidate) <= max_len - 24:
-            reserved_tokens.append(tg)
-        elif tg.lower() in ("#ad", "#sponsored") and len(candidate) <= max_len:
-            reserved_tokens.insert(0, tg)
-
-    tail = " ".join(reserved_tokens).strip()
-    body_text = " ".join(body_words).strip()
-
-    if not tail:
-        return trim_at_word_boundary(raw, max_len)
-
-    avail_for_body = max_len - len(tail) - 1
-    if avail_for_body < 12:
-        return trim_at_word_boundary(tail, max_len)
-
-    trimmed_body = trim_at_word_boundary(body_text, avail_for_body)
-    return f"{trimmed_body} {tail}".strip() if trimmed_body else tail
-
-
-# ==============================================================================
-# COMPLIANCE & LEGAL PROMOTION PLAYBOOK ENGINE
-# ==============================================================================
-
-
 def extract_promo_kit_details(promo_text):
     details = {
         "audience_rule": "WORLDWIDE / OPEN",
@@ -196,64 +134,53 @@ def detect_language_from_meta(meta, transcript=""):
             str(transcript or ""),
         ]
     ).lower()
-    fr_hits = sum(1 for w in (" le ", " la ", " les ", " des ", " vous ", " dans ", " est ", " avec ", " pour ") if w in f" {blob} ")
+    fr_hits = sum(
+        1 for w in (" le ", " la ", " les ", " des ", " vous ", " dans ", " est ", " avec ", " pour ")
+        if w in f" {blob} "
+    )
     return "fr" if fr_hits >= 3 else "en"
 
 
-def build_poll_pinned_comment_and_replies(meta, promo_details, lang="en"):
-    """
-    يحوّل التعليق المثبّت إلى سؤال تصويت أو جدل يجعل الجمهور يردّ على بعضه تلقائياً
-    دون حاجة لأن تفهم المجال أو تكتب ردوداً تقنية، مع 3 ردود محايدة قصيرة اختيارية.
-    """
+def build_auto_engagement_trigger(meta, lang="en"):
+    """يولّد سؤال تصويت/جدل قصير يتكيّف مع نوع الحملة لتحفيز التعليقات تلقائياً دون تدخل بشري."""
     existing = str(meta.get("pinned_comment_bait") or "").strip()
     archetype = str(meta.get("archetype") or "").upper()
     active_mode = str(meta.get("active_mode") or "").lower()
     is_generic = (not existing) or any(m in existing.lower() for m in GENERIC_COMMENT_MARKERS)
 
     if lang == "fr":
-        poll_by_type = {
+        by_type = {
             "GAMING_STREAMER": "Notez ce move sur 10 — chance pure ou vrai talent ? 👇",
-            "PODCAST_INTERVIEW": "Vous êtes d'accord avec ce qu'il vient de dire ? OUI ou NON 👇",
-            "APP_PRODUCT_DEMO": "Vous utiliseriez cet outil au quotidien ? Notez sur 10 👇",
-            "SPORTS_ACTION": "Action de l'année ou coup de chance ? Votre note sur 10 👇",
-            "COMEDY_CLIPS_REACTION": "Qui d'autre a ri avant la fin ? Notez sur 10 😂👇",
-            "MUSIC_AUDIO_PROMO": "Ce passage passe en boucle — vous lui mettez combien sur 10 ? 🔥👇",
+            "PODCAST_INTERVIEW": "D'accord ou pas d'accord ? Tapez 1 (Oui) ou 2 (Non) 👇",
+            "APP_PRODUCT_DEMO": "Vous l'utiliseriez au quotidien ? Notez sur 10 👇",
+            "SPORTS_ACTION": "Action de l'année ou coup de chance ? Notez sur 10 👇",
+            "COMEDY_CLIPS_REACTION": "Qui a ri avant la fin ? Notez sur 10 😂👇",
+            "MUSIC_AUDIO_PROMO": "Vous lui mettez combien sur 10 ? 🔥👇",
         }
-        neutral_replies = ["100% d'accord 🔥", "Haha exactement 😂", "Merci pour ton avis 🙌"]
-        fallback_poll = "Votre note sur 10 pour ce moment ? 👇"
+        fallback = "Votre note sur 10 pour ce moment ? 👇"
     else:
-        poll_by_type = {
-            "GAMING_STREAMER": "Rate this play from 1 to 10 — pure skill or pure luck? 👇",
-            "PODCAST_INTERVIEW": "Agree or disagree with this take? Drop 1 (Yes) or 2 (No) 👇",
-            "APP_PRODUCT_DEMO": "Would you actually use this? Rate it 1 to 10 👇",
-            "SPORTS_ACTION": "Insane skill or pure luck? Rate this 1 to 10 👇",
-            "COMEDY_CLIPS_REACTION": "Be honest, did you expect that ending? Rate it 1-10 😂👇",
-            "MUSIC_AUDIO_PROMO": "Be honest — 1 to 10, how hard does this part hit? 🔥👇",
+        by_type = {
+            "GAMING_STREAMER": "Rate this play 1–10 — pure skill or pure luck? 👇",
+            "PODCAST_INTERVIEW": "Agree or disagree? Drop 1 (Yes) or 2 (No) 👇",
+            "APP_PRODUCT_DEMO": "Would you actually use this? Rate it 1–10 👇",
+            "SPORTS_ACTION": "Insane skill or pure luck? Rate it 1–10 👇",
+            "COMEDY_CLIPS_REACTION": "Did you expect that ending? Rate it 1–10 😂👇",
+            "MUSIC_AUDIO_PROMO": "Be honest — 1 to 10, how hard does this hit? 🔥👇",
         }
-        neutral_replies = ["100% facts 🔥", "Pure chaos 😂", "Appreciate you 🙌"]
-        fallback_poll = "Rate this moment from 1 to 10 👇"
+        fallback = "Rate this moment 1–10 👇"
 
-    if is_generic:
-        if archetype in poll_by_type:
-            pinned = poll_by_type[archetype]
-        elif active_mode == "gaming_visual":
-            pinned = poll_by_type["GAMING_STREAMER"]
-        elif active_mode == "product_demo":
-            pinned = poll_by_type["APP_PRODUCT_DEMO"]
-        else:
-            pinned = fallback_poll
-    else:
-        pinned = existing
-
-    return pinned, neutral_replies
+    if not is_generic:
+        return existing
+    if archetype in by_type:
+        return by_type[archetype]
+    if active_mode == "gaming_visual":
+        return by_type["GAMING_STREAMER"]
+    if active_mode == "product_demo":
+        return by_type["APP_PRODUCT_DEMO"]
+    return fallback
 
 
-def build_legal_promotion_plan(meta, promo_details, previous_records):
-    """
-    يحلّل شروط الحملة ويولّد خطة ترويج شرعية ومجانية 100% متوافقة مع قيود Content Rewards:
-    - يميّز بين الحملات التي تسمح بتوزيع خارجي مجاني (Pinterest / X / مجتمعات النيش)
-      والحملات التي تشترط مشاهدات داخلية فقط (Organic Feed Only).
-    """
+def analyze_campaign_promo_compliance(meta, promo_details):
     combined = " ".join(
         [
             str(meta.get("campaign_name") or ""),
@@ -266,124 +193,273 @@ def build_legal_promotion_plan(meta, promo_details, previous_records):
     is_t1 = any(sig in combined for sig in T1_AUDIENCE_SIGNALS)
     external_restricted = any(sig in combined for sig in EXTERNAL_PROMO_FORBIDDEN_SIGNALS)
     lang = detect_language_from_meta(meta, promo_details.get("transcript", ""))
-    pinned_comment, quick_replies = build_poll_pinned_comment_and_replies(meta, promo_details, lang=lang)
-
-    prev_same_niche = ""
-    cur_arch = str(meta.get("archetype") or "")
-    for rec in reversed(previous_records):
-        if rec.get("youtube_title") and (not cur_arch or rec.get("archetype") == cur_arch):
-            prev_same_niche = rec.get("youtube_title")
-            break
-    if not prev_same_niche and previous_records:
-        prev_same_niche = previous_records[-1].get("youtube_title", "")
-
-    yt_title = str(meta.get("youtube_title") or meta.get("campaign_name") or "").strip()
-    tags_preview = " ".join((meta.get("required_hashtags") or [])[:4])
-    x_post_template = f"{yt_title}\n\nWatch the full Short 👇 [PASTE_YT_LINK]\n{tags_preview}".strip()
+    engagement_prompt = build_auto_engagement_trigger(meta, lang=lang)
 
     return {
         "language": lang,
         "t1_required": is_t1,
         "external_promo_allowed": not external_restricted,
-        "external_promo_status": (
-            "RESTRICTED — IN-PLATFORM ORGANIC ONLY (Campaign prohibits external seeding/reposting)"
-            if external_restricted
-            else "ALLOWED — FREE ORGANIC CROSS-SEEDING SAFE (Pinterest / X / Niche Communities)"
-        ),
-        "pinned_comment": pinned_comment,
-        "neutral_quick_replies": quick_replies,
-        "related_video_suggestion": prev_same_niche or "Link to your previous Short on Apex Minds Daily",
-        "x_pinterest_seed_copy": "" if external_restricted else x_post_template,
+        "engagement_prompt": engagement_prompt,
     }
 
 
+def build_auto_promoted_youtube_description(raw_desc, engagement_prompt, required_hashtags=None):
+    base = sanitize_yt_text(raw_desc or "", YOUTUBE_DESC_LIMIT - 220)
+    parts = [base] if base else []
+
+    if engagement_prompt and engagement_prompt.lower() not in base.lower():
+        parts.append(engagement_prompt)
+
+    extra_tags = []
+    low_joined = "\n".join(parts).lower()
+    for tg in list(required_hashtags or []) + ["#shorts"]:
+        t = str(tg).strip()
+        if not t:
+            continue
+        if not t.startswith("#"):
+            t = "#" + t
+        if t.lower() not in low_joined and t.lower() not in {x.lower() for x in extra_tags}:
+            extra_tags.append(t)
+
+    if extra_tags:
+        parts.append(" ".join(extra_tags[:8]))
+
+    return sanitize_yt_text("\n\n".join(parts), YOUTUBE_DESC_LIMIT)
+
+
+def build_safe_tiktok_caption(raw_caption, required_hashtags=None, engagement_prompt="", max_len=TIKTOK_SAFE_CAPTION_LIMIT):
+    raw = re.sub(r"\s+", " ", str(raw_caption or "").strip())
+    if not raw:
+        raw = engagement_prompt or "#fyp #viral"
+
+    mentions = []
+    tags = []
+    body_words = []
+
+    for tok in raw.split():
+        if tok.startswith("@") and len(tok) > 1:
+            if tok.lower() not in {m.lower() for m in mentions}:
+                mentions.append(tok)
+        elif tok.startswith("#") and len(tok) > 1:
+            if tok.lower() not in {t.lower() for t in tags}:
+                tags.append(tok)
+        else:
+            body_words.append(tok)
+
+    merged_tags = []
+    for t in list(required_hashtags or []) + tags:
+        ts = str(t).strip()
+        if not ts:
+            continue
+        if not ts.startswith("#"):
+            ts = "#" + ts
+        if ts.lower() not in {x.lower() for x in merged_tags}:
+            merged_tags.append(ts)
+
+    generic_tags = {"#fyp", "#viral", "#shorts", "#reels", "#clips", "#foryou"}
+    ordered_tags = [t for t in merged_tags if t.lower() not in generic_tags] + [t for t in merged_tags if t.lower() in generic_tags]
+
+    reserved_tokens = list(mentions[:3])
+    for tg in ordered_tags:
+        candidate = " ".join(reserved_tokens + [tg])
+        if len(candidate) <= max_len - 24:
+            reserved_tokens.append(tg)
+        elif tg.lower() in ("#ad", "#sponsored") and len(candidate) <= max_len:
+            reserved_tokens.insert(0, tg)
+
+    tail = " ".join(reserved_tokens).strip()
+    body_text = " ".join(body_words).strip()
+
+    if engagement_prompt and "?" not in body_text and len(body_text) + len(engagement_prompt) + len(tail) + 3 <= max_len:
+        body_text = f"{body_text} — {engagement_prompt}" if body_text else engagement_prompt
+
+    if not tail:
+        return trim_at_word_boundary(body_text or raw, max_len)
+
+    avail_for_body = max_len - len(tail) - 1
+    if avail_for_body < 12:
+        return trim_at_word_boundary(tail, max_len)
+
+    trimmed_body = trim_at_word_boundary(body_text, avail_for_body)
+    return f"{trimmed_body} {tail}".strip() if trimmed_body else tail
+
+
+def build_discovery_channel_caption(meta, engagement_prompt, max_len=240):
+    title = str(meta.get("youtube_title") or meta.get("campaign_name") or "").strip()
+    tags = " ".join((meta.get("required_hashtags") or [])[:4])
+    raw = f"{title}\n{engagement_prompt}\n{tags}".strip()
+    return trim_at_word_boundary(raw, max_len)
+
+
 # ==============================================================================
-# ZERO-COST TEMPORARY HTTPS VIDEO STAGING (Required for Private GitHub Repos)
+# MULTI-HOST DIRECT MP4 STAGING WITH REAL BINARY (ftyp) VERIFICATION
 # ==============================================================================
 
 
-def _verify_staged_url(url):
+def _verify_mp4_url(url, provider_name):
+    """يتحقق أن الرابط يرجع ملف MP4 حقيقياً (بصمة ftyp وليس صفحة HTML) وبنوع content-type صالح لـ Buffer."""
     if not url or not url.startswith("http"):
         return False
     try:
-        r = requests.head(url, allow_redirects=True, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-        if r.status_code in (200, 206):
+        with requests.get(
+            url,
+            headers={"User-Agent": BROWSER_UA, "Range": "bytes=0-127"},
+            stream=True,
+            allow_redirects=True,
+            timeout=25,
+        ) as r:
+            ctype = (r.headers.get("content-type") or "").lower()
+            clen = r.headers.get("content-length") or "?"
+            if r.status_code not in (200, 206):
+                print(f"   ⚠️ [{provider_name}] Verify HTTP {r.status_code} (ctype={ctype})")
+                return False
+            if "text/html" in ctype or "application/json" in ctype:
+                print(f"   ⚠️ [{provider_name}] Rejected non-video Content-Type: {ctype}")
+                return False
+
+            head_bytes = b""
+            for chunk in r.iter_content(chunk_size=128):
+                if chunk:
+                    head_bytes += chunk
+                    if len(head_bytes) >= 64:
+                        break
+
+            is_real_mp4 = b"ftyp" in head_bytes[:48]
+            if not is_real_mp4:
+                print(f"   ⚠️ [{provider_name}] Rejected: URL did not return MP4 header bytes (ctype={ctype}).")
+                return False
+
+            print(f"   ✅ [{provider_name}] Verified real MP4 stream (ctype={ctype}, len={clen}): {url}")
             return True
-    except Exception:
-        pass
-    try:
-        r = requests.get(url, stream=True, timeout=15, headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=0-1024"})
-        return r.status_code in (200, 206)
-    except Exception:
+    except Exception as exc:
+        print(f"   ⚠️ [{provider_name}] Verify exception: {exc}")
         return False
 
 
-def stage_video_for_buffer(video_path):
-    """
-    يرفع الفيديو مؤقتاً لمدة ساعة واحدة عبر استضافة HTTPS مجانية (بدون حساب أو بطاقة)
-    حتى تتمكن خوادم Buffer من سحب ملف الـ MP4 من مستودع GitHub الخاص، ثم يُحذف الرابط تلقائياً بعد ساعة.
-    """
-    fname = os.path.basename(video_path)
-    size_mb = os.path.getsize(video_path) / (1024 * 1024)
-    print(f"☁️ [Media Staging] Staging '{fname}' ({size_mb:.1f} MB) for Buffer ingestion (auto-expires in 1h)...")
-
-    # 1) Litterbox (Catbox temporary 1-hour direct HTTPS MP4 link)
-    try:
-        with open(video_path, "rb") as vf:
-            r = requests.post(
-                "https://litterbox.catbox.moe/resources/internals/api.php",
-                data={"reqtype": "fileupload", "time": "1h"},
-                files={"fileToUpload": (fname, vf, "video/mp4")},
-                timeout=180,
-            )
-        cand_url = (r.text or "").strip()
-        if r.status_code == 200 and cand_url.startswith("https://") and _verify_staged_url(cand_url):
-            print(f"   ✅ Staged cleanly via Litterbox (1h auto-expiry): {cand_url}")
-            return cand_url
-        print(f"   ⚠️ Litterbox note ({r.status_code}): {cand_url[:160]}")
-    except Exception as exc:
-        print(f"   ⚠️ Litterbox exception: {exc}")
-
-    # 2) tmpfiles.org fallback (60-minute expiry)
-    try:
-        with open(video_path, "rb") as vf:
-            r = requests.post(
-                "https://tmpfiles.org/api/v1/upload",
-                files={"file": (fname, vf, "video/mp4")},
-                timeout=180,
-            )
-        if r.status_code == 200:
-            raw_u = str((r.json().get("data") or {}).get("url") or "").strip()
-            direct_u = raw_u.replace("http://", "https://").replace("tmpfiles.org/", "tmpfiles.org/dl/", 1)
-            if direct_u.startswith("https://") and _verify_staged_url(direct_u):
-                print(f"   ✅ Staged cleanly via tmpfiles.org (1h auto-expiry): {direct_u}")
-                return direct_u
-        print(f"   ⚠️ tmpfiles.org note ({r.status_code}): {r.text[:160]}")
-    except Exception as exc:
-        print(f"   ⚠️ tmpfiles.org exception: {exc}")
-
-    # 3) 0x0.st fallback
-    try:
-        with open(video_path, "rb") as vf:
-            r = requests.post(
-                "https://0x0.st",
-                files={"file": (fname, vf, "video/mp4")},
-                headers={"User-Agent": "whop-factory-publisher/1.0"},
-                timeout=180,
-            )
-        cand_url = (r.text or "").strip()
-        if r.status_code == 200 and cand_url.startswith("https://") and _verify_staged_url(cand_url):
-            print(f"   ✅ Staged cleanly via 0x0.st: {cand_url}")
-            return cand_url
-    except Exception as exc:
-        print(f"   ⚠️ 0x0.st exception: {exc}")
-
-    print("❌ [Media Staging] Failed to obtain temporary HTTPS URL for Buffer.")
+def _stage_via_litterbox(video_path, fname):
+    with open(video_path, "rb") as vf:
+        r = requests.post(
+            "https://litterbox.catbox.moe/resources/internals/api.php",
+            headers={
+                "User-Agent": BROWSER_UA,
+                "Origin": "https://litterbox.catbox.moe",
+                "Referer": "https://litterbox.catbox.moe/",
+                "Accept": "*/*",
+            },
+            data={"reqtype": "fileupload", "time": "1h"},
+            files={"fileToUpload": (fname, vf, "video/mp4")},
+            timeout=180,
+        )
+    cand = (r.text or "").strip()
+    if r.status_code == 200 and cand.startswith("https://"):
+        return cand
+    print(f"   ⚠️ Litterbox note ({r.status_code}): {cand[:160]}")
     return None
 
 
+def _stage_via_uguu(video_path, fname):
+    with open(video_path, "rb") as vf:
+        r = requests.post(
+            "https://uguu.se/upload",
+            headers={"User-Agent": BROWSER_UA, "Accept": "application/json"},
+            files={"files[]": (fname, vf, "video/mp4")},
+            timeout=180,
+        )
+    if r.status_code == 200:
+        try:
+            data = r.json()
+            files_list = data.get("files") or []
+            if files_list and files_list[0].get("url"):
+                return str(files_list[0]["url"]).strip()
+        except Exception:
+            txt = (r.text or "").strip()
+            if txt.startswith("https://"):
+                return txt
+    print(f"   ⚠️ Uguu note ({r.status_code}): {(r.text or '')[:160]}")
+    return None
+
+
+def _stage_via_pomf(video_path, fname):
+    with open(video_path, "rb") as vf:
+        r = requests.post(
+            "https://pomf.lain.la/upload.php",
+            headers={"User-Agent": BROWSER_UA, "Accept": "application/json"},
+            files={"files[]": (fname, vf, "video/mp4")},
+            timeout=180,
+        )
+    if r.status_code == 200:
+        try:
+            data = r.json()
+            files_list = data.get("files") or []
+            if files_list and files_list[0].get("url"):
+                return str(files_list[0]["url"]).strip()
+        except Exception:
+            pass
+    print(f"   ⚠️ Pomf note ({r.status_code}): {(r.text or '')[:160]}")
+    return None
+
+
+def _stage_via_0x0(video_path, fname):
+    with open(video_path, "rb") as vf:
+        r = requests.post(
+            "https://0x0.st",
+            headers={"User-Agent": "curl/8.5.0"},
+            files={"file": (fname, vf, "video/mp4")},
+            timeout=180,
+        )
+    cand = (r.text or "").strip()
+    if r.status_code == 200 and cand.startswith("https://"):
+        return cand
+    print(f"   ⚠️ 0x0.st note ({r.status_code}): {cand[:160]}")
+    return None
+
+
+def _stage_via_pixeldrain(video_path, fname):
+    safe_fn = re.sub(r"[^a-zA-Z0-9._-]", "_", fname)
+    with open(video_path, "rb") as vf:
+        r = requests.put(
+            f"https://pixeldrain.com/api/file/{safe_fn}",
+            headers={"User-Agent": BROWSER_UA, "Content-Type": "video/mp4"},
+            data=vf,
+            timeout=180,
+        )
+    if r.status_code in (200, 201):
+        try:
+            fid = r.json().get("id")
+            if fid:
+                return f"https://pixeldrain.com/api/file/{fid}"
+        except Exception:
+            pass
+    print(f"   ⚠️ Pixeldrain note ({r.status_code}): {(r.text or '')[:160]}")
+    return None
+
+
+STAGING_PROVIDERS = [
+    ("Litterbox", _stage_via_litterbox),
+    ("Uguu", _stage_via_uguu),
+    ("Pomf", _stage_via_pomf),
+    ("0x0.st", _stage_via_0x0),
+    ("Pixeldrain", _stage_via_pixeldrain),
+]
+
+
+def iter_verified_staged_urls(video_path):
+    """يولّد روابط MP4 مباشرة ومفحوصة واحداً تلو الآخر حتى يقبل Buffer قراءة الفيديو بنجاح."""
+    fname = os.path.basename(video_path)
+    size_mb = os.path.getsize(video_path) / (1024 * 1024)
+    print(f"☁️ [Media Staging] Preparing direct MP4 URL for '{fname}' ({size_mb:.1f} MB)...")
+
+    for prov_name, fn in STAGING_PROVIDERS:
+        try:
+            cand_url = fn(video_path, fname)
+            if cand_url and _verify_mp4_url(cand_url, prov_name):
+                yield prov_name, cand_url
+        except Exception as exc:
+            print(f"   ⚠️ {prov_name} exception: {exc}")
+
+
 # ==============================================================================
-# BUFFER GRAPHQL API CLIENT (Schema-Adaptive Drafts Engine — Single API Key)
+# BUFFER GRAPHQL API CLIENT (Schema-Adaptive + Auto-Fallback Drafts Engine)
 # ==============================================================================
 
 
@@ -407,7 +483,7 @@ class BufferGraphQLClient:
         last_err = ""
         for idx, ep in enumerate([self.active_endpoint] + [e for e in self.endpoints if e != self.active_endpoint]):
             try:
-                r = requests.post(ep, headers=headers, json=payload, timeout=60)
+                r = requests.post(ep, headers=headers, json=payload, timeout=90)
                 if r.status_code == 404 and idx == 0:
                     continue
                 data = r.json() if r.text.strip().startswith("{") else {"raw_text": r.text[:400]}
@@ -473,7 +549,6 @@ class BufferGraphQLClient:
         return False
 
     def discover_channels(self):
-        """يكتشف تلقائياً قناتي YouTube وTikTok المربوطتين بحساب Buffer عبر المفتاح الواحد."""
         q_orgs = """
         query GetAccountOrgs {
           account {
@@ -488,7 +563,6 @@ class BufferGraphQLClient:
         orgs = ((res_orgs.get("data") or {}).get("account") or {}).get("organizations") or []
 
         if not orgs:
-            # محاولة بديلة في حال كانت القنوات متداخلة مباشرة
             q_alt = """
             query GetDirectChannels {
               account {
@@ -535,7 +609,6 @@ class BufferGraphQLClient:
             r_ch = self.execute(q_ch, {"orgId": org_id})
             ch_list = (r_ch.get("data") or {}).get("channels") or []
             if not ch_list and r_ch.get("errors"):
-                # محاولة بنوع ID/String العام إن تغيّر اسم الـ scalar
                 q_ch_str = f"""
                 query {{
                   channels(input: {{ organizationId: "{org_id}" }}) {{
@@ -579,9 +652,7 @@ class BufferGraphQLClient:
                 vfields = {f["name"] for f in t_vid["inputFields"]}
                 if "url" not in vfields and "sourceUrl" in vfields:
                     vid_obj = {"sourceUrl": video_url}
-                if title and "metadata" in vfields:
-                    pass
-                elif title and "title" in vfields:
+                if title and "title" in vfields:
                     vid_obj["title"] = title
             return {"videos": [vid_obj] if self._is_list_type(afields["videos"]["type"]) else vid_obj}
 
@@ -590,7 +661,7 @@ class BufferGraphQLClient:
 
         return {"videos": [{"url": video_url}]}
 
-    def _build_metadata_payload(self, meta_type_name, service, meta, safe_yt_title):
+    def _build_metadata_payload(self, meta_type_name, service, meta, safe_yt_title, first_comment="", minimal=False):
         t_meta = self.introspect_type(meta_type_name)
         if not t_meta or not t_meta.get("inputFields"):
             if service == "youtube":
@@ -598,11 +669,7 @@ class BufferGraphQLClient:
             return None
 
         mfields = {f["name"]: f for f in t_meta["inputFields"]}
-        svc_key = None
-        for k in mfields:
-            if k.lower() == service.lower():
-                svc_key = k
-                break
+        svc_key = next((k for k in mfields if k.lower() == service.lower()), None)
         if not svc_key:
             return None
 
@@ -617,73 +684,46 @@ class BufferGraphQLClient:
         if service == "youtube":
             if "title" in sfields:
                 sub_obj["title"] = safe_yt_title
-            if "categoryId" in sfields:
-                sub_obj["categoryId"] = "20" if meta.get("active_mode") == "gaming_visual" else "22"
-            if "type" in sfields:
-                enum_t = self._unwrap_type_name(sfields["type"]["type"])
-                chosen = self._pick_enum(enum_t, ["short", "shorts", "video"])
-                if chosen:
-                    sub_obj["type"] = chosen
-            if "privacy" in sfields:
-                enum_p = self._unwrap_type_name(sfields["privacy"]["type"])
-                chosen_p = self._pick_enum(enum_p, ["public", "unlisted", "private"])
-                if chosen_p:
-                    sub_obj["privacy"] = chosen_p
-            if "notifySubscribers" in sfields:
-                sub_obj["notifySubscribers"] = True
-            if "madeForKids" in sfields:
-                sub_obj["madeForKids"] = False
+            if not minimal:
+                if "categoryId" in sfields:
+                    sub_obj["categoryId"] = "20" if meta.get("active_mode") == "gaming_visual" else "22"
+                if "type" in sfields:
+                    enum_t = self._unwrap_type_name(sfields["type"]["type"])
+                    chosen = self._pick_enum(enum_t, ["short", "shorts", "video"])
+                    if chosen:
+                        sub_obj["type"] = chosen
+                if "privacy" in sfields:
+                    enum_p = self._unwrap_type_name(sfields["privacy"]["type"])
+                    chosen_p = self._pick_enum(enum_p, ["public", "unlisted", "private"])
+                    if chosen_p:
+                        sub_obj["privacy"] = chosen_p
+                if "notifySubscribers" in sfields:
+                    sub_obj["notifySubscribers"] = True
+                if "madeForKids" in sfields:
+                    sub_obj["madeForKids"] = False
+                if first_comment and "firstComment" in sfields:
+                    sub_obj["firstComment"] = first_comment
 
         elif service == "tiktok":
+            if not minimal:
+                if "title" in sfields:
+                    sub_obj["title"] = trim_at_word_boundary(safe_yt_title, 90)
+                if "allowComments" in sfields:
+                    sub_obj["allowComments"] = True
+                if "allowDuet" in sfields:
+                    sub_obj["allowDuet"] = True
+                if "allowStitch" in sfields:
+                    sub_obj["allowStitch"] = True
+                if first_comment and "firstComment" in sfields:
+                    sub_obj["firstComment"] = first_comment
+
+        elif service == "pinterest":
             if "title" in sfields:
-                sub_obj["title"] = trim_at_word_boundary(safe_yt_title, 90)
-            if "allowComments" in sfields:
-                sub_obj["allowComments"] = True
-            if "allowDuet" in sfields:
-                sub_obj["allowDuet"] = True
-            if "allowStitch" in sfields:
-                sub_obj["allowStitch"] = True
+                sub_obj["title"] = trim_at_word_boundary(safe_yt_title, 95)
 
         return {svc_key: sub_obj} if sub_obj else None
 
-    def create_video_draft(self, channel_id, service, video_url, post_text, meta):
-        """ينشئ مسودة فيديو جاهزة (Draft) داخل Buffer بالاعتماد على بنية الـ GraphQL الفعلية."""
-        safe_yt_title = sanitize_yt_text(meta.get("youtube_title") or meta.get("campaign_name") or "Short Clip #shorts", YOUTUBE_TITLE_LIMIT)
-        t_input = self.introspect_type("CreatePostInput")
-        in_fields = {f["name"]: f for f in (t_input.get("inputFields") or [])} if t_input else {}
-
-        post_input = {
-            "channelId": channel_id,
-            "text": post_text,
-        }
-
-        if not in_fields or "saveToDraft" in in_fields:
-            post_input["saveToDraft"] = True
-        elif "isDraft" in in_fields:
-            post_input["isDraft"] = True
-        elif "draft" in in_fields:
-            post_input["draft"] = True
-
-        if not in_fields or "schedulingType" in in_fields:
-            sched_type_name = self._unwrap_type_name(in_fields["schedulingType"]["type"]) if "schedulingType" in in_fields else ""
-            post_input["schedulingType"] = self._pick_enum(sched_type_name, ["automatic"]) or "automatic"
-
-        if "mode" in in_fields:
-            mode_type_name = self._unwrap_type_name(in_fields["mode"]["type"])
-            chosen_mode = self._pick_enum(mode_type_name, ["addToQueue", "customScheduled", "shareNow"])
-            if chosen_mode:
-                post_input["mode"] = chosen_mode
-
-        if not in_fields or "assets" in in_fields:
-            assets_type_name = self._unwrap_type_name(in_fields["assets"]["type"]) if "assets" in in_fields else ""
-            post_input["assets"] = self._build_video_assets_payload(assets_type_name, video_url, title=safe_yt_title)
-
-        if "metadata" in in_fields:
-            meta_type_name = self._unwrap_type_name(in_fields["metadata"]["type"])
-            meta_payload = self._build_metadata_payload(meta_type_name, service, meta, safe_yt_title)
-            if meta_payload:
-                post_input["metadata"] = meta_payload
-
+    def _submit_create_post(self, post_input):
         mutation = """
         mutation CreateDraftPost($input: CreatePostInput!) {
           createPost(input: $input) {
@@ -701,8 +741,6 @@ class BufferGraphQLClient:
         }
         """
         res = self.execute(mutation, {"input": post_input})
-
-        # في حال رفض نوع الـ union في الاستجابة، نحاول استعلاماً أبسط
         if res.get("errors") and "PostActionSuccess" in str(res["errors"]):
             mutation_simple = """
             mutation CreateDraftPost($input: CreatePostInput!) {
@@ -712,28 +750,79 @@ class BufferGraphQLClient:
             }
             """
             res = self.execute(mutation_simple, {"input": post_input})
+        return res
+
+    @staticmethod
+    def _is_url_read_error(err_msg):
+        low = str(err_msg or "").lower()
+        return any(k in low for k in ("could not be read from its url", "unable to download", "failed to fetch", "invalid media url"))
+
+    def create_video_draft(self, channel_id, service, video_url, post_text, meta, first_comment=""):
+        """يرجع (result_dict, error_message) لتمكين التبديل التلقائي إلى مستضيف آخر عند تعذّر قراءة الرابط."""
+        safe_yt_title = sanitize_yt_text(meta.get("youtube_title") or meta.get("campaign_name") or "Short Clip #shorts", YOUTUBE_TITLE_LIMIT)
+        t_input = self.introspect_type("CreatePostInput")
+        in_fields = {f["name"]: f for f in (t_input.get("inputFields") or [])} if t_input else {}
+
+        def _build_input(minimal_mode=False):
+            p_in = {"channelId": channel_id, "text": post_text}
+            if not in_fields or "saveToDraft" in in_fields:
+                p_in["saveToDraft"] = True
+            elif "isDraft" in in_fields:
+                p_in["isDraft"] = True
+            elif "draft" in in_fields:
+                p_in["draft"] = True
+
+            if not in_fields or "schedulingType" in in_fields:
+                sched_type_name = self._unwrap_type_name(in_fields["schedulingType"]["type"]) if "schedulingType" in in_fields else ""
+                p_in["schedulingType"] = self._pick_enum(sched_type_name, ["automatic"]) or "automatic"
+
+            if "mode" in in_fields:
+                mode_type_name = self._unwrap_type_name(in_fields["mode"]["type"])
+                chosen_mode = self._pick_enum(mode_type_name, ["addToQueue", "customScheduled", "shareNow"])
+                if chosen_mode:
+                    p_in["mode"] = chosen_mode
+
+            if not in_fields or "assets" in in_fields:
+                assets_type_name = self._unwrap_type_name(in_fields["assets"]["type"]) if "assets" in in_fields else ""
+                p_in["assets"] = self._build_video_assets_payload(assets_type_name, video_url, title=safe_yt_title)
+
+            if "metadata" in in_fields:
+                meta_type_name = self._unwrap_type_name(in_fields["metadata"]["type"])
+                meta_payload = self._build_metadata_payload(
+                    meta_type_name, service, meta, safe_yt_title,
+                    first_comment="" if minimal_mode else first_comment,
+                    minimal=minimal_mode,
+                )
+                if meta_payload:
+                    p_in["metadata"] = meta_payload
+
+            return p_in
+
+        res = self._submit_create_post(_build_input(minimal_mode=False))
+        cp = (res.get("data") or {}).get("createPost") or {}
+        err_msg = str(cp.get("message") or res.get("errors") or "")
+        failed_first = bool(res.get("errors")) or (bool(cp.get("message")) and not cp.get("post"))
+
+        # لا نعيد نفس الرابط بحمولة مبسطة إذا كان الخطأ من قراءة رابط الفيديو نفسه
+        if failed_first and not self._is_url_read_error(err_msg):
+            print(f"   🔁 [Buffer {service.upper()}] Retrying with minimal safe draft metadata...")
+            res = self._submit_create_post(_build_input(minimal_mode=True))
+            cp = (res.get("data") or {}).get("createPost") or {}
+            err_msg = str(cp.get("message") or res.get("errors") or "")
 
         if res.get("errors"):
             print(f"❌ [Buffer {service.upper()} Draft] GraphQL Error: {res['errors']}")
-            if in_fields:
-                print(f"   ℹ️ [Schema Diagnostic] CreatePostInput fields: {sorted(in_fields.keys())}")
-            return None
+            return None, err_msg
 
-        cp = (res.get("data") or {}).get("createPost") or {}
         if cp.get("message") and not cp.get("post"):
             print(f"❌ [Buffer {service.upper()} Draft] Rejected: {cp['message']}")
-            return None
+            return None, str(cp["message"])
 
         post_obj = cp.get("post") or {}
         post_id = post_obj.get("id") or cp.get("__typename") or "created"
         status = post_obj.get("status") or "draft"
         print(f"✅ [Buffer {service.upper()} Draft Ready] PostID={post_id} | Status={status}")
-        return {"post_id": post_id, "channel_id": channel_id, "status": status}
-
-
-# ==============================================================================
-# QUEUE CLEANUP & ACTIONABLE PROMO REPORT
-# ==============================================================================
+        return {"post_id": post_id, "channel_id": channel_id, "status": status}, ""
 
 
 def cleanup_queue_entry(meta_fp, meta):
@@ -753,87 +842,32 @@ def cleanup_queue_entry(meta_fp, meta):
             pass
 
 
-def write_promo_action_sheet(uploaded_records):
-    if not uploaded_records:
-        return
-
-    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    lines = [
-        f"# Ready in Buffer Drafts — Legal Promotion & Action Sheet ({now_str})",
-        "",
-        "Open the **Buffer** app on your phone -> tap **Drafts** -> tap **Publish Now** whenever you are ready -> paste the links in **Content Rewards**.",
-        "",
-    ]
-
-    for idx, rec in enumerate(uploaded_records, start=1):
-        promo = rec.get("promo_plan") or {}
-        plats = []
-        if rec.get("buffer_youtube"):
-            plats.append("YouTube Shorts (`Apex Minds Daily`)")
-        if rec.get("buffer_tiktok"):
-            plats.append("TikTok (`apex.minds.daily`)")
-
-        lines.extend(
-            [
-                f"## {idx}. {rec.get('campaign_name', 'Campaign')} ({rec.get('payout_rate', '')})",
-                f"- **Uploaded to Buffer Drafts:** {', '.join(plats)}",
-                f"- **YouTube Title (SEO):** `{rec.get('youtube_title', '')}`",
-                f"- **TikTok Caption (Auto-Fitted):** `{rec.get('tiktok_caption', '')}`",
-                f"- **Audience Alert:** {'⚠️ T1 REQUIRED (Prioritize YouTube Shorts)' if promo.get('t1_required') else '🌍 Worldwide / Open'}",
-                f"- **External Promo Compliance:** `{promo.get('external_promo_status', '')}`",
-                "",
-                "### Step 1 — Copy & Pin This First Comment Right After Publishing (Zero Niche Knowledge Needed)",
-                "```text",
-                promo.get("pinned_comment", "Rate this moment from 1 to 10 👇"),
-                "```",
-                "",
-                "### Step 2 — 3-Second Engagement Boost (Safe on 100% of Campaigns)",
-                "- Like & **Pin** the comment above immediately after publishing.",
-                "- Tap the **Creator Heart ❤️** on the first 2–3 real viewer comments (no typing required).",
-                f"- **YouTube Related Video Loop:** In YouTube Studio app -> link this Short to `{promo.get('related_video_suggestion', '')}`.",
-                f"- **Optional Neutral Replies (if you want):** {' | '.join(f'`{r}`' for r in promo.get('neutral_quick_replies', []))}",
-                "",
-            ]
-        )
-
-        if promo.get("external_promo_allowed") and promo.get("x_pinterest_seed_copy"):
-            lines.extend(
-                [
-                    "### Step 3 — Optional Free Organic Cross-Seeding (Allowed by This Campaign)",
-                    "Share your published Short link on **X / Pinterest / niche community** using this clean template:",
-                    "```text",
-                    promo["x_pinterest_seed_copy"],
-                    "```",
-                    "",
-                ]
-            )
-        else:
-            lines.extend(
-                [
-                    "### Step 3 — External Seeding Guard",
-                    "- ⛔ **Skip external links for this campaign** (campaign restricts views to in-platform organic feed).",
-                    "",
-                ]
-            )
-
-        lines.append("---")
-        lines.append("")
-
-    content = "\n".join(lines).strip() + "\n"
-    with open(PROMO_GUIDE_MD, "w", encoding="utf-8") as f:
-        f.write(content)
-
+def write_github_run_summary(uploaded_records):
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
-    if step_summary:
-        try:
-            with open(step_summary, "a", encoding="utf-8") as sf:
-                sf.write(content)
-        except Exception:
-            pass
+    if not step_summary or not uploaded_records:
+        return
+    lines = ["## ✅ Stage 4: Sent to Buffer Drafts (Hands-Free Auto-Promo Enabled)", ""]
+    for idx, rec in enumerate(uploaded_records, start=1):
+        sent_to = []
+        if rec.get("buffer_youtube"):
+            sent_to.append("YouTube")
+        if rec.get("buffer_tiktok"):
+            sent_to.append("TikTok")
+        for extra_svc in (rec.get("buffer_discovery_promo") or {}).keys():
+            sent_to.append(f"{extra_svc.title()} (Auto-Promo)")
+        lines.append(
+            f"{idx}. **{rec.get('campaign_name', '')}** — Drafts ready on: `{', '.join(sent_to)}` | "
+            f"Auto-Engagement Hook injected into caption/description."
+        )
+    try:
+        with open(step_summary, "a", encoding="utf-8") as sf:
+            sf.write("\n".join(lines) + "\n")
+    except Exception:
+        pass
 
 
 def main():
-    print("🚀 [Stage 4] Buffer Drafts Auto-Publisher + Legal Promo Engine...")
+    print("🚀 [Stage 4] Buffer Drafts Auto-Publisher (100% Hands-Free Auto-Promo)...")
     if os.environ.get("PAUSE_PIPELINE", "false").lower() == "true":
         print("⏸️ [Paused] PAUSE_PIPELINE is enabled. Exiting cleanly.")
         sys.exit(0)
@@ -856,6 +890,8 @@ def main():
 
     yt_channel = None
     tt_channel = None
+    discovery_channels = []
+
     for ch in channels:
         svc = str(ch.get("service") or "").lower()
         ch_name = ch.get("displayName") or ch.get("name") or ch.get("id")
@@ -864,6 +900,8 @@ def main():
             yt_channel = ch
         elif svc == "tiktok" and tt_channel is None:
             tt_channel = ch
+        elif svc in DISCOVERY_PROMO_SERVICES:
+            discovery_channels.append(ch)
 
     if not yt_channel and not tt_channel:
         print("❌ [Buffer] Neither YouTube nor TikTok channel found in Buffer account.")
@@ -896,7 +934,8 @@ def main():
         promo_fn = meta.get("promo_kit_file", "")
         promo_text = read_text_file_safe(os.path.join(OUTPUT_DIR, promo_fn)) if promo_fn else ""
         promo_details = extract_promo_kit_details(promo_text)
-        promo_plan = build_legal_promotion_plan(meta, promo_details, history)
+        compliance = analyze_campaign_promo_compliance(meta, promo_details)
+        eng_prompt = compliance["engagement_prompt"]
 
         targets = [p.lower() for p in (meta.get("target_platforms") or ["youtube", "tiktok"])]
         want_yt = bool(yt_channel) and ("youtube" in targets or not targets)
@@ -906,40 +945,82 @@ def main():
             print(f"⏭️ Skipping '{video_fn}': allowed platforms {targets} do not match connected Buffer channels.")
             continue
 
-        print(f"\n📤 Sending to Buffer Drafts: {video_fn} | Campaign: {meta.get('campaign_name')} | Targets: YT={want_yt}, TT={want_tt}")
-        staged_url = stage_video_for_buffer(video_path)
-        if not staged_url:
-            print(f"⚠️ Keeping '{video_fn}' safely in Ready_To_Publish/ for next retry.")
-            continue
+        print(
+            f"\n📤 Sending to Buffer Drafts: {video_fn} | Campaign: {meta.get('campaign_name')} | "
+            f"YT={want_yt} | TT={want_tt} | AutoExternalPromo={compliance['external_promo_allowed']}"
+        )
 
         safe_yt_title = sanitize_yt_text(meta.get("youtube_title") or meta.get("campaign_name") or "Short Clip #shorts", YOUTUBE_TITLE_LIMIT)
-        safe_yt_desc = sanitize_yt_text(meta.get("youtube_description") or safe_yt_title, YOUTUBE_DESC_LIMIT)
+        safe_yt_desc = build_auto_promoted_youtube_description(
+            meta.get("youtube_description") or safe_yt_title,
+            engagement_prompt=eng_prompt,
+            required_hashtags=meta.get("required_hashtags", []),
+        )
         safe_tt_cap = build_safe_tiktok_caption(
             meta.get("tiktok_caption") or safe_yt_title,
             required_hashtags=meta.get("required_hashtags", []),
+            engagement_prompt=eng_prompt,
             max_len=TIKTOK_SAFE_CAPTION_LIMIT,
         )
 
         yt_res = None
         tt_res = None
+        discovery_results = {}
+        working_url = ""
 
-        if want_yt:
-            yt_res = client.create_video_draft(
-                channel_id=yt_channel["id"],
-                service="youtube",
-                video_url=staged_url,
-                post_text=safe_yt_desc,
-                meta=meta,
-            )
+        # يجرب المستضيفين بالترتيب: إذا رفض Buffer قراءة رابط مستضيف، ينتقل تلقائياً للمستضيف التالي
+        for prov_name, staged_url in iter_verified_staged_urls(video_path):
+            url_rejected_by_buffer = False
 
-        if want_tt:
-            tt_res = client.create_video_draft(
-                channel_id=tt_channel["id"],
-                service="tiktok",
-                video_url=staged_url,
-                post_text=safe_tt_cap,
-                meta=meta,
-            )
+            if want_yt and not yt_res:
+                yt_res, yt_err = client.create_video_draft(
+                    channel_id=yt_channel["id"],
+                    service="youtube",
+                    video_url=staged_url,
+                    post_text=safe_yt_desc,
+                    meta=meta,
+                    first_comment=eng_prompt,
+                )
+                if not yt_res and client._is_url_read_error(yt_err):
+                    print(f"   🔁 Buffer could not read '{prov_name}' URL -> trying next staging host...")
+                    url_rejected_by_buffer = True
+
+            if url_rejected_by_buffer:
+                continue
+
+            if want_tt and not tt_res:
+                tt_res, tt_err = client.create_video_draft(
+                    channel_id=tt_channel["id"],
+                    service="tiktok",
+                    video_url=staged_url,
+                    post_text=safe_tt_cap,
+                    meta=meta,
+                    first_comment=eng_prompt,
+                )
+                if not tt_res and not yt_res and client._is_url_read_error(tt_err):
+                    print(f"   🔁 Buffer could not read '{prov_name}' URL -> trying next staging host...")
+                    continue
+
+            if yt_res or tt_res:
+                working_url = staged_url
+                break
+
+        if (yt_res or tt_res) and working_url and discovery_channels and compliance["external_promo_allowed"]:
+            disc_cap = build_discovery_channel_caption(meta, eng_prompt)
+            for d_ch in discovery_channels[:1]:
+                d_svc = str(d_ch.get("service") or "").lower()
+                print(f"📣 [Auto Discovery Promo] Campaign allows external seeding -> sending draft to '{d_svc}'.")
+                d_res, _ = client.create_video_draft(
+                    channel_id=d_ch["id"],
+                    service=d_svc,
+                    video_url=working_url,
+                    post_text=disc_cap,
+                    meta=meta,
+                )
+                if d_res:
+                    discovery_results[d_svc] = d_res
+        elif discovery_channels and not compliance["external_promo_allowed"]:
+            print("🛡️ [Promo Compliance Guard] Campaign restricts external traffic -> skipped 3rd discovery channel automatically.")
 
         if yt_res or tt_res:
             record = {
@@ -955,25 +1036,25 @@ def main():
                 "allowed_platforms": targets,
                 "buffer_youtube": yt_res,
                 "buffer_tiktok": tt_res,
+                "buffer_discovery_promo": discovery_results,
                 "youtube_title": safe_yt_title,
                 "tiktok_caption": safe_tt_cap,
-                "pinned_comment_bait": promo_plan["pinned_comment"],
+                "auto_engagement_prompt": eng_prompt,
+                "external_promo_allowed": compliance["external_promo_allowed"],
                 "transcript_summary": promo_details.get("transcript", "")[:500],
                 "owner_rules": promo_details.get("owner_rules", ""),
-                "promo_plan": promo_plan,
             }
             history.append(record)
             save_history(history)
             newly_uploaded.append(record)
             cleanup_queue_entry(meta_fp, meta)
-            print(f"🧹 Cleaned '{video_fn}' from Ready_To_Publish/ (now safely stored in Buffer Drafts).")
+            print(f"🧹 Cleaned '{video_fn}' from Ready_To_Publish/ (now safely waiting in Buffer Drafts).")
         else:
             print(f"⚠️ Buffer draft creation failed for '{video_fn}' — keeping files safely in Ready_To_Publish/ for retry.")
 
     if newly_uploaded:
-        write_promo_action_sheet(newly_uploaded)
+        write_github_run_summary(newly_uploaded)
         print(f"\n✅ STAGE 4 COMPLETE: {len(newly_uploaded)} video(s) sent to Buffer Drafts & removed from Ready_To_Publish/.")
-        print(f"📋 Action & Legal Promo Sheet updated: {PROMO_GUIDE_MD}")
     else:
         print("\n⚠️ STAGE 4 FINISHED: No new videos were uploaded to Buffer Drafts.")
         sys.exit(1)

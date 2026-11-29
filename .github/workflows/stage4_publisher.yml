@@ -1,4 +1,4 @@
-name: Stage 4 - Auto Publisher (Pause Mode)
+name: Stage 4 - Auto Publisher (Buffer Drafts)
 
 on:
   workflow_run:
@@ -9,6 +9,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: stage4-buffer-publisher
+  cancel-in-progress: false
 
 jobs:
   publish_queued_videos:
@@ -24,9 +28,7 @@ jobs:
         id: check
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE || 'false' }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
-          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
         run: |
           if [ "$PAUSE_PIPELINE" = "true" ]; then
             echo "⏸️ Pipeline paused via PAUSE_PIPELINE variable."
@@ -38,8 +40,8 @@ jobs:
             echo "should_run=false" >> $GITHUB_OUTPUT
             exit 0
           fi
-          if [ -z "$YT_REFRESH_TOKEN" ] && [ -z "$TIKTOK_ACCESS_TOKEN" ] && [ -z "$TIKTOK_REFRESH_TOKEN" ]; then
-            echo "⏸️ No YouTube/TikTok secrets connected yet. Videos remain safely in Ready_To_Publish/."
+          if [ -z "$BUFFER_API_KEY" ]; then
+            echo "⏸️ BUFFER_API_KEY secret is missing. Videos remain safely in Ready_To_Publish/."
             echo "should_run=false" >> $GITHUB_OUTPUT
             exit 0
           fi
@@ -55,18 +57,12 @@ jobs:
         if: steps.check.outputs.should_run == 'true'
         run: pip install --quiet requests
 
-      - name: Run Stage 4 Publisher
+      - name: Run Stage 4 Buffer Publisher
         if: steps.check.outputs.should_run == 'true'
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE || 'false' }}
-          YT_PRIVACY_STATUS: ${{ vars.YT_PRIVACY_STATUS || 'private' }}
-          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
-          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
-          YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
-          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
-          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
-          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
-          TIKTOK_ACCESS_TOKEN: ${{ secrets.TIKTOK_ACCESS_TOKEN }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          MAX_DRAFTS_PER_RUN: '2'
         run: python publisher.py
 
       - name: Commit Queue Cleanup & Publish History
@@ -76,6 +72,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Ready_To_Publish Published_History || true
           if ! git diff --cached --quiet; then
-            git commit -m "Stage 4: Uploaded queued video(s) & updated history [skip ci]"
+            git commit -m "Stage 4: Sent video(s) to Buffer Drafts & cleaned queue [skip ci]"
+            git pull --rebase --autostash origin main || true
             git push
           fi

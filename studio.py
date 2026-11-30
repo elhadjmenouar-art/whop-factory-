@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import gc
 import glob
 import html
 import json
@@ -1502,18 +1503,18 @@ def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws
     out_hooked = os.path.join(WORK_DIR, "teaser_hooked.mp4")
     fade_out_t = max(0.05, td - 0.10)
     fc = (
-        f"[0:v]trim=start={ts:.3f}:end={te:.3f},setpts=PTS-STARTPTS,"
-        f"fade=t=out:st={fade_out_t:.3f}:d=0.10:color=white[tv];"
-        f"[0:a]atrim=start={ts:.3f}:end={te:.3f},asetpts=PTS-STARTPTS,"
-        f"afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out_t:.3f}:d=0.10[ta];"
-        f"[0:v]setpts=PTS-STARTPTS,fade=t=in:st=0:d=0.10:color=white[mv];"
-        f"[0:a]asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05[ma];"
+        f"[0:v]setpts=PTS-STARTPTS,fade=t=out:st={fade_out_t:.3f}:d=0.10:color=white[tv];"
+        f"[0:a]asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.04,afade=t=out:st={fade_out_t:.3f}:d=0.10[ta];"
+        f"[1:v]setpts=PTS-STARTPTS,fade=t=in:st=0:d=0.10:color=white[mv];"
+        f"[1:a]asetpts=PTS-STARTPTS,afade=t=in:st=0:d=0.05[ma];"
         f"[tv][ta][mv][ma]concat=n=2:v=1:a=1[vout][aout]"
     )
 
     res = run_cmd(
         [
-            "ffmpeg", "-y", "-i", clip_path,
+            "ffmpeg", "-y",
+            "-ss", f"{ts:.3f}", "-t", f"{td:.3f}", "-i", clip_path,
+            "-i", clip_path,
             "-filter_complex", fc,
             "-map", "[vout]", "-map", "[aout]",
             "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p",
@@ -3457,6 +3458,9 @@ def main():
         pool_videos, manifest, whisper_model, min_dur=min_d, max_dur=eval_max_d,
         effective_mode=effective_mode, blueprint=blueprint,
     )
+    del whisper_model
+    gc.collect()
+
     if not ranked_candidates:
         print("❌ No usable clip found after evaluating pool.")
         sys.exit(1)

@@ -19,6 +19,7 @@ jobs:
     env:
       PYTHONUNBUFFERED: "1"
       DEBIAN_FRONTEND: "noninteractive"
+      OLLAMA_KEEP_ALIVE: "90s"
 
     steps:
       - name: Checkout Repository
@@ -40,7 +41,7 @@ jobs:
             echo "📦 Downloading 'harvested-pool' artifact from Stage 2 run #$RUN_ID..."
             if gh run download "$RUN_ID" -n harvested-pool -D /tmp/artifact_pool 2>/dev/null; then
               if [ -f /tmp/artifact_pool/manifest.json ]; then
-                rm -f Harvested_Pool/*.mp4 Harvested_Pool/manifest.json
+                rm -f Harvested_Pool/*.mp4 Harvested_Pool/*.mov Harvested_Pool/*.webm Harvested_Pool/*.png Harvested_Pool/*.jpg Harvested_Pool/*.jpeg Harvested_Pool/*.webp Harvested_Pool/*.gif Harvested_Pool/*.mp3 Harvested_Pool/*.wav Harvested_Pool/*.m4a Harvested_Pool/manifest.json
                 cp -r /tmp/artifact_pool/. Harvested_Pool/
                 echo "HAS_POOL=true" >> "$GITHUB_ENV"
                 ls -lh Harvested_Pool/

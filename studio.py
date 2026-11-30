@@ -388,15 +388,13 @@ def compute_safe_banner_geometry(tw, th, layout_mode):
         max_w, max_h = 660, 155
 
     scale_f = min(max_w / float(max(1, tw)), max_h / float(max(1, th)))
-    sw = max(2, int(round(tw * scale_f)) // 2 * 2)
-    sh = max(2, int(round(th * scale_f)) // 2 * 2)
+    sw = max(2, round(tw * scale_f) // 2 * 2)
+    sh = max(2, round(th * scale_f) // 2 * 2)
     ox = max(20, (1080 - sw) // 2)
 
     if layout_mode in ("contain_blur_bg", "hybrid_ui_fit"):
-        # فوق إطار الفيديو الأفقي مباشرة داخل المنطقة الضبابية العلوية (فوق 656px وأسفل عنوان المقدمة)
         oy = max(270, 622 - sh)
     elif layout_mode == "split_screen":
-        # متمركز على الخط الفاصل بين الكاميرا واللعبة (y=680) بعيداً عن الوجه والترجمة
         oy = max(120, 680 - (sh // 2))
     elif layout_mode == "split_clean_bg":
         oy = 128
@@ -542,7 +540,7 @@ def _measure_zone_metrics(gray_roi):
         return 0.0, 0.0, 0.0
     rh, rw = gray_roi.shape[:2]
     target_w = 270
-    target_h = max(40, int(round(rh * (target_w / float(max(1, rw))))))
+    target_h = max(40, round(rh * (target_w / float(max(1, rw)))))
     small = cv2.resize(gray_roi, (target_w, target_h))
     sharp = float(cv2.Laplacian(small, cv2.CV_64F).var())
     std_v = float(np.std(small))
@@ -840,8 +838,8 @@ def merge_words_cleanly(raw_words, lang_code="en"):
 def transcribe_audio_with_opening_guard(whisper_model, audio_np, lang_code, init_prompt):
     def _run(use_vad):
         kwargs = {
-            "beam_size": 3,
-            "best_of": 3,
+            "beam_size": 1,
+            "best_of": 1,
             "word_timestamps": True,
             "vad_filter": use_vad,
             "condition_on_previous_text": False,
@@ -989,7 +987,7 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
         checked += 1
 
         rw = 540
-        rh = max(300, int(round(h * (rw / float(w)))))
+        rh = max(300, round(h * (rw / float(w))))
         resized = cv2.resize(frame, (rw, rh))
 
         if is_portrait:
@@ -1583,7 +1581,7 @@ def find_excitement_window(video_path, target_len=45.0):
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
     prev_g = None
-    step = max(1, int(round(fps)))
+    step = max(1, round(fps))
     for f_idx in range(0, total_f, step):
         cap.set(cv2.CAP_PROP_POS_FRAMES, f_idx)
         ret, frame = cap.read()
@@ -1833,7 +1831,7 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x, prot
             )
             if has_real_single_speaker and xs:
                 cx = float(np.median(xs))
-                cx_px = int(round(max(0, min(scaled_w - 1080, (scaled_w * cx) - 540))))
+                cx_px = round(max(0, min(scaled_w - 1080, (scaled_w * cx) - 540)))
                 cx_px -= cx_px % 2
                 shot_plans.append([s_st, s_en, "face_crop", cx_px])
             else:
@@ -1853,7 +1851,7 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x, prot
         prev_s, cur_s, next_s = shot_plans[i - 1], shot_plans[i], shot_plans[i + 1]
         if (cur_s[1] - cur_s[0]) < 1.35 and prev_s[2] == "face_crop" and next_s[2] == "face_crop" and cur_s[2] == "face_crop":
             if abs(prev_s[3] - next_s[3]) < 120:
-                cur_s[3] = int(round(0.5 * (prev_s[3] + next_s[3])))
+                cur_s[3] = round(0.5 * (prev_s[3] + next_s[3]))
                 cur_s[3] -= cur_s[3] % 2
 
     merged = [shot_plans[0]]
@@ -1864,7 +1862,7 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x, prot
         elif seg[2] == prev[2] == "face_crop" and abs(seg[3] - prev[3]) < 100:
             d1 = prev[1] - prev[0]
             d2 = seg[1] - seg[0]
-            avg_x = int(round((prev[3] * d1 + seg[3] * d2) / max(0.1, d1 + d2)))
+            avg_x = round((prev[3] * d1 + seg[3] * d2) / max(0.1, d1 + d2))
             avg_x = max(0, min(scaled_w - 1080, avg_x - (avg_x % 2)))
             prev[1] = seg[1]
             prev[3] = avg_x
@@ -2014,19 +2012,19 @@ def build_vertical_track_with_scanner(
             edge_bound_w = fx_px * 1.90 if face_info["cx"] <= 0.35 else (src_w - fx_px) * 1.90
             cam_w_raw = min(fw_px * 2.65, edge_bound_w)
             cam_w_raw = max(min(src_w * 0.22, edge_bound_w), min(src_w * 0.34, cam_w_raw))
-            cam_w = int(round(max(128, min(src_w, cam_w_raw))))
+            cam_w = round(max(128, min(src_w, cam_w_raw)))
             cam_w = max(128, cam_w - (cam_w % 2))
 
-            cam_h = int(round(cam_w * float(top_slot_h) / 1080.0))
+            cam_h = round(cam_w * float(top_slot_h) / 1080.0)
             if cam_h > src_h:
                 cam_h = src_h - (src_h % 2)
-                cam_w = int(round(cam_h * 1080.0 / float(top_slot_h)))
+                cam_w = round(cam_h * 1080.0 / float(top_slot_h))
                 cam_w = max(128, min(src_w, cam_w - (cam_w % 2)))
             cam_h = max(96, cam_h - (cam_h % 2))
 
             if cam_w >= 380 and cam_h >= 220:
-                x0 = int(round(max(0, min(src_w - cam_w, fx_px - (cam_w * 0.5)))))
-                y0 = int(round(max(0, min(src_h - cam_h, (fy_px + fh_px * 0.10) - (cam_h * 0.48)))))
+                x0 = round(max(0, min(src_w - cam_w, fx_px - (cam_w * 0.5))))
+                y0 = round(max(0, min(src_h - cam_h, (fy_px + fh_px * 0.10) - (cam_h * 0.48))))
                 x0 = max(0, min(src_w - cam_w, x0 - (x0 % 2)))
                 y0 = max(0, min(src_h - cam_h, y0 - (y0 % 2)))
                 can_try_gaming_cam_split = True
@@ -2061,9 +2059,9 @@ def build_vertical_track_with_scanner(
 
         else:
             face_x = face_info["cx"] if face_info else float(clip_prof.get("face_center_x", 0.5))
-            scaled_w = max(1080, int(round(1920 * aspect)))
+            scaled_w = max(1080, round(1920 * aspect))
             scaled_w += scaled_w % 2
-            fallback_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
+            fallback_x = round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540)))
             fallback_x -= fallback_x % 2
 
             shot_plans = plan_smart_horizontal_shots(source_clip, safe_dur, scaled_w, fallback_x, protect_dual_speakers=True)
@@ -2120,9 +2118,9 @@ def build_vertical_track_with_scanner(
         else:
             face_info = detect_facecam_box(source_clip)
             face_x = face_info["cx"] if face_info else float(clip_prof.get("face_center_x", 0.5))
-            scaled_w = max(1080, int(round(1920 * aspect)))
+            scaled_w = max(1080, round(1920 * aspect))
             scaled_w += scaled_w % 2
-            crop_x = int(round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540))))
+            crop_x = round(max(0, min(scaled_w - 1080, (scaled_w * face_x) - 540)))
             crop_x -= crop_x % 2
             vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{crop_x}:0,eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p"
             run_cmd(
@@ -2190,7 +2188,7 @@ def detect_opening_head_top_px(video_path, window_sec=3.0):
                     for d in res.detections:
                         b = d.location_data.relative_bounding_box
                         head_top_ratio = max(0.0, b.ymin - (b.height * 0.45))
-                        head_tops.append(int(round(head_top_ratio * h)))
+                        head_tops.append(round(head_top_ratio * h))
     except Exception:
         pass
 
@@ -2948,8 +2946,8 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen", max_dur=No
                 if max_dur is not None:
                     et_sec = min(et_sec, max_dur - 0.02)
 
-            st_cs = int(round(st_sec * 100))
-            et_cs = int(round(et_sec * 100))
+            st_cs = round(st_sec * 100)
+            et_cs = round(et_sec * 100)
             parts = [
                 f"{{\\c{active_col}}}{w_item['word']}{{\\c&H00FFFFFF&}}" if i == active_idx else w_item["word"]
                 for i, w_item in enumerate(chunk)
@@ -3223,7 +3221,6 @@ def render_candidate_clip(
             else None
         )
 
-    # تحضير البانر أو الشعار أو الطبقة المتحركة الخاصة بالحملة (إن وُجدت)
     banner_png, ban_w, ban_h = (None, 0, 0)
     if overlays["banner"]:
         banner_png, ban_w, ban_h = prepare_clean_overlay_png(overlays["banner"]["path"], "clean_banner.png")
@@ -3265,20 +3262,19 @@ def render_candidate_clip(
         cur_label = "[v_hook]"
         cur_idx += 1
 
-    # دمج البانر الشفاف العريض (مثل Twitch Banner) في المنطقة الآمنة المحسوبة بدقة
+    # دمج البانر الشفاف العريض كإطار ثابت واحد متكرر (سريع جداً بدون إعادة تحجيم لكل إطار)
     if banner_png and ban_w > 0 and ban_h > 0:
         sw, sh, ox, oy = compute_safe_banner_geometry(ban_w, ban_h, layout_mode)
         print(f"🏷️ [Banner Engine] Compositing '{overlays['banner']['label']}' at ({ox},{oy}) size={sw}x{sh} (layout={layout_mode}).")
-        cmd.extend(["-loop", "1", "-t", f"{final_dur:.2f}", "-r", "30", "-i", banner_png])
+        cmd.extend(["-i", banner_png])
         filter_parts.append(
             f"[{cur_idx}:v]format=rgba,scale={sw}:{sh}:flags=lanczos[ban_s];"
-            f"{cur_label}[ban_s]overlay={ox}:{oy}:shortest=1[v_ban]"
+            f"{cur_label}[ban_s]overlay={ox}:{oy}:eof_action=repeat[v_ban]"
         )
         cur_label = "[v_ban]"
         cur_idx += 1
         applied_overlays.append(f"BANNER:{overlays['banner']['label']}")
 
-    # أو دمج طبقة متحركة (GIF / شاشة خضراء / فيديو شفاف) إذا لم يوجد بانر ثابت
     elif anim_ov and os.path.exists(anim_ov["path"]):
         aw, ah = get_video_dimensions(anim_ov["path"])
         sw, sh, ox, oy = compute_safe_banner_geometry(aw or 640, ah or 160, layout_mode)
@@ -3302,18 +3298,17 @@ def render_candidate_clip(
         cur_idx += 1
         applied_overlays.append(f"ANIMATED:{anim_ov['label']}")
 
-    # دمج شعار الزاوية الشفاف في الزاوية العلوية اليسرى الآمنة (بعيداً عن أزرار تيك توك ويوتيوب)
     if logo_png and logo_w > 0 and logo_h > 0:
         l_scale = min(160.0 / float(logo_w), 160.0 / float(logo_h))
-        lw = max(2, int(round(logo_w * l_scale)) // 2 * 2)
-        lh = max(2, int(round(logo_h * l_scale)) // 2 * 2)
+        lw = max(2, round(logo_w * l_scale) // 2 * 2)
+        lh = max(2, round(logo_h * l_scale) // 2 * 2)
         lox = 48
         loy = 265 if (use_hook and layout_mode == "full_screen") else 138
         print(f"🔖 [Logo Engine] Compositing '{overlays['logo']['label']}' at ({lox},{loy}) size={lw}x{lh}.")
-        cmd.extend(["-loop", "1", "-t", f"{final_dur:.2f}", "-r", "30", "-i", logo_png])
+        cmd.extend(["-i", logo_png])
         filter_parts.append(
             f"[{cur_idx}:v]format=rgba,scale={lw}:{lh}:flags=lanczos[logo_s];"
-            f"{cur_label}[logo_s]overlay={lox}:{loy}:shortest=1[v_logo]"
+            f"{cur_label}[logo_s]overlay={lox}:{loy}:eof_action=repeat[v_logo]"
         )
         cur_label = "[v_logo]"
         cur_idx += 1
@@ -3498,6 +3493,7 @@ def main():
         f"NativeSubs={result['native_subs']} / IntroTitle={result['use_hook']} / "
         f"Dur={result['dur']:.1f}s | Queue={queued_count}): {result['mp4']}"
     )
+    sys.exit(0)
 
 
 if __name__ == "__main__":

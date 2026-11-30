@@ -186,6 +186,7 @@ def analyze_campaign_promo_compliance(meta, promo_details):
             str(meta.get("campaign_name") or ""),
             str(promo_details.get("audience_rule") or ""),
             str(promo_details.get("owner_rules") or ""),
+            str(meta.get("owner_rules") or ""),
             str(meta.get("youtube_description") or ""),
         ]
     ).lower()
@@ -292,7 +293,7 @@ def build_discovery_channel_caption(meta, engagement_prompt, max_len=240):
 
 
 # ==============================================================================
-# MULTI-HOST DIRECT MP4 STAGING WITH REAL BINARY (ftyp) VERIFICATION
+# DURABLE LONG-LIVED MP4 STAGING WITH REAL BINARY (ftyp) VERIFICATION
 # ==============================================================================
 
 
@@ -329,99 +330,44 @@ def _verify_mp4_url(url, provider_name):
                 print(f"   ⚠️ [{provider_name}] Rejected: URL did not return MP4 header bytes (ctype={ctype}).")
                 return False
 
-            print(f"   ✅ [{provider_name}] Verified real MP4 stream (ctype={ctype}, len={clen}): {url}")
+            print(f"   ✅ [{provider_name}] Verified durable MP4 stream (ctype={ctype}, len={clen}): {url}")
             return True
     except Exception as exc:
         print(f"   ⚠️ [{provider_name}] Verify exception: {exc}")
         return False
 
 
-def _stage_via_litterbox(video_path, fname):
+def _stage_via_catbox(video_path, fname):
+    """استضافة مجانية دائمة (حتى 200MB) لا تنتهي صلاحيتها مع مسودات Buffer."""
     with open(video_path, "rb") as vf:
         r = requests.post(
-            "https://litterbox.catbox.moe/resources/internals/api.php",
+            "https://catbox.moe/user/api.php",
             headers={
                 "User-Agent": BROWSER_UA,
-                "Origin": "https://litterbox.catbox.moe",
-                "Referer": "https://litterbox.catbox.moe/",
+                "Origin": "https://catbox.moe",
+                "Referer": "https://catbox.moe/",
                 "Accept": "*/*",
             },
-            data={"reqtype": "fileupload", "time": "1h"},
+            data={"reqtype": "fileupload"},
             files={"fileToUpload": (fname, vf, "video/mp4")},
-            timeout=180,
+            timeout=210,
         )
     cand = (r.text or "").strip()
     if r.status_code == 200 and cand.startswith("https://"):
         return cand
-    print(f"   ⚠️ Litterbox note ({r.status_code}): {cand[:160]}")
-    return None
-
-
-def _stage_via_uguu(video_path, fname):
-    with open(video_path, "rb") as vf:
-        r = requests.post(
-            "https://uguu.se/upload",
-            headers={"User-Agent": BROWSER_UA, "Accept": "application/json"},
-            files={"files[]": (fname, vf, "video/mp4")},
-            timeout=180,
-        )
-    if r.status_code == 200:
-        try:
-            data = r.json()
-            files_list = data.get("files") or []
-            if files_list and files_list[0].get("url"):
-                return str(files_list[0]["url"]).strip()
-        except Exception:
-            txt = (r.text or "").strip()
-            if txt.startswith("https://"):
-                return txt
-    print(f"   ⚠️ Uguu note ({r.status_code}): {(r.text or '')[:160]}")
-    return None
-
-
-def _stage_via_pomf(video_path, fname):
-    with open(video_path, "rb") as vf:
-        r = requests.post(
-            "https://pomf.lain.la/upload.php",
-            headers={"User-Agent": BROWSER_UA, "Accept": "application/json"},
-            files={"files[]": (fname, vf, "video/mp4")},
-            timeout=180,
-        )
-    if r.status_code == 200:
-        try:
-            data = r.json()
-            files_list = data.get("files") or []
-            if files_list and files_list[0].get("url"):
-                return str(files_list[0]["url"]).strip()
-        except Exception:
-            pass
-    print(f"   ⚠️ Pomf note ({r.status_code}): {(r.text or '')[:160]}")
-    return None
-
-
-def _stage_via_0x0(video_path, fname):
-    with open(video_path, "rb") as vf:
-        r = requests.post(
-            "https://0x0.st",
-            headers={"User-Agent": "curl/8.5.0"},
-            files={"file": (fname, vf, "video/mp4")},
-            timeout=180,
-        )
-    cand = (r.text or "").strip()
-    if r.status_code == 200 and cand.startswith("https://"):
-        return cand
-    print(f"   ⚠️ 0x0.st note ({r.status_code}): {cand[:160]}")
+    print(f"   ⚠️ Catbox note ({r.status_code}): {cand[:160]}")
     return None
 
 
 def _stage_via_pixeldrain(video_path, fname):
+    """استضافة طويلة الأمد (120 يوماً) بصلاحية مباشرة لملف الفيديو."""
     safe_fn = re.sub(r"[^a-zA-Z0-9._-]", "_", fname)
     with open(video_path, "rb") as vf:
         r = requests.put(
             f"https://pixeldrain.com/api/file/{safe_fn}",
             headers={"User-Agent": BROWSER_UA, "Content-Type": "video/mp4"},
             data=vf,
-            timeout=180,
+            timeout=210,
         )
     if r.status_code in (200, 201):
         try:
@@ -434,20 +380,57 @@ def _stage_via_pixeldrain(video_path, fname):
     return None
 
 
+def _stage_via_litterbox_72h(video_path, fname):
+    """احتياط طويل الأمد لـ 72 ساعة (3 أيام كاملة) بدلاً من ساعة واحدة."""
+    with open(video_path, "rb") as vf:
+        r = requests.post(
+            "https://litterbox.catbox.moe/resources/internals/api.php",
+            headers={
+                "User-Agent": BROWSER_UA,
+                "Origin": "https://litterbox.catbox.moe",
+                "Referer": "https://litterbox.catbox.moe/",
+                "Accept": "*/*",
+            },
+            data={"reqtype": "fileupload", "time": "72h"},
+            files={"fileToUpload": (fname, vf, "video/mp4")},
+            timeout=210,
+        )
+    cand = (r.text or "").strip()
+    if r.status_code == 200 and cand.startswith("https://"):
+        return cand
+    print(f"   ⚠️ Litterbox 72h note ({r.status_code}): {cand[:160]}")
+    return None
+
+
+def _stage_via_0x0(video_path, fname):
+    """احتياط إضافي (يبقى 30 يوماً فأكثر حسب الحجم)."""
+    with open(video_path, "rb") as vf:
+        r = requests.post(
+            "https://0x0.st",
+            headers={"User-Agent": "curl/8.5.0"},
+            files={"file": (fname, vf, "video/mp4")},
+            timeout=210,
+        )
+    cand = (r.text or "").strip()
+    if r.status_code == 200 and cand.startswith("https://"):
+        return cand
+    print(f"   ⚠️ 0x0.st note ({r.status_code}): {cand[:160]}")
+    return None
+
+
 STAGING_PROVIDERS = [
-    ("Litterbox", _stage_via_litterbox),
-    ("Uguu", _stage_via_uguu),
-    ("Pomf", _stage_via_pomf),
-    ("0x0.st", _stage_via_0x0),
-    ("Pixeldrain", _stage_via_pixeldrain),
+    ("Catbox (Permanent)", _stage_via_catbox),
+    ("Pixeldrain (120d)", _stage_via_pixeldrain),
+    ("Litterbox (72h)", _stage_via_litterbox_72h),
+    ("0x0.st (30d+)", _stage_via_0x0),
 ]
 
 
 def iter_verified_staged_urls(video_path):
-    """يولّد روابط MP4 مباشرة ومفحوصة واحداً تلو الآخر حتى يقبل Buffer قراءة الفيديو بنجاح."""
+    """يولّد روابط MP4 دائمة أو طويلة الأمد ومفحوصة واحداً تلو الآخر حتى يقبل Buffer قراءة الفيديو بنجاح."""
     fname = os.path.basename(video_path)
     size_mb = os.path.getsize(video_path) / (1024 * 1024)
-    print(f"☁️ [Media Staging] Preparing direct MP4 URL for '{fname}' ({size_mb:.1f} MB)...")
+    print(f"☁️ [Durable Media Staging] Preparing long-lived MP4 URL for '{fname}' ({size_mb:.1f} MB)...")
 
     for prov_name, fn in STAGING_PROVIDERS:
         try:
@@ -803,7 +786,6 @@ class BufferGraphQLClient:
         err_msg = str(cp.get("message") or res.get("errors") or "")
         failed_first = bool(res.get("errors")) or (bool(cp.get("message")) and not cp.get("post"))
 
-        # لا نعيد نفس الرابط بحمولة مبسطة إذا كان الخطأ من قراءة رابط الفيديو نفسه
         if failed_first and not self._is_url_read_error(err_msg):
             print(f"   🔁 [Buffer {service.upper()}] Retrying with minimal safe draft metadata...")
             res = self._submit_create_post(_build_input(minimal_mode=True))
@@ -846,7 +828,7 @@ def write_github_run_summary(uploaded_records):
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if not step_summary or not uploaded_records:
         return
-    lines = ["## ✅ Stage 4: Sent to Buffer Drafts (Hands-Free Auto-Promo Enabled)", ""]
+    lines = ["## ✅ Stage 4: Sent to Buffer Drafts (Durable Media Links Enabled)", ""]
     for idx, rec in enumerate(uploaded_records, start=1):
         sent_to = []
         if rec.get("buffer_youtube"):
@@ -855,10 +837,20 @@ def write_github_run_summary(uploaded_records):
             sent_to.append("TikTok")
         for extra_svc in (rec.get("buffer_discovery_promo") or {}).keys():
             sent_to.append(f"{extra_svc.title()} (Auto-Promo)")
+
+        overlays = ", ".join(rec.get("applied_overlays") or []) or "None"
+        host_lbl = rec.get("staging_provider") or "Durable Host"
         lines.append(
             f"{idx}. **{rec.get('campaign_name', '')}** — Drafts ready on: `{', '.join(sent_to)}` | "
-            f"Auto-Engagement Hook injected into caption/description."
+            f"Media Host: `{host_lbl}` | Overlays: `{overlays}`"
         )
+
+        cflags = rec.get("compliance_flags") or {}
+        if cflags.get("requires_bio_link"):
+            lines.append("   - ⚠️ **Manual Check:** Campaign asks for creator link(s) in account Bio.")
+        if cflags.get("requires_community_join"):
+            lines.append(f"   - ⚠️ **Manual Join:** {', '.join(cflags['requires_community_join'])}")
+
     try:
         with open(step_summary, "a", encoding="utf-8") as sf:
             sf.write("\n".join(lines) + "\n")
@@ -867,7 +859,7 @@ def write_github_run_summary(uploaded_records):
 
 
 def main():
-    print("🚀 [Stage 4] Buffer Drafts Auto-Publisher (100% Hands-Free Auto-Promo)...")
+    print("🚀 [Stage 4] Buffer Drafts Auto-Publisher (Durable Staging + Hands-Free Auto-Promo)...")
     if os.environ.get("PAUSE_PIPELINE", "false").lower() == "true":
         print("⏸️ [Paused] PAUSE_PIPELINE is enabled. Exiting cleanly.")
         sys.exit(0)
@@ -967,8 +959,9 @@ def main():
         tt_res = None
         discovery_results = {}
         working_url = ""
+        working_provider = ""
 
-        # يجرب المستضيفين بالترتيب: إذا رفض Buffer قراءة رابط مستضيف، ينتقل تلقائياً للمستضيف التالي
+        # يجرب المستضيفين الدائمين وطويلي الأمد بالترتيب حتى يقبل Buffer قراءة الفيديو بنجاح
         for prov_name, staged_url in iter_verified_staged_urls(video_path):
             url_rejected_by_buffer = False
 
@@ -1003,6 +996,7 @@ def main():
 
             if yt_res or tt_res:
                 working_url = staged_url
+                working_provider = prov_name
                 break
 
         if (yt_res or tt_res) and working_url and discovery_channels and compliance["external_promo_allowed"]:
@@ -1034,6 +1028,10 @@ def main():
                 "active_mode": meta.get("active_mode", ""),
                 "duration_sec": meta.get("duration_sec", 0),
                 "allowed_platforms": targets,
+                "staging_provider": working_provider,
+                "staged_media_url": working_url,
+                "applied_overlays": meta.get("applied_overlays") or [],
+                "compliance_flags": meta.get("compliance_flags") or {},
                 "buffer_youtube": yt_res,
                 "buffer_tiktok": tt_res,
                 "buffer_discovery_promo": discovery_results,
@@ -1041,14 +1039,14 @@ def main():
                 "tiktok_caption": safe_tt_cap,
                 "auto_engagement_prompt": eng_prompt,
                 "external_promo_allowed": compliance["external_promo_allowed"],
-                "transcript_summary": promo_details.get("transcript", "")[:500],
-                "owner_rules": promo_details.get("owner_rules", ""),
+                "transcript_summary": promo_details.get("transcript", "")[:500] or meta.get("transcript_summary", ""),
+                "owner_rules": promo_details.get("owner_rules", "") or meta.get("owner_rules", ""),
             }
             history.append(record)
             save_history(history)
             newly_uploaded.append(record)
             cleanup_queue_entry(meta_fp, meta)
-            print(f"🧹 Cleaned '{video_fn}' from Ready_To_Publish/ (now safely waiting in Buffer Drafts).")
+            print(f"🧹 Cleaned '{video_fn}' from Ready_To_Publish/ (safely staged on {working_provider}).")
         else:
             print(f"⚠️ Buffer draft creation failed for '{video_fn}' — keeping files safely in Ready_To_Publish/ for retry.")
 

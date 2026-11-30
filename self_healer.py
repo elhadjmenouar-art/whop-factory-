@@ -16,12 +16,20 @@ PACKAGE_IMPORT_MAP = {
     "PIL": "Pillow",
     "numpy": "numpy",
     "requests": "requests[socks]",
+    "pypdf": "pypdf",
 }
 
 
 def run_ruff_linter(script_name):
-    print(f"🔍 [Ruff Linter] Checking {script_name}...")
-    subprocess.run(["ruff", "check", "--fix", script_name], check=False)
+    """يفحص أخطاء الصياغة القاتلة فقط دون تعديل الكود أو إغراق السجل بتحذيرات التنسيق."""
+    print(f"🔍 [Syntax Check] Checking {script_name}...", flush=True)
+    try:
+        subprocess.run(
+            ["ruff", "check", "--select", "E9,F63,F7,F82", script_name],
+            check=False,
+        )
+    except FileNotFoundError:
+        pass
 
 
 def auto_install_missing_module(error_log):
@@ -30,9 +38,29 @@ def auto_install_missing_module(error_log):
         return False
     missing_mod = m.group(1).split(".")[0]
     pkg = PACKAGE_IMPORT_MAP.get(missing_mod, missing_mod)
-    print(f"📦 [Auto-Installer] Installing missing package '{pkg}'...")
+    print(f"📦 [Auto-Installer] Installing missing package '{pkg}'...", flush=True)
     res = subprocess.run(["pip", "install", "-U", pkg], check=False)
     return res.returncode == 0
+
+
+def run_script_live(target_script):
+    """يشغّل السكربت ويطبع المخرجات سطراً بسطر فوراً دون حجزها في الذاكرة."""
+    proc = subprocess.Popen(
+        ["python3", "-u", target_script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    tail_lines = []
+    if proc.stdout is not None:
+        for line in proc.stdout:
+            print(line, end="", flush=True)
+            tail_lines.append(line)
+            if len(tail_lines) > 250:
+                tail_lines.pop(0)
+    rc = proc.wait()
+    return rc, "".join(tail_lines)
 
 
 def main():
@@ -43,21 +71,15 @@ def main():
     target_script = sys.argv[1]
     for attempt in range(1, 3):
         run_ruff_linter(target_script)
-        print(f"🚀 [Runner] Executing {target_script} (Attempt {attempt}/2)...")
-        proc = subprocess.run(
-            ["python3", "-u", target_script],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        print(proc.stdout)
-        if proc.returncode == 0:
+        print(f"🚀 [Runner] Executing {target_script} (Attempt {attempt}/2)...", flush=True)
+        rc, recent_log = run_script_live(target_script)
+        if rc == 0:
             sys.exit(0)
 
-        print(f"⚠️ [Runner] {target_script} exited with code {proc.returncode}.")
-        if auto_install_missing_module(proc.stdout):
+        print(f"⚠️ [Runner] {target_script} exited with code {rc}.", flush=True)
+        if auto_install_missing_module(recent_log):
             continue
-        break
+        sys.exit(rc if rc > 0 else 1)
 
     sys.exit(1)
 

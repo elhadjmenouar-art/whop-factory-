@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: GTA 6 x Foltyn
-CREATOR_BRAND: GTA 6
+CAMPAIGN_NAME: GTA VI "Things I Could've Said" Music Campaign
+CREATOR_BRAND: GTA VI "Things I Could've Said" Mus
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $4,635 left / $5,000 (93% remaining)
-ALLOWED_PLATFORMS: tiktok, youtube
+REMAINING_BUDGET: $887 left / $1,000 (89% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/ec9a0d02-4ff0-4d0d-a85f-9b5bcf699388
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/2e5951c8-a46b-404a-b88b-79fbac7ce6e4
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,7 +25,8 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Clipping Hall of Fame
-- Clip Foltyn Playing GTA 6
+- Music Promo Clippers
+- GTA VI "Things I Could've Said" Music Campaign
+- Get paid to post GTA content with this song attached! Use the official audio beginning at exactly 2:34 of the song. All platforms.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

@@ -6,9 +6,9 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $772 left / $1,000 (77% remaining)
+REMAINING_BUDGET: $765 left / $1,000 (76% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Casino-themed TikTok clip campaign with strong payout.
+AI_SCOUT_NOTE: Casino-themed TikTok campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/954cf1f2-1a69-4f0f-b46c-18a9dfddb219
 
 === SMART_PRODUCTION_BLUEPRINT ===
@@ -32,28 +32,3 @@ EXTRACTED_CAMPAIGN_RULES:
 - Join to unlock 1 requirement and 4 files
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
-
-
-https://docs.google.com/document/d/1N-Y9i1UKyA2YvykI0Qw24x2FiEDxGAoX2IBiznmDk_Q/edit?usp=drivesdk
-https://www.twitch.tv/brettliftsxp/videos
-
-https://www.youtube.com/@BrettLiftsXP
-https://drive.google.com/drive/folders/11Hs24tWK1LYCjLqBxcMfEpe0dOUSUHjc
-
-Consignes :
-1.Turn Brett's stream into viral short-form edits that drive traffic to his Twitch, Youtube, and social media. We want creative viral content, not basic clips
-
-2.Optimize every edit for TikTok, YouTube, and Instagram Reels with strong hooks, captions, pacing, and current trends.Show Brett's face and use the provided banner in every video.
-
-3. Once your video reaches min views you will be asked to send Video Analytics of the submission in a screen recording starting from the app store -> search up app name -> open app from appstore -> find video in app -> open analytics -> and show all analytics clicking every button on every page
-
-4. No clipping old streams whatsoever. Only clip newer streams from here on out.
-
-5. Clip IRL streams from youtube, and gaming content from twitch.
-
-Check Requirement Doc for all details!
-
-
-Exigences pour les créateurs :
-Streamer/Fitness Content Creator
-

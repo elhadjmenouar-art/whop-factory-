@@ -95,6 +95,22 @@ GENERIC_PLACEHOLDER_HOOKS = {
     "ATTENDEZ LA FIN", "REGARDEZ ÇA", "INCROYABLE",
 }
 
+WEAK_GENERIC_COPY_PATTERNS = (
+    "best moment",
+    "crazy moment",
+    "insane moment",
+    "epic moment",
+    "viral moment",
+    "viral clip",
+    "watch this clip",
+    "wait until the end",
+    "wait for it",
+    "watch till the end",
+    "check this out",
+    "you won't believe this",
+    "meilleur moment",
+)
+
 HOOK_HIGH_ENERGY_WORDS = (
     "bridge", "jump", "clutch", "insane", "crazy", "impossible", "million", "billion",
     "secret", "mistake", "never", "worst", "best", "destroyed", "escaped", "escape",
@@ -122,14 +138,15 @@ GAMING_SIGNAL_TERMS = (
 )
 
 T1_AUDIENCE_SIGNALS = (
-    "t1 audience", "tier 1", "tier-1", "us, uk", "us/uk", "usa, uk",
+    "t1 audience", "tier 1", "tier-1", "us, uk", "us/uk", "usa, uk", "usa, canada",
     "united states", "us audience", "western audience", "40%+ t1",
-    "50%+ t1", "60%+ t1", "us creators", "north america",
+    "50%+ t1", "50% tier 1", "60%+ t1", "us creators", "north america",
 )
 
 BIO_LINK_SIGNALS = (
-    "link in bio", "link in your bio", "lien dans la bio",
-    "ajouter le lien dans la bio", "put the link in bio", "bio link",
+    "link in bio", "links in bio", "link in your bio", "links in your bio",
+    "lien dans la bio", "liens dans la bio", "ajouter le lien dans la bio",
+    "put the link in bio", "bio link",
 )
 
 
@@ -198,6 +215,7 @@ def is_campaign_ethically_clean(manifest):
 
 def detect_campaign_alerts(manifest):
     rules_schema = manifest.get("rules_schema", {})
+    cflags = manifest.get("compliance_flags") or rules_schema.get("compliance_flags") or {}
     blob = " ".join(
         [
             str(manifest.get("campaign_name") or ""),
@@ -206,16 +224,16 @@ def detect_campaign_alerts(manifest):
         ]
     ).lower()
 
-    is_t1 = any(sig in blob for sig in T1_AUDIENCE_SIGNALS)
-    has_bio_req = any(sig in blob for sig in BIO_LINK_SIGNALS)
+    is_t1 = bool(cflags.get("tier1_requirement")) or any(sig in blob for sig in T1_AUDIENCE_SIGNALS)
+    has_bio_req = bool(cflags.get("requires_bio_link")) or any(sig in blob for sig in BIO_LINK_SIGNALS)
 
     audience_note = (
-        "T1 REQUIRED (US/UK/CA/AUS) -> PRIORITIZE YOUTUBE SHORTS"
+        f"T1 REQUIRED ({cflags.get('tier1_requirement') or 'US/UK/CA/EU'}) -> PRIORITIZE YOUTUBE SHORTS / US TIKTOK"
         if is_t1
         else "WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)"
     )
     bio_note = (
-        "WARNING: OWNER ASKS FOR LINK IN BIO"
+        "WARNING: OWNER ASKS FOR CREATOR LINK(S) IN BIO"
         if has_bio_req
         else "NONE (NO BIO LINK REQUIRED)"
     )
@@ -232,7 +250,7 @@ def run_cmd(cmd, check=False, timeout=240):
 
 
 def get_duration(file_path):
-    if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 15000:
+    if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 8000:
         return 0.0
     try:
         res = run_cmd(
@@ -266,8 +284,129 @@ def get_video_dimensions(file_path):
     return 1920, 1080
 
 
+# ==============================================================================
+# UNIVERSAL CAMPAIGN OVERLAY & AUDIO ASSET ENGINE (Banners, Logos, GIFs, Audio)
+# ==============================================================================
+
+
+def prepare_clean_overlay_png(src_path, out_name):
+    """ينظف أي صورة بانر أو شعار ويقصّ الفراغات الشفافة الزائدة حولها لضمان ظهورها بحجم واضح ودقيق."""
+    if not src_path or not os.path.exists(src_path):
+        return None, 0, 0
+    img = cv2.imread(src_path, cv2.IMREAD_UNCHANGED)
+    if img is None or img.size == 0:
+        return None, 0, 0
+
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGRA)
+    elif img.shape[2] == 3:
+        img = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+    elif img.shape[2] == 4:
+        alpha = img[:, :, 3]
+        ys, xs = np.where(alpha > 12)
+        if len(xs) > 10 and len(ys) > 10:
+            y0 = max(0, int(ys.min()) - 4)
+            y1 = min(img.shape[0], int(ys.max()) + 5)
+            x0 = max(0, int(xs.min()) - 4)
+            x1 = min(img.shape[1], int(xs.max()) + 5)
+            img = img[y0:y1, x0:x1]
+
+    out_p = os.path.join(WORK_DIR, out_name)
+    if cv2.imwrite(out_p, img):
+        return out_p, int(img.shape[1]), int(img.shape[0])
+    return None, 0, 0
+
+
+def resolve_campaign_overlays(manifest):
+    """يقرأ البانرات والشعارات والطبقات المتحركة وملف الصوت المحصودة في المرحلة الثانية لأي حملة."""
+    out = {"banner": None, "logo": None, "animated": None, "campaign_audio": None}
+
+    for entry in (manifest.get("banner_overlays") or []):
+        fn = entry.get("file") if isinstance(entry, dict) else str(entry)
+        p = os.path.join(POOL_DIR, fn) if fn else ""
+        if p and os.path.exists(p):
+            out["banner"] = {"path": p, "label": entry.get("label", fn) if isinstance(entry, dict) else fn}
+            break
+    if not out["banner"]:
+        for cand in sorted(glob.glob(os.path.join(POOL_DIR, "banner_overlay_*"))):
+            out["banner"] = {"path": cand, "label": os.path.basename(cand)}
+            break
+
+    for entry in (manifest.get("logo_overlays") or []):
+        fn = entry.get("file") if isinstance(entry, dict) else str(entry)
+        p = os.path.join(POOL_DIR, fn) if fn else ""
+        if p and os.path.exists(p):
+            out["logo"] = {"path": p, "label": entry.get("label", fn) if isinstance(entry, dict) else fn}
+            break
+    if not out["logo"]:
+        for cand in sorted(glob.glob(os.path.join(POOL_DIR, "logo_overlay_*"))):
+            out["logo"] = {"path": cand, "label": os.path.basename(cand)}
+            break
+
+    for entry in (manifest.get("animated_overlays") or []):
+        fn = entry.get("file") if isinstance(entry, dict) else str(entry)
+        p = os.path.join(POOL_DIR, fn) if fn else ""
+        if p and os.path.exists(p):
+            out["animated"] = {
+                "path": p,
+                "label": entry.get("label", fn) if isinstance(entry, dict) else fn,
+                "bg_type": entry.get("bg_type", "alpha_video") if isinstance(entry, dict) else "alpha_video",
+            }
+            break
+    if not out["animated"]:
+        for cand in sorted(glob.glob(os.path.join(POOL_DIR, "anim_overlay_*"))):
+            out["animated"] = {
+                "path": cand,
+                "label": os.path.basename(cand),
+                "bg_type": "alpha_gif" if cand.lower().endswith(".gif") else "alpha_video",
+            }
+            break
+
+    for entry in (manifest.get("campaign_audio") or []):
+        fn = entry.get("file") if isinstance(entry, dict) else str(entry)
+        p = os.path.join(POOL_DIR, fn) if fn else ""
+        if p and os.path.exists(p):
+            out["campaign_audio"] = {"path": p, "label": entry.get("label", fn) if isinstance(entry, dict) else fn}
+            break
+    if not out["campaign_audio"]:
+        for cand in sorted(glob.glob(os.path.join(POOL_DIR, "campaign_audio_*"))):
+            out["campaign_audio"] = {"path": cand, "label": os.path.basename(cand)}
+            break
+
+    return out
+
+
+def compute_safe_banner_geometry(tw, th, layout_mode):
+    """يحسب الأبعاد والموضع الآمن للبانر العريض حسب قالب الفيديو بدون تغطية الوجه أو الترجمة أو أزرار المنصات."""
+    if layout_mode in ("contain_blur_bg", "hybrid_ui_fit"):
+        max_w, max_h = 760, 175
+    elif layout_mode == "split_screen":
+        max_w, max_h = 620, 145
+    elif layout_mode == "split_clean_bg":
+        max_w, max_h = 640, 145
+    else:
+        max_w, max_h = 660, 155
+
+    scale_f = min(max_w / float(max(1, tw)), max_h / float(max(1, th)))
+    sw = max(2, int(round(tw * scale_f)) // 2 * 2)
+    sh = max(2, int(round(th * scale_f)) // 2 * 2)
+    ox = max(20, (1080 - sw) // 2)
+
+    if layout_mode in ("contain_blur_bg", "hybrid_ui_fit"):
+        # فوق إطار الفيديو الأفقي مباشرة داخل المنطقة الضبابية العلوية (فوق 656px وأسفل عنوان المقدمة)
+        oy = max(270, 622 - sh)
+    elif layout_mode == "split_screen":
+        # متمركز على الخط الفاصل بين الكاميرا واللعبة (y=680) بعيداً عن الوجه والترجمة
+        oy = max(120, 680 - (sh // 2))
+    elif layout_mode == "split_clean_bg":
+        oy = 128
+    else:
+        oy = 180
+
+    return sw, sh, ox, oy
+
+
 def resolve_production_blueprint(manifest):
-    """يقرأ خطة الإنتاج الذكية من manifest أو يعيد توليدها تلقائياً من نصوص الحملة عبر scout.py."""
     bp = manifest.get("production_blueprint") or manifest.get("rules_schema", {}).get("production_blueprint")
     if isinstance(bp, dict) and bp.get("framing_angle_mode"):
         return bp
@@ -394,7 +533,7 @@ def resolve_adaptive_duration_bounds(manifest, blueprint):
 
 
 # ==============================================================================
-# SPLIT-ZONE PRE-RENDER AUDIT & FINAL QA SCANNER (Eliminates Blurry Top/Bottom)
+# SPLIT-ZONE PRE-RENDER AUDIT & FINAL QA SCANNER
 # ==============================================================================
 
 
@@ -412,11 +551,6 @@ def _measure_zone_metrics(gray_roi):
 
 
 def audit_framed_video_zones(video_path, layout_mode, blueprint=None, check_audio=False, min_dur=8.0, max_dur=59.5):
-    """
-    السكانر البصري متعدد المناطق (Split-Zone Scanner):
-    يفحص النصف العلوي والسفلي كلّاً على حدة في وضع الشاشة المقسّمة، ويفحص منطقة المحتوى النشطة في وضع
-    الاحتواء (contain_blur_bg) لضمان عدم مرور أي تشويش أو تكبير مدمّر أو كاميرا وهمية فارغة.
-    """
     dur = get_duration(video_path)
     if dur < max(6.0, min_dur - 3.0) or dur > max(59.8, max_dur + 2.0):
         return False, f"duration_out_of_bounds ({dur:.1f}s)", {}
@@ -564,7 +698,6 @@ def audit_framed_video_zones(video_path, layout_mode, blueprint=None, check_audi
 
 
 def verify_video_qa_gate(video_path, layout_mode="full_screen", blueprint=None, min_dur=10.0, max_dur=59.5):
-    """بوابة الفحص النهائية الشاملة بعد حرق الترجمة والصوت."""
     ok, reason, metrics = audit_framed_video_zones(
         video_path,
         layout_mode=layout_mode,
@@ -597,10 +730,6 @@ def opening_audio_has_speech(audio_np, window_sec=4.5, sr=16000):
 
 
 def find_quietest_cut_in_window(audio_np, start_t, end_t, sr=16000):
-    """
-    يجد أهدأ نقطة صوتية دقيقة بين نهاية آخر كلمة وبداية الكلمة التالية
-    حتى لا يتسرب أي مقطع صوتي من الكلمة التالية (مثل بداية كلمة 'Guys' في نهاية المقطع).
-    """
     if audio_np is None or len(audio_np) < sr or end_t <= start_t + 0.05:
         return end_t
 
@@ -628,10 +757,6 @@ def find_quietest_cut_in_window(audio_np, start_t, end_t, sr=16000):
 
 
 def snap_end_to_audio_silence(audio_np, min_dur, target_end_t, max_dur, sr=16000):
-    """
-    مصحّح نهاية الصوت الذكي: يمسح آخر 6 ثوانٍ قبل الحد الأقصى للبحث عن وقفة صمت طبيعية (>= 160ms)
-    حتى لا ينقطع الفيديو أبداً في منتصف كلمة حتى لو غابت علامات الترقيم في Whisper.
-    """
     if audio_np is None or len(audio_np) < int(sr * 5):
         return min(target_end_t, max_dur)
 
@@ -661,7 +786,7 @@ def snap_end_to_audio_silence(audio_np, min_dur, target_end_t, max_dur, sr=16000
             if quiet_run >= needed_quiet:
                 snapped_t = (w_i + needed_quiet * 0.5) * win_sec
                 if snapped_t >= min_dur - 0.5:
-                    print(f"🔇 [Smart Silence Cut] Snapped ending cleanly into natural speech pause at {snapped_t:.2f}s (no mid-word cutoff).")
+                    print(f"🔇 [Smart Silence Cut] Snapped ending cleanly into natural speech pause at {snapped_t:.2f}s.")
                     return min(search_end, snapped_t)
         else:
             quiet_run = 0
@@ -807,7 +932,6 @@ def snap_end_to_scene_boundary(video_path, speech_end_t, target_end_t, max_allow
 
     hard_ceiling = min(video_dur - 0.04, max_allowed_dur)
     if next_word_start_t is not None and next_word_start_t > speech_end_t:
-        # قفل حاسم: عدم تجاوز بداية الكلمة التالية أبداً لمنع تسرب كلمة مقطوعة في آخر ثانية
         hard_ceiling = min(hard_ceiling, max(speech_end_t + 0.04, next_word_start_t - 0.05))
 
     safe_target = min(hard_ceiling, max(speech_end_t + 0.06, target_end_t))
@@ -826,12 +950,11 @@ def snap_end_to_scene_boundary(video_path, speech_end_t, target_end_t, max_allow
             return outro_end
 
     snapped = max(speech_end_t + 0.05, cut_t - 0.07)
-    print(f"🎬 [Scene Snap] Snapped ending cleanly before scene cut at {cut_t:.2f}s -> {snapped:.2f}s (no flash frame).")
+    print(f"🎬 [Scene Snap] Snapped ending cleanly before scene cut at {cut_t:.2f}s -> {snapped:.2f}s.")
     return min(safe_target, snapped)
 
 
 def detect_burned_in_subtitles(video_path, words_timed=None):
-    """يكشف الترجمة المدمجة مسبقاً في الفيديوهات العمودية والأفقية لمنع الترجمة المزدوجة على كل القوالب."""
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
@@ -923,11 +1046,6 @@ def detect_burned_in_subtitles(video_path, words_timed=None):
 
 
 def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur, audio_np=None, prod_kws=None, archetype=""):
-    """
-    ينظف بداية المقطع لجميع أنواع الحملات:
-    - يتجاوز الشظايا الافتتاحية المبتورة أو ردود الفعل الضعيفة القصيرة (مثل 'maybe, yes!' أو 'yeah,') في أول ثانيتين.
-    - يحمي حملات الموسيقى، والكلمات المفتاحية للمنتج، والجمل الافتتاحية القوية من القص غير المرغوب.
-    """
     if archetype == "MUSIC_AUDIO_PROMO" or len(words_list) < 6:
         return 0.0
 
@@ -937,7 +1055,6 @@ def pick_clean_sentence_start(words_list, clip_start_offset, clip_len, min_dur, 
     first_alpha = re.sub(r"[^A-ZÉÈÊÀÙÇ]", "", first_w["word"].upper())
     opening_phrase = " ".join(str(w.get("orig") or w["word"]).lower() for w in words_list[:6])
 
-    # 1) فحص شظية افتتاحية قصيرة جداً (1-3 كلمات حشو/ردود غير مفهومة مثل "maybe, yes!") في أول 2.4 ثانية
     filler_opening_cut = None
     for i in range(min(3, len(words_list) - 2)):
         prefix_words = words_list[: i + 1]
@@ -1040,10 +1157,6 @@ def is_incomplete_leadin_ending(words_list, end_idx):
 
 
 def pick_natural_sentence_end(words_list, min_dur, max_dur, clip_len, archetype=""):
-    """
-    يختار نهاية طبيعية مكتملة ويحسب هامش الذيل ديناميكياً دون تجاوز بداية الكلمة التالية أبداً
-    (يعالج مشكلة تسرب كلمة مقطوعة مثل 'Guys' في آخر جزء من الثانية عبر كل أنواع الحملات).
-    """
     if len(words_list) < 5:
         return None, None, None
 
@@ -1161,7 +1274,6 @@ def apply_jump_cut_editing(clip_path, words_timed, min_dur, max_dur, archetype="
     if orig_dur < 10.0:
         return clip_path, words_timed
 
-    # حماية التوقيت الكوميدي في حملات الكوميديا مقابل إيقاع أسرع للبودكاست والشروحات
     gap_threshold = 0.96 if archetype == "COMEDY_CLIPS_REACTION" else 0.78
 
     cap = cv2.VideoCapture(clip_path)
@@ -1617,11 +1729,6 @@ def detect_facecam_box(video_path):
 
 
 def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x, protect_dual_speakers=True):
-    """
-    مراقب الكادر وزاوية التصوير لكل مشهد:
-    - متحدث واحد واضح -> قص عمودي بملء الشاشة مع قفل التوسيط.
-    - شخصان متباعدان (مقابلة/بودكاست) أو واجهة تطبيق/شرح -> عرض كامل (ui_fit) بلا قصّ أي شخص أو نص.
-    """
     if safe_dur < 3.0 or scaled_w <= 1080:
         return [[0.0, safe_dur, "face_crop", fallback_x]]
 
@@ -1783,7 +1890,6 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x, prot
 
 
 def _render_contain_blur_bg(source_clip, safe_dur, out_v, subtle_grade=True):
-    """القالب الآمن عالي الجودة: يعرض الإطار كاملاً بلا قصّ وبحدّته الأصلية فوق خلفية ضبابية ناعمة."""
     grade = ",eq=contrast=1.02:saturation=1.03" if subtle_grade else ""
     fc = (
         "[0:v]fps=30,split=2[bg][fg];"
@@ -1806,7 +1912,6 @@ def _render_contain_blur_bg(source_clip, safe_dur, out_v, subtle_grade=True):
 
 
 def _render_clean_split_with_silent_bg(source_clip, bg_clip_path, safe_dur, out_v):
-    """شاشة مقسّمة نظيفة 50/50: المحتوى الأساسي واضح بالكامل في الأعلى + خلفية صامتة معزولة 100% في الأسفل."""
     fc = (
         "[0:v]fps=30,split=2[tbg][tfg];"
         "[tbg]scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,"
@@ -1843,11 +1948,6 @@ def build_vertical_track_with_scanner(
     require_creator_focus=False,
     must_edit_cut=False,
 ):
-    """
-    محرك الإطار وزاوية التصوير المرن + السكانر المصحّح تلقائياً قبل التصدير النهائي:
-    يختار القالب الأنسب لخطة الحملة وهندسة المقطع، ثم يفحص النتيجة فوراً عبر السكانر متعدد المناطق،
-    وإذا اكتشف أي تشويش أو قصّ مدمّر يُصحّح الإطار تلقائياً إلى contain_blur_bg ويعيد الفحص.
-    """
     src_w, src_h = get_video_dimensions(source_clip)
     safe_dur = min(target_duration, max(8.0, get_duration(source_clip) - 0.05))
     aspect = float(src_w) / float(max(1, src_h))
@@ -2110,7 +2210,7 @@ def detect_opening_head_top_px(video_path, window_sec=3.0):
     return min(head_tops) if head_tops else None
 
 
-def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_path, blueprint=None):
+def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_path, blueprint=None, has_top_banner=False):
     rules_schema = manifest.get("rules_schema", {})
     full_inst = (manifest.get("full_instructions") or "").lower()
     constraints = (rules_schema.get("owner_constraints") or "").lower()
@@ -2142,6 +2242,10 @@ def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_pa
         print("🧹 [Title Policy] Disabled for clean Music Promo aesthetic.")
         return False, 165
 
+    if has_top_banner and layout_mode in ("full_screen", "split_clean_bg") and not explicit_require:
+        print("🧹 [Title Policy] Disabled in top-banner mode to prevent any text/banner collision.")
+        return False, 165
+
     if layout_mode in ("split_screen", "split_clean_bg") and not explicit_require:
         print("🧹 [Title Policy] Disabled in Split-Screen mode to keep top slot clear.")
         return False, 165
@@ -2160,12 +2264,12 @@ def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_pa
         return True, 170
 
     if min_head_top_px >= 275:
-        print(f"✨ [Title Policy] Head/hat starts at y={min_head_top_px}px -> sleek 2.8s intro title at y=165px (100% clear).")
+        print(f"✨ [Title Policy] Head/hat starts at y={min_head_top_px}px -> sleek 2.8s intro title at y=165px.")
         return True, 165
 
     if min_head_top_px >= 215:
         safe_y = max(122, min_head_top_px - 92)
-        print(f"✨ [Title Policy] Positioned 2.8s title strictly above head/hat (head y={min_head_top_px}px -> title y={safe_y}px).")
+        print(f"✨ [Title Policy] Positioned 2.8s title strictly above head/hat (y={safe_y}px).")
         return True, safe_y
 
     if explicit_require:
@@ -2177,7 +2281,6 @@ def resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v_pa
 
 
 def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_dur, max_dur, effective_mode, blueprint):
-    """يُقيّم كل المقاطع الأساسية في الحملة ويحفظ بطاقة هندسة كل مقطع ويرجع قائمة مرتّبة للتبديل التلقائي."""
     rules_schema = manifest.get("rules_schema", {})
     clip_profiles = manifest.get("clip_profiles", {})
     lang_code = rules_schema.get("language", "en")
@@ -2195,7 +2298,7 @@ def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_du
         base_fn = os.path.basename(vp)
         c_prof = clip_profiles.get(base_fn, {})
         total_dur = get_duration(vp)
-        if total_dur < 10.0:
+        if total_dur < 8.0:
             continue
 
         if total_dur <= 65.0:
@@ -2258,7 +2361,6 @@ def evaluate_pool_ranked_candidates(video_paths, manifest, whisper_model, min_du
             shifted_words, min_dur, max_dur, rem_len, archetype=archetype
         )
         if speech_end_rel is not None and raw_end_rel is not None:
-            # ضبط نقطة القطع الدقيقة داخل الفجوة الصامتة بين آخر كلمة والكلمة التالية
             refined_end_rel = raw_end_rel
             if shifted_audio is not None and raw_end_rel > speech_end_rel + 0.06:
                 refined_end_rel = find_quietest_cut_in_window(
@@ -2357,15 +2459,24 @@ def _is_campaign_title_echo(hook, campaign_name, creator):
     if not h_words:
         return True
     overlap = sum(1 for w in h_words if w in ref_words) / float(len(h_words))
-    # السماح بذكر اسم اللعبة أو العلامة ضمن جملة هوك حقيقية، ورفض التكرار الحرفي لاسم الحملة فقط
     return overlap >= 0.80
 
 
+def is_weak_generic_copy(text, campaign_name="", creator=""):
+    """يرفض العناوين والكابشنات الاحتياطية العامة مثل 'best moment' لإجبار النظام على عنوان حقيقي من المقطع."""
+    s = re.sub(r"[#@]\S+", " ", str(text or "")).strip()
+    s = re.sub(r"\s+", " ", s)
+    low = s.lower()
+    if len(low) < 8:
+        return True
+    if any(pat in low for pat in WEAK_GENERIC_COPY_PATTERNS):
+        return True
+    if campaign_name and _is_campaign_title_echo(s, campaign_name, creator):
+        return True
+    return False
+
+
 def _extract_transcript_hook(transcript_text, archetype, prod_kws, lang="en"):
-    """
-    يستخرج عنوان مقدمة قصير وجذاب (3-6 كلمات) من النص الفعلي للمقطع حسب نوع الحملة
-    بدلاً من السقوط في القالب الممل 'WAIT UNTIL THE END'.
-    """
     if not transcript_text or len(transcript_text.strip()) < 15:
         return ""
 
@@ -2384,8 +2495,6 @@ def _extract_transcript_hook(transcript_text, archetype, prod_kws, lang="en"):
     best_score = -1.0
 
     for idx_c, cl in enumerate(clauses):
-        cl_low = cl.lower()
-        # تقسيم الجمل الطويلة على الفواصل لاستخلاص الشق الأقوى (3-6 كلمات)
         sub_parts = [p.strip(" ,;:-") for p in re.split(r",|—|--| - ", cl) if len(p.strip().split()) >= 3]
         if not sub_parts:
             sub_parts = [cl]
@@ -2393,7 +2502,6 @@ def _extract_transcript_hook(transcript_text, archetype, prod_kws, lang="en"):
         for sub in sub_parts:
             toks = [t for t in sub.split() if t]
             if len(toks) > 6:
-                # نختار نافذة من 5-6 كلمات تحتوي على كلمة طاقة أو رقم إن وجدت
                 best_win = toks[:5]
                 for i_t in range(len(toks)):
                     tl = re.sub(r"[^a-z0-9éèêàùç]", "", toks[i_t].lower())
@@ -2429,7 +2537,6 @@ def _extract_transcript_hook(transcript_text, archetype, prod_kws, lang="en"):
                 sc += 4.0
             sc += sum(3.2 for hw in HOOK_HIGH_ENERGY_WORDS if hw in cand_low)
             sc += sum(3.5 for pk in prod_kws if pk in cand_low)
-            # تفضيل جمل الذروة (الثلث الأوسط أو الأخير) في الألعاب والكوميديا، والمقدمة في البودكاست والتطبيقات
             pos_ratio = idx_c / float(max(1, len(clauses) - 1))
             if archetype in ("GAMING_STREAMER", "SPORTS_ACTION", "COMEDY_CLIPS_REACTION"):
                 sc += pos_ratio * 2.2
@@ -2440,7 +2547,7 @@ def _extract_transcript_hook(transcript_text, archetype, prod_kws, lang="en"):
                 best_score = sc
                 best_cand = cand_str
 
-    return best_cand if best_score >= 2.5 else ""
+    return best_cand if best_score >= 2.0 else ""
 
 
 def build_adaptive_hook_headline(ai_hook, manifest, blueprint, transcript_text, active_mode, lang):
@@ -2460,7 +2567,7 @@ def build_adaptive_hook_headline(ai_hook, manifest, blueprint, transcript_text, 
         (not hook)
         or ai_brain.is_meta_placeholder(hook)
         or hook in GENERIC_PLACEHOLDER_HOOKS
-        or _is_campaign_title_echo(hook, c_name, raw_creator)
+        or is_weak_generic_copy(hook, c_name, raw_creator)
         or len(hook.split()) > 7
         or len(hook.split()) < 2
         or any(hook.endswith(be) for be in bad_endings)
@@ -2468,13 +2575,11 @@ def build_adaptive_hook_headline(ai_hook, manifest, blueprint, transcript_text, 
     if not invalid_ai_hook:
         return hook
 
-    # استخراج عنوان مرتبط فعلياً بما قيل أو حدث داخل المقطع
     extracted = _extract_transcript_hook(transcript_text, archetype, prod_kws, lang=lang)
     if extracted:
         print(f"🎯 [Adaptive Hook] Extracted content-driven hook from clip: '{extracted}'")
         return extracted
 
-    # بدائل ذكية مخصصة لكل نمط حملة في حال كان المقطع بصرياً بالكامل دون كلام واضح
     low_tr = (transcript_text or "").lower()
     if lang == "fr":
         archetype_defaults_fr = {
@@ -2599,17 +2704,17 @@ def extract_verbatim_caption_requirements(manifest):
     }
 
 
-def _build_safe_youtube_title(raw_title, hook, clean_creator, required_hashtags, max_len=92):
+def _build_safe_youtube_title(raw_title, hook, clean_creator, campaign_name, required_hashtags, max_len=92):
     cleaned_raw = _sanitize_public_copy(raw_title)
-    if (not cleaned_raw) or ai_brain.is_meta_placeholder(cleaned_raw) or len(cleaned_raw) < 6:
+    if (
+        (not cleaned_raw)
+        or ai_brain.is_meta_placeholder(cleaned_raw)
+        or is_weak_generic_copy(cleaned_raw, campaign_name, clean_creator)
+    ):
         hook_tc = hook.title()
         cleaned_raw = f"{clean_creator} — {hook_tc}" if clean_creator else hook_tc
 
-    body_tokens = []
-    for tok in cleaned_raw.split():
-        if tok.startswith(("#", "@")):
-            continue
-        body_tokens.append(tok)
+    body_tokens = [tok for tok in cleaned_raw.split() if not tok.startswith(("#", "@"))]
 
     generic_tags = {"#viral", "#fyp", "#clips", "#reels", "#shorts", "#foryou"}
     priority_tags = [t for t in (required_hashtags or []) if t.startswith("#") and t.lower() not in generic_tags]
@@ -2620,7 +2725,7 @@ def _build_safe_youtube_title(raw_title, hook, clean_creator, required_hashtags,
             final_tags.append(t)
 
     body = _sanitize_public_copy(" ".join(body_tokens))
-    if not body or body.lower() in ("best moment", "clip", "video"):
+    if not body or is_weak_generic_copy(body, campaign_name, clean_creator):
         hook_tc = hook.title()
         body = f"{clean_creator} — {hook_tc}" if clean_creator else hook_tc
 
@@ -2675,7 +2780,7 @@ def build_packaging(manifest, transcript_text, active_mode, blueprint=None):
 
     def format_platform_caption(raw_cap, specific_mentions, extra_tag):
         base = _sanitize_public_copy(raw_cap or "")
-        if not base or ai_brain.is_meta_placeholder(base):
+        if not base or ai_brain.is_meta_placeholder(base) or is_weak_generic_copy(base, c_name, clean_creator):
             lead = f"{clean_creator}: {hook.title()}" if clean_creator else hook.title()
             base = lead
 
@@ -2722,6 +2827,7 @@ def build_packaging(manifest, transcript_text, active_mode, blueprint=None):
         ai_plan.get("youtube_title") or "",
         hook=hook,
         clean_creator=clean_creator,
+        campaign_name=c_name,
         required_hashtags=hashtags_list,
         max_len=92,
     )
@@ -2873,16 +2979,33 @@ def build_active_word_ass(words, ass_path, layout_mode="full_screen", max_dur=No
     return ass_path
 
 
-def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, active_mode, layout_mode, native_subs, use_hook, blueprint, auto_corrected):
+def write_promo_kit(
+    promo_txt,
+    manifest,
+    ai_plan,
+    final_dur,
+    transcript_str,
+    active_mode,
+    layout_mode,
+    native_subs,
+    use_hook,
+    blueprint,
+    auto_corrected,
+    applied_overlays=None,
+    campaign_audio_used="",
+):
     c_name = manifest["campaign_name"]
     creator = manifest["creator_brand"] or c_name
     payout = manifest.get("payout_rate", "$2.00 / 1K Views")
     plats = [p.upper() for p in ai_plan["target_platforms"]]
     constraints = manifest.get("rules_schema", {}).get("owner_constraints", "")
+    cflags = manifest.get("compliance_flags") or manifest.get("rules_schema", {}).get("compliance_flags") or {}
     audience_note, bio_note = detect_campaign_alerts(manifest)
     sub_note = "NATIVE SOURCE CAPTIONS KEPT (NO OVERLAP)" if native_subs else "GENERATED ACTIVE CAPTIONS (ZERO-OVERLAP)"
     hook_note = "SLEEK 2.8s INTRO TITLE (AUTO-FADE)" if use_hook else "CLEAN FRAME (NO OVERLAY)"
     corr_note = "YES (AUTO-FIXED BLUR/CROP BEFORE EXPORT)" if auto_corrected else "PASSED FIRST TRY"
+    ov_note = ", ".join(applied_overlays) if applied_overlays else "NONE (CLEAN VIDEO)"
+    join_links = cflags.get("requires_community_join") or []
 
     sections = [
         "================================================================================",
@@ -2891,6 +3014,8 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         f"💵 PAYOUT RATE        : {payout}",
         f"🌍 AUDIENCE RULE      : {audience_note}",
         f"🔗 BIO LINK CHECK     : {bio_note}",
+        f"🏷️ BRAND OVERLAYS     : {ov_note}",
+        f"🎵 CAMPAIGN AUDIO     : {campaign_audio_used or 'ORIGINAL CLIP AUDIO'}",
         f"👤 CREATOR / BRAND    : {creator}",
         f"🧠 ARCHETYPE / ANGLE  : {blueprint.get('archetype')} / {blueprint.get('framing_angle_mode')}",
         f"🎬 MODE / LAYOUT      : {active_mode.upper()} ({layout_mode.upper()})",
@@ -2902,12 +3027,20 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         f"🎯 HOOK / ANGLE       : {ai_plan['hook_headline']}",
         f"🏷️ PLATFORM MENTIONS  : {ai_plan['mentions_summary']} | {ai_plan['hashtags_str']}",
         f"⚠️ OWNER RULES        : {constraints or 'Standard compliance'}",
-        "================================================================================",
-        "",
-        "💬 FIRST INTERACTIVE COMMENT (BOOSTS RETENTION & REPLIES):",
-        ai_plan["pinned_comment_bait"],
-        "",
     ]
+    if join_links:
+        sections.append(f"🚪 COMMUNITY JOIN REQ : {', '.join(join_links)}")
+    if cflags.get("requires_analytics_proof"):
+        sections.append("📊 PAYOUT PROOF       : Screen recording of video analytics required at min views.")
+    sections.extend(
+        [
+            "================================================================================",
+            "",
+            "💬 FIRST INTERACTIVE COMMENT (BOOSTS RETENTION & REPLIES):",
+            ai_plan["pinned_comment_bait"],
+            "",
+        ]
+    )
     if "tiktok" in ai_plan["target_platforms"]:
         sections.extend(["--- 🎵 TIKTOK CAPTION ---", ai_plan["tiktok_caption"], ""])
     if "instagram" in ai_plan["target_platforms"]:
@@ -2928,7 +3061,22 @@ def write_promo_kit(promo_txt, manifest, ai_plan, final_dur, transcript_str, act
         f.write("\n".join(sections) + "\n")
 
 
-def write_stage4_metadata(meta_path, final_mp4, promo_txt, manifest, ai_plan, final_dur, active_mode, layout_mode, blueprint, auto_corrected):
+def write_stage4_metadata(
+    meta_path,
+    final_mp4,
+    promo_txt,
+    manifest,
+    ai_plan,
+    final_dur,
+    active_mode,
+    layout_mode,
+    blueprint,
+    auto_corrected,
+    transcript_str="",
+    applied_overlays=None,
+    campaign_audio_used="",
+):
+    rules_schema = manifest.get("rules_schema", {})
     payload = {
         "video_file": os.path.basename(final_mp4),
         "promo_kit_file": os.path.basename(promo_txt),
@@ -2950,6 +3098,11 @@ def write_stage4_metadata(meta_path, final_mp4, promo_txt, manifest, ai_plan, fi
         "instagram_caption": ai_plan["instagram_caption"],
         "pinned_comment_bait": ai_plan["pinned_comment_bait"],
         "required_hashtags": ai_plan["hashtags_list"],
+        "applied_overlays": list(applied_overlays or []),
+        "campaign_audio_used": campaign_audio_used,
+        "compliance_flags": manifest.get("compliance_flags") or rules_schema.get("compliance_flags") or {},
+        "owner_rules": str(rules_schema.get("owner_constraints") or "")[:300],
+        "transcript_summary": str(transcript_str or "")[:400],
         "qa_passed": True,
     }
     with open(meta_path, "w", encoding="utf-8") as f:
@@ -2987,10 +3140,48 @@ def render_candidate_clip(
     clip_dur = get_duration(best_clip)
     dur = min(hard_max_ceiling, max(min(min_d, clip_dur - 0.04), clip_dur - 0.04))
 
+    overlays = resolve_campaign_overlays(manifest)
+    camp_audio_info = overlays.get("campaign_audio")
+    campaign_audio_used = ""
+
     master_wav = os.path.join(WORK_DIR, "master.wav")
-    if has_audio_stream(best_clip):
-        fade_out_d = 0.25 if archetype == "MUSIC_AUDIO_PROMO" else 0.16
-        fade_st = max(0.0, dur - fade_out_d)
+    fade_out_d = 0.25 if archetype == "MUSIC_AUDIO_PROMO" else 0.16
+    fade_st = max(0.0, dur - fade_out_d)
+    clip_has_audio = has_audio_stream(best_clip)
+
+    if camp_audio_info and os.path.exists(camp_audio_info["path"]):
+        ca_path = camp_audio_info["path"]
+        campaign_audio_used = camp_audio_info["label"]
+        if clip_has_audio:
+            v_clip, v_track = ("0.22", "0.95") if archetype == "MUSIC_AUDIO_PROMO" else ("1.00", "0.12")
+            fc_a = (
+                f"[0:a]dynaudnorm=f=150:g=15:p=0.92,volume={v_clip}[a0];"
+                f"[1:a]dynaudnorm=f=150:g=15:p=0.90,volume={v_track}[a1];"
+                f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=2,"
+                f"afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d={fade_out_d:.2f}[aout]"
+            )
+            print(f"🎵 [Audio Mixer] Blending campaign audio '{campaign_audio_used}' (clip={v_clip}, track={v_track}).")
+            run_cmd(
+                [
+                    "ffmpeg", "-y", "-i", best_clip, "-stream_loop", "-1", "-i", ca_path,
+                    "-t", f"{dur:.2f}", "-filter_complex", fc_a, "-map", "[aout]",
+                    "-ar", "44100", "-ac", "2", master_wav,
+                ],
+                check=True,
+                timeout=75,
+            )
+        else:
+            af_chain = f"dynaudnorm=f=150:g=15:p=0.92,afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d={fade_out_d:.2f}"
+            print(f"🎵 [Audio Track] Using campaign audio '{campaign_audio_used}' for silent primary clip.")
+            run_cmd(
+                [
+                    "ffmpeg", "-y", "-stream_loop", "-1", "-i", ca_path,
+                    "-vn", "-t", f"{dur:.2f}", "-af", af_chain, "-ar", "44100", "-ac", "2", master_wav,
+                ],
+                check=True,
+                timeout=65,
+            )
+    elif clip_has_audio:
         af_chain = f"dynaudnorm=f=150:g=15:p=0.92,afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d={fade_out_d:.2f}"
         run_cmd(
             ["ffmpeg", "-y", "-i", best_clip, "-vn", "-t", f"{dur:.2f}", "-af", af_chain, "-ar", "44100", "-ac", "2", master_wav],
@@ -3032,7 +3223,21 @@ def render_candidate_clip(
             else None
         )
 
-    use_hook, hook_top_px = resolve_title_overlay_policy(manifest, layout_mode, active_mode, framed_v, blueprint=blueprint)
+    # تحضير البانر أو الشعار أو الطبقة المتحركة الخاصة بالحملة (إن وُجدت)
+    banner_png, ban_w, ban_h = (None, 0, 0)
+    if overlays["banner"]:
+        banner_png, ban_w, ban_h = prepare_clean_overlay_png(overlays["banner"]["path"], "clean_banner.png")
+
+    logo_png, logo_w, logo_h = (None, 0, 0)
+    if overlays["logo"]:
+        logo_png, logo_w, logo_h = prepare_clean_overlay_png(overlays["logo"]["path"], "clean_logo.png")
+
+    anim_ov = overlays["animated"] if (not banner_png and overlays["animated"]) else None
+    has_top_banner = bool(banner_png or anim_ov)
+
+    use_hook, hook_top_px = resolve_title_overlay_policy(
+        manifest, layout_mode, active_mode, framed_v, blueprint=blueprint, has_top_banner=has_top_banner
+    )
     ov_png = render_hook_overlay(ai_plan["hook_headline"], top_px=hook_top_px) if use_hook else None
 
     cta_rel = manifest.get("cta_overlay", "")
@@ -3047,6 +3252,7 @@ def render_candidate_clip(
     cur_idx = 1
     filter_parts = []
     cur_label = "[0:v]"
+    applied_overlays = []
 
     if ov_png and os.path.exists(ov_png):
         cmd.extend(["-loop", "1", "-t", "2.85", "-r", "30", "-i", ov_png])
@@ -3059,6 +3265,60 @@ def render_candidate_clip(
         cur_label = "[v_hook]"
         cur_idx += 1
 
+    # دمج البانر الشفاف العريض (مثل Twitch Banner) في المنطقة الآمنة المحسوبة بدقة
+    if banner_png and ban_w > 0 and ban_h > 0:
+        sw, sh, ox, oy = compute_safe_banner_geometry(ban_w, ban_h, layout_mode)
+        print(f"🏷️ [Banner Engine] Compositing '{overlays['banner']['label']}' at ({ox},{oy}) size={sw}x{sh} (layout={layout_mode}).")
+        cmd.extend(["-loop", "1", "-t", f"{final_dur:.2f}", "-r", "30", "-i", banner_png])
+        filter_parts.append(
+            f"[{cur_idx}:v]format=rgba,scale={sw}:{sh}:flags=lanczos[ban_s];"
+            f"{cur_label}[ban_s]overlay={ox}:{oy}:shortest=1[v_ban]"
+        )
+        cur_label = "[v_ban]"
+        cur_idx += 1
+        applied_overlays.append(f"BANNER:{overlays['banner']['label']}")
+
+    # أو دمج طبقة متحركة (GIF / شاشة خضراء / فيديو شفاف) إذا لم يوجد بانر ثابت
+    elif anim_ov and os.path.exists(anim_ov["path"]):
+        aw, ah = get_video_dimensions(anim_ov["path"])
+        sw, sh, ox, oy = compute_safe_banner_geometry(aw or 640, ah or 160, layout_mode)
+        bg_type = anim_ov.get("bg_type", "alpha_video")
+        print(f"✨ [Animated Overlay] Compositing '{anim_ov['label']}' ({bg_type}) at ({ox},{oy}) size={sw}x{sh}.")
+        if anim_ov["path"].lower().endswith(".gif"):
+            cmd.extend(["-ignore_loop", "0", "-i", anim_ov["path"]])
+        else:
+            cmd.extend(["-stream_loop", "-1", "-i", anim_ov["path"]])
+        if bg_type == "green_screen":
+            filter_parts.append(
+                f"[{cur_idx}:v]scale={sw}:{sh}:flags=lanczos,colorkey=0x00FF00:0.28:0.12[anim_s];"
+                f"{cur_label}[anim_s]overlay={ox}:{oy}:shortest=1[v_anim]"
+            )
+        else:
+            filter_parts.append(
+                f"[{cur_idx}:v]format=rgba,scale={sw}:{sh}:flags=lanczos[anim_s];"
+                f"{cur_label}[anim_s]overlay={ox}:{oy}:shortest=1[v_anim]"
+            )
+        cur_label = "[v_anim]"
+        cur_idx += 1
+        applied_overlays.append(f"ANIMATED:{anim_ov['label']}")
+
+    # دمج شعار الزاوية الشفاف في الزاوية العلوية اليسرى الآمنة (بعيداً عن أزرار تيك توك ويوتيوب)
+    if logo_png and logo_w > 0 and logo_h > 0:
+        l_scale = min(160.0 / float(logo_w), 160.0 / float(logo_h))
+        lw = max(2, int(round(logo_w * l_scale)) // 2 * 2)
+        lh = max(2, int(round(logo_h * l_scale)) // 2 * 2)
+        lox = 48
+        loy = 265 if (use_hook and layout_mode == "full_screen") else 138
+        print(f"🔖 [Logo Engine] Compositing '{overlays['logo']['label']}' at ({lox},{loy}) size={lw}x{lh}.")
+        cmd.extend(["-loop", "1", "-t", f"{final_dur:.2f}", "-r", "30", "-i", logo_png])
+        filter_parts.append(
+            f"[{cur_idx}:v]format=rgba,scale={lw}:{lh}:flags=lanczos[logo_s];"
+            f"{cur_label}[logo_s]overlay={lox}:{loy}:shortest=1[v_logo]"
+        )
+        cur_label = "[v_logo]"
+        cur_idx += 1
+        applied_overlays.append(f"LOGO:{overlays['logo']['label']}")
+
     if has_cta:
         cmd.extend(["-stream_loop", "-1", "-i", cta_path])
         filter_parts.append(
@@ -3068,6 +3328,7 @@ def render_candidate_clip(
         )
         cur_label = "[v_cta]"
         cur_idx += 1
+        applied_overlays.append("CTA:cta_overlay.mp4")
 
     audio_idx = cur_idx
     cmd.extend(["-i", master_wav])
@@ -3082,7 +3343,7 @@ def render_candidate_clip(
         filter_parts.append(f"{cur_label}{','.join(tail_ops)}[v_out]")
         final_v_map = "[v_out]"
     else:
-        final_v_map = cur_label
+        final_v_map = cur_label if filter_parts else "0:v"
 
     if filter_parts:
         cmd.extend(["-filter_complex", ";".join(filter_parts)])
@@ -3112,10 +3373,12 @@ def render_candidate_clip(
     write_promo_kit(
         promo_txt, manifest, ai_plan, final_dur, transcript_str,
         active_mode, layout_mode, has_native_subs, use_hook, blueprint, auto_corrected,
+        applied_overlays=applied_overlays, campaign_audio_used=campaign_audio_used,
     )
     write_stage4_metadata(
         meta_json, final_mp4, promo_txt, manifest, ai_plan,
         final_dur, active_mode, layout_mode, blueprint, auto_corrected,
+        transcript_str=transcript_str, applied_overlays=applied_overlays, campaign_audio_used=campaign_audio_used,
     )
     return {
         "mp4": final_mp4,
@@ -3126,12 +3389,13 @@ def render_candidate_clip(
         "native_subs": has_native_subs,
         "use_hook": use_hook,
         "auto_corrected": auto_corrected,
+        "applied_overlays": applied_overlays,
         "dur": final_dur,
     }
 
 
 def main():
-    print(f"🚀 [Stage 3] Adaptive AI Video Studio + Split-Zone Auto-Corrector (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 3] Adaptive AI Video Studio + Universal Overlay Engine (Brain: {ai_brain.get_active_ollama_model()})...")
     manifest_path = os.path.join(POOL_DIR, "manifest.json")
     if not os.path.exists(manifest_path):
         print("❌ No manifest.json found in Harvested_Pool/. Run Stage 2 first.")
@@ -3156,7 +3420,8 @@ def main():
     if not pool_videos:
         pool_videos = sorted(
             p for p in glob.glob(os.path.join(POOL_DIR, "*.mp4"))
-            if os.path.basename(p) != "cta_overlay.mp4" and not os.path.basename(p).startswith("bg_silent_")
+            if os.path.basename(p) != "cta_overlay.mp4"
+            and not os.path.basename(p).startswith(("bg_silent_", "anim_overlay_"))
         )
     if not pool_videos:
         print("❌ No primary pool videos found in Harvested_Pool/.")
@@ -3180,7 +3445,8 @@ def main():
     print(
         f"🧠 [Campaign Blueprint Loaded] Archetype={blueprint.get('archetype')} | "
         f"Framing={blueprint.get('framing_angle_mode')} | MaxZoom={blueprint.get('max_safe_zoom')} | "
-        f"SplitPolicy={blueprint.get('split_screen_policy')} | SilentBG={bool(silent_bg_path)}"
+        f"SplitPolicy={blueprint.get('split_screen_policy')} | SilentBG={bool(silent_bg_path)} | "
+        f"Banners={len(manifest.get('banner_overlays') or [])} | Logos={len(manifest.get('logo_overlays') or [])}"
     )
 
     effective_mode, require_focus = resolve_effective_content_mode(manifest, blueprint)
@@ -3228,8 +3494,9 @@ def main():
     queued_count = len(glob.glob(os.path.join(OUTPUT_DIR, "*_meta.json")))
     print(
         f"✅ STAGE 3 COMPLETE ({result['active_mode']} / {result['layout_mode']} / "
-        f"AutoCorrected={result['auto_corrected']} / NativeSubs={result['native_subs']} / "
-        f"IntroTitle={result['use_hook']} / Dur={result['dur']:.1f}s | Queue={queued_count}): {result['mp4']}"
+        f"Overlays={result['applied_overlays']} / AutoCorrected={result['auto_corrected']} / "
+        f"NativeSubs={result['native_subs']} / IntroTitle={result['use_hook']} / "
+        f"Dur={result['dur']:.1f}s | Queue={queued_count}): {result['mp4']}"
     )
 
 

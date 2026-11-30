@@ -35,7 +35,8 @@ EXTRACTED_CAMPAIGN_RULES:
 
 
 https://docs.google.com/document/d/1N-Y9i1UKyA2YvykI0Qw24x2FiEDxGAoX2IBiznmDk_Q/edit?usp=drivesdk
-https://m.twitch.tv/brettliftsxp/home
+https://www.twitch.tv/brettliftsxp/videos
+
 https://www.youtube.com/@BrettLiftsXP
 https://drive.google.com/drive/folders/11Hs24tWK1LYCjLqBxcMfEpe0dOUSUHjc
 

@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+import base64
+from datetime import datetime, timedelta, timezone
 import glob
 import html as html_lib
 import json
@@ -38,6 +39,11 @@ MIN_ACCEPTABLE_WIDTH = 420
 MIN_ACCEPTABLE_HEIGHT = 360
 MIN_ACCEPTABLE_SHARPNESS = 16.0
 
+BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+)
+
 STRICT_BANNED_KEYWORDS = [
     "casino", "roulette", "gambling", "betting", "sportsbook", "poker", "blackjack",
     "slot machine", "slots", "stake.com", "roobet", "1xbet", "bet365", "parions",
@@ -52,11 +58,15 @@ NON_ASSET_HOSTS = {
     "contentrewards.com", "www.contentrewards.com",
     "t.me", "telegram.me", "www.telegram.me",
     "discord.gg", "discord.com", "www.discord.com",
+}
+
+SOCIAL_PROFILE_OR_POST_HOSTS = {
     "twitter.com", "www.twitter.com", "mobile.twitter.com",
     "x.com", "www.x.com", "mobile.x.com",
     "tiktok.com", "www.tiktok.com", "vt.tiktok.com", "vm.tiktok.com", "m.tiktok.com",
     "instagram.com", "www.instagram.com",
     "facebook.com", "www.facebook.com", "fb.watch",
+    "reddit.com", "www.reddit.com", "v.redd.it",
 }
 
 KNOWN_DOC_OR_STORAGE_DOMAINS = (
@@ -67,6 +77,24 @@ KNOWN_DOC_OR_STORAGE_DOMAINS = (
     "notion.so",
     "notion.site",
     "notion.com",
+    "onedrive.live.com",
+    "1drv.ms",
+    "sharepoint.com",
+    "mediafire.com",
+    "gofile.io",
+    "pixeldrain.com",
+    "box.com",
+    "mega.nz",
+)
+
+KNOWN_LINK_HUB_DOMAINS = (
+    "linktr.ee",
+    "beacons.ai",
+    "carrd.co",
+    "bio.site",
+    "bento.me",
+    "campsite.bio",
+    "koji.to",
 )
 
 KNOWN_VIDEO_PLATFORM_DOMAINS = (
@@ -81,6 +109,7 @@ KNOWN_VIDEO_PLATFORM_DOMAINS = (
     "streamable.com",
     "dailymotion.com",
     "medal.tv",
+    "soundcloud.com",
 )
 
 BACKGROUND_ROLE_HINTS = (
@@ -90,8 +119,29 @@ BACKGROUND_ROLE_HINTS = (
     "gta_ramp", "mega_ramp", "minecraft_parkour", "temple_run",
 )
 
+OVERLAY_NAME_HINTS = (
+    "banner", "logo", "watermark", "overlay", "sticker", "badge",
+    "greenscreen", "green_screen", "chroma", "cta", "twitch-style",
+    "twitch_style", "lower_third", "lowerthird", "bug", "promo_bar",
+)
+
+EXAMPLE_SECTION_RE = re.compile(
+    r"^\s*(?:#+\s*)?(?:current\s+clips?(?:\s*/\s*ideas?)?|examples?|example\s+clips?|"
+    r"clip\s+examples?|ideas?|inspiration|sample\s+clips?|reference\s+(?:clips?|videos?))\s*:?\s*$",
+    flags=re.IGNORECASE,
+)
+
+MAJOR_SECTION_RE = re.compile(
+    r"^\s*(?:#+\s*)?(?:campaign\s+rules|requirements?|assets?|platform\s+requirements|"
+    r"in-video\s+requirement|payouts?|links?|resources?|sources?|downloads?)\s*:?\s*$",
+    flags=re.IGNORECASE,
+)
+
 VIDEO_EXT_RE = re.compile(r"\.(?:mp4|mov|mkv|webm|m4v|avi)\b", flags=re.IGNORECASE)
 DOC_EXT_RE = re.compile(r"\.(?:txt|md|pdf|docx|doc|xlsx|xls|csv)\b", flags=re.IGNORECASE)
+IMAGE_EXT_RE = re.compile(r"\.(?:png|webp|jpg|jpeg|gif|svg)\b", flags=re.IGNORECASE)
+AUDIO_EXT_RE = re.compile(r"\.(?:mp3|wav|m4a|aac|ogg|flac)\b", flags=re.IGNORECASE)
+ARCHIVE_EXT_RE = re.compile(r"\.zip\b", flags=re.IGNORECASE)
 
 
 def _load_face_cascade():
@@ -109,6 +159,25 @@ def _load_face_cascade():
 FACE_CASCADE = _load_face_cascade()
 
 
+def _init_optional_yt_cookies():
+    raw_cookies = os.environ.get("YT_COOKIES_TXT", "").strip()
+    if not raw_cookies:
+        return ""
+    cookie_path = os.path.join(TEMP_DL, "yt_cookies.txt")
+    try:
+        with open(cookie_path, "w", encoding="utf-8") as f:
+            f.write(raw_cookies + "\n")
+        if os.path.getsize(cookie_path) > 40:
+            print("🍪 [YouTube Auth] Loaded YT_COOKIES_TXT from environment secret.")
+            return cookie_path
+    except Exception:
+        pass
+    return ""
+
+
+YT_COOKIES_FILE = _init_optional_yt_cookies()
+
+
 def build_safe_url(host_parts, path_parts=None):
     base = "https://" + ".".join(host_parts)
     if path_parts:
@@ -120,13 +189,47 @@ def clean_and_normalize_url(raw_url):
     u = html_lib.unescape(str(raw_url)).strip().replace("[", "").replace("]", "")
     if "](" in u:
         u = u.split("](")[-1]
-    m = re.search(r"https?://[^\s\"'<>)\]]+", u)
+    m = re.search(r"https?://[^\s\"'<>)\]]+", u, flags=re.IGNORECASE)
     if m:
         u = m.group(0)
     u = u.rstrip(".,;)]>'\"")
-    u = re.sub(r"^Https://", "https://", u)
-    u = re.sub(r"^Http://", "http://", u)
+    u = re.sub(r"^https://", "https://", u, flags=re.IGNORECASE)
+    u = re.sub(r"^http://", "http://", u, flags=re.IGNORECASE)
     return u
+
+
+def normalize_video_platform_url(url):
+    """يحوّل روابط الهواتف والصفحات الرئيسية للبثوث (مثل m.twitch.tv/user/home) إلى روابط VOD قياسية صالحة للسحب."""
+    clean_u = clean_and_normalize_url(url)
+    try:
+        parsed = urlparse(clean_u)
+        host = (parsed.netloc or "").lower().split(":")[0]
+        path = (parsed.path or "").strip("/")
+        segs = [s for s in path.split("/") if s]
+
+        # تطبيع روابط Twitch (m.twitch.tv/user/home -> www.twitch.tv/user/videos)
+        if host in ("twitch.tv", "www.twitch.tv", "m.twitch.tv", "mobile.twitch.tv"):
+            reserved = {"videos", "directory", "downloads", "settings", "subscriptions", "inventory", "wallet", "search", "p"}
+            if segs and segs[0].lower() not in reserved:
+                channel = segs[0]
+                if len(segs) == 1 or (len(segs) == 2 and segs[1].lower() in ("home", "about", "schedule", "chat")):
+                    norm = f"https://www.twitch.tv/{channel}/videos"
+                    if norm != clean_u:
+                        print(f"🔧 [URL Normalizer] Twitch link normalized: {clean_u} -> {norm}")
+                    return norm
+                if host != "www.twitch.tv":
+                    return f"https://www.twitch.tv/{'/'.join(segs)}"
+
+        # تطبيع روابط Kick (kick.com/user -> kick.com/user/videos)
+        if host in ("kick.com", "www.kick.com", "m.kick.com"):
+            reserved_k = {"categories", "browse", "video", "clip", "search"}
+            if len(segs) == 1 and segs[0].lower() not in reserved_k:
+                return f"https://kick.com/{segs[0]}/videos"
+            if len(segs) == 2 and segs[1].lower() in ("home", "about"):
+                return f"https://kick.com/{segs[0]}/videos"
+    except Exception:
+        pass
+    return clean_u
 
 
 def unwrap_google_redirect(url):
@@ -137,23 +240,52 @@ def unwrap_google_redirect(url):
             qs = parse_qs(parsed.query)
             target = qs.get("q") or qs.get("url")
             if target and target[0]:
-                return clean_and_normalize_url(unquote(target[0]))
+                return normalize_video_platform_url(unquote(target[0]))
     except Exception:
         pass
-    return clean_u
+    return normalize_video_platform_url(clean_u)
 
 
 def extract_all_clean_urls(text):
     if not text:
         return []
-    norm = re.sub(r"\bHttps://", "https://", str(text))
-    norm = re.sub(r"\bHttp://", "http://", norm)
     out = []
-    for rm in re.findall(r"https?://[^\s\"'<>)\]]+", norm):
+    for rm in re.findall(r"https?://[^\s\"'<>)\]]+", str(text), flags=re.IGNORECASE):
         cu = unwrap_google_redirect(rm)
         if cu and len(cu) > 12 and cu not in out:
             out.append(cu)
     return out
+
+
+def extract_source_vs_example_urls(text):
+    """يفصل بين روابط المصادر/الأصول الحقيقية وروابط قسم الأمثلة (Current Clips/Ideas) حتى لا يعاد رفع مقاطع منشورة."""
+    source_urls = []
+    example_urls = []
+    in_examples = False
+
+    for line in str(text or "").splitlines():
+        st = line.strip()
+        if EXAMPLE_SECTION_RE.match(st):
+            in_examples = True
+            continue
+        if MAJOR_SECTION_RE.match(st):
+            in_examples = False
+            continue
+
+        line_urls = extract_all_clean_urls(st)
+        for u in line_urls:
+            ul = u.lower()
+            is_always_asset = _host_matches(urlparse(u).netloc, KNOWN_DOC_OR_STORAGE_DOMAINS) or any(
+                k in st.lower() for k in ("assets", "banner", "logo", "requirement", "rules", "drive")
+            )
+            if in_examples and not is_always_asset:
+                if u not in example_urls:
+                    example_urls.append(u)
+            else:
+                if u not in source_urls:
+                    source_urls.append(u)
+
+    return source_urls, example_urls
 
 
 def _host_matches(host, domain_tuple):
@@ -169,16 +301,53 @@ def is_notion_url(u):
     return _host_matches(host, ("notion.so", "notion.site", "notion.com"))
 
 
-def is_direct_media_or_doc_file_url(u):
+def is_link_hub_url(u):
+    try:
+        host = (urlparse(u.strip()).netloc or "").lower().split(":")[0]
+    except Exception:
+        return False
+    return _host_matches(host, KNOWN_LINK_HUB_DOMAINS)
+
+
+def is_direct_downloadable_file_url(u):
     try:
         path = (urlparse(u.strip()).path or "").lower()
     except Exception:
         return False
-    return bool(VIDEO_EXT_RE.search(path) or DOC_EXT_RE.search(path))
+    return bool(
+        VIDEO_EXT_RE.search(path)
+        or DOC_EXT_RE.search(path)
+        or IMAGE_EXT_RE.search(path)
+        or AUDIO_EXT_RE.search(path)
+        or ARCHIVE_EXT_RE.search(path)
+    )
+
+
+def is_social_direct_media_post(u):
+    """يقبل روابط منشورات الفيديو الصريحة على السوشيال (مثل /video/ أو /reel/ أو /status/) ويتجاهل صفحات الحسابات."""
+    try:
+        parsed = urlparse(u.strip())
+        host = (parsed.netloc or "").lower().split(":")[0]
+        path = (parsed.path or "").lower()
+    except Exception:
+        return False
+    if host not in SOCIAL_PROFILE_OR_POST_HOSTS:
+        return False
+    if "tiktok.com" in host and ("/video/" in path or host in ("vt.tiktok.com", "vm.tiktok.com")):
+        return True
+    if "instagram.com" in host and ("/reel/" in path or "/p/" in path):
+        return True
+    if ("x.com" in host or "twitter.com" in host) and "/status/" in path:
+        return True
+    if ("reddit.com" in host and "/comments/" in path) or host == "v.redd.it":
+        return True
+    if host == "fb.watch" or ("facebook.com" in host and ("/reel/" in path or "/videos/" in path)):
+        return True
+    return False
 
 
 def is_real_asset_url(u):
-    """يقبل روابط المستندات والتخزين ومنصات الفيديو والملفات المباشرة فقط، ويتجاهل الروابط الترويجية."""
+    """يقبل كل روابط المستندات والتخزين السحابي ومنصات الفيديو والصوت وصفحات التجميع والملفات المباشرة."""
     try:
         parsed = urlparse(u.strip())
         host = (parsed.netloc or "").lower().split(":")[0]
@@ -191,9 +360,15 @@ def is_real_asset_url(u):
         return False
     if _host_matches(host, KNOWN_DOC_OR_STORAGE_DOMAINS):
         return True
+    if _host_matches(host, KNOWN_LINK_HUB_DOMAINS):
+        return True
     if _host_matches(host, KNOWN_VIDEO_PLATFORM_DOMAINS):
         return True
-    return is_direct_media_or_doc_file_url(u)
+    if is_direct_downloadable_file_url(u):
+        return True
+    if is_social_direct_media_post(u):
+        return True
+    return False
 
 
 def is_content_ethically_clean(text):
@@ -255,7 +430,7 @@ def run_cmd(cmd, check=False, timeout=180):
 
 
 def get_duration(file_path):
-    if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 15000:
+    if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 8000:
         return 0.0
     try:
         res = run_cmd(
@@ -341,29 +516,245 @@ if HAS_PROXYCHAINS:
 
 
 # ==============================================================================
-# PRE-HARVEST VISUAL, GEOMETRY & ROLE SCANNER (Prevents Blurry/Swapped Footage)
+# UNIVERSAL MAGIC-BYTE DETECTOR & IMAGE / OVERLAY / AUDIO ASSET CLASSIFIER
 # ==============================================================================
 
 
-def is_black_screen_cta_overlay(video_path):
+def detect_local_file_kind(file_path, label=""):
+    """يكشف النوع الحقيقي لأي ملف منزّل عبر بصمته الثنائية (Magic Bytes) وامتداده حتى لو كان بلا امتداد."""
+    if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) < 20:
+        return "unknown", ""
+
+    head = b""
+    try:
+        with open(file_path, "rb") as f:
+            head = f.read(64)
+    except Exception:
+        return "unknown", ""
+
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image", ".png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image", ".jpg"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image", ".gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image", ".webp"
+    if head.startswith(b"%PDF-"):
+        return "doc_file", ".pdf"
+    if head.startswith(b"PK\x03\x04"):
+        low_l = f"{file_path} {label}".lower()
+        if ".docx" in low_l:
+            return "doc_file", ".docx"
+        if ".xlsx" in low_l:
+            return "doc_file", ".xlsx"
+        try:
+            with zipfile.ZipFile(file_path, "r") as zf:
+                names = set(zf.namelist())
+                if "word/document.xml" in names:
+                    return "doc_file", ".docx"
+                if "xl/workbook.xml" in names:
+                    return "doc_file", ".xlsx"
+        except Exception:
+            pass
+        return "archive", ".zip"
+    if b"<svg" in head.lower():
+        return "image", ".svg"
+    if head.startswith((b"ID3", b"\xff\xfb", b"\xff\xf3", b"\xff\xf2", b"OggS", b"fLaC")) or (
+        head[:4] == b"RIFF" and head[8:12] == b"WAVE"
+    ):
+        ext_m = AUDIO_EXT_RE.search(label or file_path)
+        return "audio", (ext_m.group(0).lower() if ext_m else ".mp3")
+
+    # فحص ffprobe لتفريق الفيديو عن الصوت النقي (مثل m4a)
+    try:
+        res_v = run_cmd(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", file_path],
+            timeout=10,
+        )
+        if "video" in (res_v.stdout or "").lower():
+            return "video", ".mp4"
+        res_a = run_cmd(
+            ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_type", "-of", "csv=p=0", file_path],
+            timeout=10,
+        )
+        if "audio" in (res_a.stdout or "").lower():
+            return "audio", ".m4a"
+    except Exception:
+        pass
+
+    if DOC_EXT_RE.search(label or file_path):
+        return "doc_file", os.path.splitext(label or file_path)[1].lower() or ".txt"
+    return "unknown", ""
+
+
+def ensure_file_extension(file_path, ext):
+    if not ext or file_path.lower().endswith(ext.lower()):
+        return file_path
+    new_p = file_path + ext
+    try:
+        os.rename(file_path, new_p)
+        return new_p
+    except Exception:
+        return file_path
+
+
+def classify_image_asset(img_path, label, asset_bundle):
+    """
+    يصنّف أي صورة/بانر/شعار تلقائياً باستخدام أبعادها وقناة الشفافية:
+    - بانر عريض شفاف (مثل Twitch Banner) -> banner_overlays
+    - شعار مربع/دائري شفاف -> logo_overlays
+    - GIF متحرك -> animated_overlays
+    - صور كاملة/منتجات -> broll_images
+    """
+    if not img_path or not os.path.exists(img_path):
+        return False
+
+    low_lbl = f"{label} {os.path.basename(img_path)}".lower()
+    ext = os.path.splitext(img_path)[1].lower()
+
+    if ext == ".gif":
+        w, h = get_video_dimensions(img_path)
+        dur = get_duration(img_path)
+        print(f"   ✨ [Animated GIF Overlay] '{label}' ({w}x{h}, {dur:.1f}s)")
+        asset_bundle["animated_overlays"].append(
+            {"path": img_path, "label": label, "width": w, "height": h, "duration_sec": round(dur, 2), "bg_type": "alpha_gif"}
+        )
+        return True
+
+    if ext == ".svg":
+        # تحويل SVG إلى PNG شفاف عبر ffmpeg أو rsvg إن أمكن
+        out_png = img_path + ".png"
+        if shutil.which("rsvg-convert"):
+            run_cmd(["rsvg-convert", "-o", out_png, img_path], timeout=20)
+        if os.path.exists(out_png) and os.path.getsize(out_png) > 200:
+            img_path = out_png
+            ext = ".png"
+        else:
+            return False
+
+    img = cv2.imread(img_path, cv2.IMREAD_UNCHANGED)
+    if img is None or img.size == 0:
+        return False
+
+    h, w = img.shape[:2]
+    if w < 48 or h < 32:
+        return False
+
+    channels = img.shape[2] if img.ndim == 3 else 1
+    has_real_alpha = False
+    if channels == 4:
+        alpha = img[:, :, 3]
+        transparent_ratio = float(np.mean(alpha < 245))
+        has_real_alpha = transparent_ratio >= 0.03
+
+    aspect = round(w / max(1, h), 3)
+    name_is_banner = any(k in low_lbl for k in ("banner", "twitch-style", "twitch_style", "bar", "strip", "lower_third", "watermark"))
+    name_is_logo = any(k in low_lbl for k in ("logo", "icon", "badge", "emblem", "brandmark"))
+    name_is_overlay = name_is_banner or name_is_logo or any(k in low_lbl for k in OVERLAY_NAME_HINTS)
+
+    rec = {
+        "path": img_path,
+        "label": label,
+        "width": w,
+        "height": h,
+        "aspect_ratio": aspect,
+        "has_alpha": has_real_alpha,
+        "ext": ext or ".png",
+    }
+
+    if (has_real_alpha and aspect >= 1.85) or (name_is_banner and aspect >= 1.6):
+        rec["kind"] = "banner_overlay"
+        print(f"   🏷️ [Banner Overlay Detected] '{label}' ({w}x{h} | ratio={aspect} | alpha={has_real_alpha})")
+        asset_bundle["banner_overlays"].append(rec)
+        return True
+
+    if (has_real_alpha and 0.45 <= aspect < 1.85) or (name_is_logo and (has_real_alpha or max(w, h) <= 1200)):
+        rec["kind"] = "logo_overlay"
+        print(f"   🔖 [Logo Overlay Detected] '{label}' ({w}x{h} | ratio={aspect} | alpha={has_real_alpha})")
+        asset_bundle["logo_overlays"].append(rec)
+        return True
+
+    if has_real_alpha and name_is_overlay:
+        rec["kind"] = "banner_overlay" if aspect >= 1.5 else "logo_overlay"
+        bucket = "banner_overlays" if aspect >= 1.5 else "logo_overlays"
+        print(f"   🏷️ [Transparent Overlay Detected] '{label}' -> {bucket} ({w}x{h})")
+        asset_bundle[bucket].append(rec)
+        return True
+
+    rec["kind"] = "broll_image"
+    print(f"   🖼️ [Campaign Image / B-Roll] '{label}' ({w}x{h} | alpha={has_real_alpha})")
+    asset_bundle["broll_images"].append(rec)
+    return True
+
+
+def classify_audio_asset(audio_path, label, asset_bundle):
+    dur = get_duration(audio_path)
+    if dur < 2.0:
+        return False
+    print(f"   🎵 [Campaign Audio Asset] '{label}' ({dur:.1f}s)")
+    asset_bundle["campaign_audio"].append({"path": audio_path, "label": label, "duration_sec": round(dur, 2)})
+    return True
+
+
+def detect_overlay_video_type(video_path, label=""):
+    """يكشف إذا كان ملف الفيديو عبارة عن طبقة تراكبية (شاشة سوداء CTA، خلفية خضراء، أو قناة شفافة)."""
+    dur = get_duration(video_path)
+    if dur <= 0:
+        return ""
+
+    # فحص وجود قناة شفافة حقيقية (WebM VP8/VP9 alpha أو MOV ProRes 4444)
+    try:
+        res_pix = run_cmd(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt", "-of", "csv=p=0", video_path],
+            timeout=10,
+        )
+        pix = (res_pix.stdout or "").strip().lower()
+        if any(a in pix for a in ("yuva", "rgba", "argb", "bgra", "gbrap")):
+            return "alpha_video"
+    except Exception:
+        pass
+
     cap = cv2.VideoCapture(video_path)
     w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
     h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
     total_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-    if w <= 0 or h <= 0 or total_f < 15:
+    if w <= 0 or h <= 0 or total_f < 10:
         cap.release()
-        return False
+        return ""
 
     black_top_hits = 0
+    green_hits = 0
     for ratio in (0.2, 0.4, 0.6, 0.8):
-        cap.set(cv2.CAP_PROP_POS_FRAMES, int(total_f * ratio))
+        cap.set(cv2.CAP_PROP_POS_FRAMES, min(total_f - 1, int(total_f * ratio)))
         ret, frame = cap.read()
-        if ret and frame is not None:
-            top_gray = cv2.cvtColor(frame[: int(h * 0.65), :], cv2.COLOR_BGR2GRAY)
-            if float(np.mean(top_gray < 18)) > 0.85 and float(np.mean(top_gray)) < 12.0:
-                black_top_hits += 1
+        if not ret or frame is None:
+            continue
+        top_gray = cv2.cvtColor(frame[: int(h * 0.65), :], cv2.COLOR_BGR2GRAY)
+        if float(np.mean(top_gray < 18)) > 0.85 and float(np.mean(top_gray)) < 12.0:
+            black_top_hits += 1
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        green_mask = (hsv[:, :, 0] >= 35) & (hsv[:, :, 0] <= 85) & (hsv[:, :, 1] >= 90) & (hsv[:, :, 2] >= 60)
+        if float(np.mean(green_mask)) > 0.45:
+            green_hits += 1
     cap.release()
-    return black_top_hits >= 3
+
+    if green_hits >= 3:
+        return "green_screen"
+    if black_top_hits >= 3:
+        return "black_screen_cta"
+    if dur <= 22.0 and any(k in str(label).lower() for k in ("greenscreen", "green_screen", "chroma", "banner_anim", "overlay")):
+        return "short_overlay"
+    return ""
+
+
+def is_black_screen_cta_overlay(video_path):
+    return detect_overlay_video_type(video_path) == "black_screen_cta"
+
+
+# ==============================================================================
+# PRE-HARVEST VISUAL, GEOMETRY & ROLE SCANNER (Prevents Blurry/Swapped Footage)
+# ==============================================================================
 
 
 def _detect_burned_subtitles_in_frame(frame, is_portrait):
@@ -378,7 +769,6 @@ def _detect_burned_subtitles_in_frame(frame, is_portrait):
         return False
 
     hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
-    # نصوص صفراء/زاهية مشبعة أو نصوص بيضاء عالية التباين بحواف سوداء
     bright_colored = (hsv[:, :, 1] > 155) & (hsv[:, :, 2] > 165)
     bright_white = (hsv[:, :, 1] < 38) & (hsv[:, :, 2] > 232)
     gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
@@ -409,10 +799,8 @@ def _detect_face_layout_in_frame(gray_frame):
 
 
 def is_background_role_candidate(label, url="", rules=None):
-    """يميز المقاطع المخصصة للخلفية (gameplay / satisfying / b-roll) حتى لا تختلط بالمحتوى الرئيسي."""
     combo = f"{label or ''} {url or ''}".lower()
     if any(h in combo for h in BACKGROUND_ROLE_HINTS):
-        # في حملات الألعاب، فيديو الستريمر هو المحتوى الأساسي وليس خلفية ثانوية
         bp = (rules or {}).get("production_blueprint", {})
         if bp.get("archetype") == "GAMING_STREAMER" and not any(
             x in combo for x in ("b-roll", "broll", "b_roll", "background", "bg_clip", "split_bg")
@@ -423,11 +811,6 @@ def is_background_role_candidate(label, url="", rules=None):
 
 
 def inspect_video_geometry_and_quality(video_path, label, rules):
-    """
-    سكانر جودة وهندسة شامل لكل مقطع خام قبل حفظه في Pool:
-    يفحص الأبعاد، الحدة، التجمّد، الترجمة المدمجة، مواقع الوجوه، الصوت،
-    ويصدر توصية إطار وزاوية تصوير مخصّصة لهذا المقطع تحديداً لملف studio.py.
-    """
     dur = get_duration(video_path)
     w, h = get_video_dimensions(video_path)
     cap = cv2.VideoCapture(video_path)
@@ -461,7 +844,7 @@ def inspect_video_geometry_and_quality(video_path, label, rules):
         "reject_reason": "",
     }
 
-    if dur < 8.0 or w < MIN_ACCEPTABLE_WIDTH or h < MIN_ACCEPTABLE_HEIGHT or total_f < 15:
+    if dur < 7.0 or w < MIN_ACCEPTABLE_WIDTH or h < MIN_ACCEPTABLE_HEIGHT or total_f < 15:
         cap.release()
         profile["reject_reason"] = f"too_short_or_low_res ({dur:.1f}s, {w}x{h})"
         return profile
@@ -487,7 +870,6 @@ def inspect_video_geometry_and_quality(video_path, label, rules):
         if float(np.mean(gray < 16)) > 0.88:
             black_hits += 1
 
-        # قياس الحدة الكلية والعلوية والوسطى لمنع دخول خامات مشوشة أو مكسورة
         norm_gray = cv2.resize(gray, (480, max(120, int(480 * fh / max(1, fw))))) if fw > 480 else gray
         nh, nw = norm_gray.shape[:2]
         sharp_all.append(float(cv2.Laplacian(norm_gray, cv2.CV_64F).var()))
@@ -558,7 +940,6 @@ def inspect_video_geometry_and_quality(video_path, label, rules):
     else:
         profile["face_layout"] = "no_face_scene"
 
-    # استنتاج الإطار وزاوية التصوير المثالية لهذا المقطع بناءً على خطة الحملة + هندسة الفيديو الفعلية
     bp = (rules or {}).get("production_blueprint", {})
     bp_frame = bp.get("framing_angle_mode", "ADAPTIVE_CENTER_FACE_SAFE")
     try:
@@ -585,7 +966,6 @@ def inspect_video_geometry_and_quality(video_path, label, rules):
         profile["recommended_clip_framing"] = "CONTAIN_FIT_BLUR_BG"
         profile["recommended_max_zoom"] = min(1.15, bp_zoom)
 
-    # حماية إضافية: إذا كانت الدقة المتوسطة أقل من 720p نمنع أي تكبير يسبّب بكسلة
     if min(w, h) < 700:
         profile["recommended_max_zoom"] = min(profile["recommended_max_zoom"], 1.08)
 
@@ -599,19 +979,29 @@ def classify_video_candidate(
     fallback_list,
     overlay_list,
     bg_clean_list,
+    asset_bundle,
     rules,
     source_key="",
     source_url="",
     blacklist=None,
 ):
-    dur = get_duration(video_path)
-    if dur < 8.0:
-        return False
-
-    if is_black_screen_cta_overlay(video_path):
+    ov_type = detect_overlay_video_type(video_path, label)
+    if ov_type == "black_screen_cta":
         print(f"   🏷️ CTA Overlay Banner detected: '{label}'")
         overlay_list.append(video_path)
         return True
+    if ov_type in ("green_screen", "alpha_video", "short_overlay"):
+        w, h = get_video_dimensions(video_path)
+        dur = get_duration(video_path)
+        print(f"   ✨ Animated Video Overlay detected ({ov_type}): '{label}' ({w}x{h}, {dur:.1f}s)")
+        asset_bundle["animated_overlays"].append(
+            {"path": video_path, "label": label, "width": w, "height": h, "duration_sec": round(dur, 2), "bg_type": ov_type}
+        )
+        return True
+
+    dur = get_duration(video_path)
+    if dur < 7.0:
+        return False
 
     prof = inspect_video_geometry_and_quality(video_path, label, rules)
     if prof["reject_reason"]:
@@ -622,24 +1012,20 @@ def classify_video_candidate(
 
     role_is_bg = is_background_role_candidate(label, source_url, rules)
     if role_is_bg:
-        # قفل صارم للخلفية: نرفض تماماً أي خلفية فيها ترجمة مدمجة أو تعليق صوتي مرتفع (مثل كارثة GTA السابقة)
         if prof["has_burned_subtitles"]:
             print(f"   🚫 [BG Guard] Rejected background '{label}': contains burned-in subtitles.")
             if blacklist is not None and source_key:
                 blacklist_source(blacklist, source_key, "bg_has_burned_subtitles")
             return False
         if prof["audio"]["has_audible_sound"] and prof["audio"]["mean_volume_db"] > -24.0:
-            print(f"   🚫 [BG Guard] Rejected background '{label}': loud speech/commentary audio ({prof['audio']['mean_volume_db']:.1f} dB).")
+            print(f"   🚫 [BG Guard] Rejected background '{label}': loud commentary ({prof['audio']['mean_volume_db']:.1f} dB).")
             if blacklist is not None and source_key:
                 blacklist_source(blacklist, source_key, "bg_has_loud_commentary")
             return False
-        print(
-            f"   🎮 Clean Silent Background: '{label}' ({prof['duration_sec']}s | {prof['width']}x{prof['height']} | sharp={prof['sharpness_score']})"
-        )
+        print(f"   🎮 Clean Silent Background: '{label}' ({prof['duration_sec']}s | {prof['width']}x{prof['height']})")
         bg_clean_list.append({"path": video_path, "profile": prof})
         return True
 
-    # تقييم المقطع الأساسي (Primary)
     bp = (rules or {}).get("production_blueprint", {})
     needs_primary_audio = bp.get("audio_policy", "PRIMARY_ONLY_MUTE_BG") == "PRIMARY_ONLY_MUTE_BG" and bp.get("archetype") in (
         "PODCAST_INTERVIEW", "COMEDY_CLIPS_REACTION", "GENERAL_CREATOR_CLIPS",
@@ -655,9 +1041,7 @@ def classify_video_candidate(
         return True
 
     reason_tag = "burned_subtitles" if prof["has_burned_subtitles"] else "silent_or_low_audio"
-    print(
-        f"   ℹ️ Kept '{label}' ({prof['duration_sec']}s | {prof['width']}x{prof['height']}) in fallback pool ({reason_tag})."
-    )
+    print(f"   ℹ️ Kept '{label}' ({prof['duration_sec']}s | {prof['width']}x{prof['height']}) in fallback pool ({reason_tag}).")
     fallback_list.append({"path": video_path, "profile": prof})
     return True
 
@@ -699,6 +1083,7 @@ def parse_brief_file(filepath):
         "allowed_platforms": [],
         "all_user_urls": [],
         "asset_urls": [],
+        "example_urls": [],
         "user_pasted_content": "",
         "full_brief_raw": raw,
         "commit_ts": get_git_commit_timestamp(filepath),
@@ -724,12 +1109,12 @@ def parse_brief_file(filepath):
     meta["user_pasted_content"] = pasted if pasted else raw.strip()
     meta["payout_numeric"] = parse_numeric_payout(meta["payout_rate"], raw)
 
-    # أولوية مطلقة للروابط التي لصقها المستخدم يدوياً قبل أي روابط مكتشفة تلقائياً
-    pasted_urls = extract_all_clean_urls(pasted)
-    header_urls = extract_all_clean_urls(raw.split(marker, 1)[0]) if marker in raw else []
-    ordered_urls = list(dict.fromkeys(pasted_urls + header_urls))
+    pasted_src, pasted_ex = extract_source_vs_example_urls(pasted)
+    header_src, _ = extract_source_vs_example_urls(raw.split(marker, 1)[0]) if marker in raw else ([], [])
+    ordered_urls = list(dict.fromkeys(pasted_src + header_src))
 
     meta["all_user_urls"] = ordered_urls
+    meta["example_urls"] = list(dict.fromkeys(pasted_ex))
     meta["asset_urls"] = [u for u in ordered_urls if is_real_asset_url(u)]
     return meta
 
@@ -788,29 +1173,36 @@ def mark_campaign_completed_today(campaign_name):
 
 
 # ==============================================================================
-# PHASE 1 READERS: Google Docs, Google Sheets, Notion, DOCX, PDF, XLSX, TXT/CSV
+# PHASE 1 READERS: Google Docs/Sheets, Notion, Link Hubs, DOCX, PDF, XLSX, TXT
 # ==============================================================================
 
 
 def fetch_google_doc_by_id(doc_id):
     txt_out = ""
     hidden_links = []
+    example_links = []
 
     export_txt = build_safe_url(["docs", "google", "com"], ["document", "d", doc_id, "export"]) + "?format=txt"
     try:
-        r = requests.get(export_txt, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        r = requests.get(export_txt, headers={"User-Agent": BROWSER_UA}, timeout=15)
         if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower() and len(r.text.strip()) > 20:
             txt_out = r.text
+            src_u, ex_u = extract_source_vs_example_urls(txt_out)
+            example_links.extend(ex_u)
+            for su in src_u:
+                if is_real_asset_url(su) and su not in hidden_links:
+                    hidden_links.append(su)
     except Exception:
         pass
 
     export_html = build_safe_url(["docs", "google", "com"], ["document", "d", doc_id, "export"]) + "?format=html"
     try:
-        rh = requests.get(export_html, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        rh = requests.get(export_html, headers={"User-Agent": BROWSER_UA}, timeout=15)
         if rh.status_code == 200 and rh.text and "<html" in rh.text.lower():
+            ex_set = set(example_links)
             for raw_href in re.findall(r'href=["\'](https?://[^"\']+)["\']', rh.text, flags=re.IGNORECASE):
                 unwrapped = unwrap_google_redirect(raw_href)
-                if not unwrapped or doc_id in unwrapped:
+                if not unwrapped or doc_id in unwrapped or unwrapped in ex_set:
                     continue
                 if any(skip in unwrapped.lower() for skip in ("fonts.googleapis.com", "gstatic.com", "schemas.openxmlformats")):
                     continue
@@ -820,21 +1212,21 @@ def fetch_google_doc_by_id(doc_id):
         pass
 
     if txt_out or hidden_links:
-        print(f"✅ [Google Docs] Extracted {len(txt_out)} chars & {len(hidden_links)} hidden hyperlink(s).")
-    return txt_out, hidden_links
+        print(f"✅ [Google Docs] Extracted {len(txt_out)} chars, {len(hidden_links)} asset link(s) & ignored {len(example_links)} example link(s).")
+    return txt_out, hidden_links, example_links
 
 
 def fetch_google_doc_text_and_links(doc_url):
     m = re.search(r"/document/d/([a-zA-Z0-9_-]+)", doc_url)
     if not m:
-        return "", []
+        return "", [], []
     return fetch_google_doc_by_id(m.group(1))
 
 
 def fetch_google_sheet_by_id(sheet_id):
     export_u = build_safe_url(["docs", "google", "com"], ["spreadsheets", "d", sheet_id, "export"]) + "?format=csv"
     try:
-        r = requests.get(export_u, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        r = requests.get(export_u, headers={"User-Agent": BROWSER_UA}, timeout=15)
         if r.status_code == 200 and "text/html" not in (r.headers.get("content-type") or "").lower() and len(r.text.strip()) > 10:
             print(f"✅ [Google Sheets] Extracted {len(r.text)} chars.")
             return r.text
@@ -850,8 +1242,53 @@ def fetch_google_sheet_text(sheet_url):
     return fetch_google_sheet_by_id(m.group(1))
 
 
+def fetch_link_hub_text_and_links(hub_url):
+    """يقرأ صفحات التجميع (Linktree / Beacons / Carrd / Bio.site) لاستخراج روابط الأصول والمستندات."""
+    clean_u = clean_and_normalize_url(hub_url)
+    print(f"🔗 [Link Hub Reader] Scanning: {clean_u}")
+    links = []
+    txt = ""
+    try:
+        r = requests.get(clean_u, headers={"User-Agent": BROWSER_UA}, timeout=20)
+        if r.status_code == 200 and r.text:
+            for raw_href in re.findall(r'href=["\'](https?://[^"\']+)["\']', r.text, flags=re.IGNORECASE):
+                cu = unwrap_google_redirect(raw_href)
+                if cu and cu != clean_u and is_real_asset_url(cu) and cu not in links:
+                    links.append(cu)
+            txt = re.sub(r"<[^>]+>", " ", r.text)
+            txt = re.sub(r"\s+", " ", html_lib.unescape(txt)).strip()[:3000]
+    except Exception:
+        pass
+
+    if not links:
+        try:
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                page = browser.new_page(user_agent=BROWSER_UA)
+                page.goto(clean_u, timeout=25000, wait_until="domcontentloaded")
+                page.wait_for_timeout(3000)
+                data = page.evaluate("""() => {
+                    const urls = [];
+                    document.querySelectorAll('a[href]').forEach(a => {
+                        if (a.href && a.href.startsWith('http')) urls.push(a.href);
+                    });
+                    return {text: document.body ? document.body.innerText : '', urls};
+                }""")
+                browser.close()
+                txt = (data.get("text") or "").strip()[:3000]
+                for ru in data.get("urls") or []:
+                    cu = unwrap_google_redirect(ru)
+                    if cu and cu != clean_u and is_real_asset_url(cu) and cu not in links:
+                        links.append(cu)
+        except Exception as exc:
+            print(f"   -> Link Hub render note: {exc}")
+
+    if links:
+        print(f"   ✅ Link Hub yielded {len(links)} asset/rule link(s).")
+    return txt, links
+
+
 def fetch_notion_page_text_and_links(notion_url):
-    """يقرأ جميع نطاقات Notion بعد اكتمال تحميل المحتوى ويستخرج النص وكل الروابط."""
     clean_u = clean_and_normalize_url(notion_url)
     print(f"📘 [Notion Reader] Rendering Notion page: {clean_u}")
     try:
@@ -860,7 +1297,7 @@ def fetch_notion_page_text_and_links(notion_url):
             context = browser.new_context(
                 locale="en-US",
                 viewport={"width": 1366, "height": 900},
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
+                user_agent=BROWSER_UA,
             )
             page = context.new_page()
             page.goto(clean_u, timeout=30000, wait_until="domcontentloaded")
@@ -895,18 +1332,20 @@ def fetch_notion_page_text_and_links(notion_url):
             browser.close()
 
             txt = (data.get("text") or "").strip()
-            raw_links = list(data.get("urls", [])) + extract_all_clean_urls(txt)
+            src_u, ex_u = extract_source_vs_example_urls(txt)
+            ex_set = set(ex_u)
+            raw_links = list(data.get("urls", [])) + src_u
             links = []
             for raw_u in raw_links:
                 cu = unwrap_google_redirect(raw_u)
-                if cu and cu != clean_u and is_real_asset_url(cu) and cu not in links:
+                if cu and cu != clean_u and cu not in ex_set and is_real_asset_url(cu) and cu not in links:
                     links.append(cu)
             if txt or links:
                 print(f"   ✅ Extracted {len(txt)} chars and {len(links)} link(s) from Notion.")
-            return txt[:8000], links
+            return txt[:9000], links, ex_u
     except Exception as exc:
         print(f"   -> Notion read note: {exc}")
-    return "", []
+    return "", [], []
 
 
 def parse_xlsx_links(xlsx_path):
@@ -963,7 +1402,8 @@ def extract_docx_text_and_links(docx_path):
                 plain = html_lib.unescape(re.sub(r"<[^>]+>", "", xml_str))
                 text_out = re.sub(r"[ \t]+", " ", plain)
                 text_out = re.sub(r"\n{3,}", "\n\n", text_out).strip()
-                urls.extend(extract_all_clean_urls(text_out))
+                src_u, _ = extract_source_vs_example_urls(text_out)
+                urls.extend(src_u)
             for name in zf.namelist():
                 if name.endswith(".rels"):
                     rel_xml = zf.read(name).decode("utf-8", errors="ignore")
@@ -974,7 +1414,7 @@ def extract_docx_text_and_links(docx_path):
     except Exception:
         pass
     clean_urls = [u for u in dict.fromkeys(urls) if is_real_asset_url(u)]
-    return text_out[:8000], clean_urls
+    return text_out[:9000], clean_urls
 
 
 def extract_pdf_text_and_links(pdf_path):
@@ -1030,9 +1470,10 @@ def extract_pdf_text_and_links(pdf_path):
         pass
 
     full_txt = "\n".join(text_parts).strip()
-    urls.extend(extract_all_clean_urls(full_txt))
+    src_u, _ = extract_source_vs_example_urls(full_txt)
+    urls.extend(src_u)
     clean_urls = [u for u in dict.fromkeys(urls) if is_real_asset_url(u)]
-    return full_txt[:8000], clean_urls
+    return full_txt[:9000], clean_urls
 
 
 def extract_text_and_links_from_local_file(fp):
@@ -1046,15 +1487,65 @@ def extract_text_and_links_from_local_file(fp):
     if low.endswith((".txt", ".md")):
         try:
             with open(fp, "r", encoding="utf-8", errors="ignore") as f:
-                txt = f.read()[:8000]
-            return txt, [u for u in extract_all_clean_urls(txt) if is_real_asset_url(u)]
+                txt = f.read()[:9000]
+            src_u, _ = extract_source_vs_example_urls(txt)
+            return txt, [u for u in src_u if is_real_asset_url(u)]
         except Exception:
             return "", []
     return "", []
 
 
+def _route_local_asset_file(fp, label, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Asset"):
+    """يوجه أي ملف محلي منزّل (فيديو، صورة/بانر/شعار، صوت، مستند، أرشيف ZIP) إلى مساره الصحيح تلقائياً."""
+    kind, ext = detect_local_file_kind(fp, label)
+    if ext:
+        fp = ensure_file_extension(fp, ext)
+
+    if kind == "doc_file":
+        dt, du = extract_text_and_links_from_local_file(fp)
+        if dt:
+            docs_texts.append(f"[{source_tag} Doc: {label}]\n{dt}")
+        discovered_urls.extend(du)
+        return kind
+
+    if kind == "image":
+        classify_image_asset(fp, label, asset_bundle)
+        return kind
+
+    if kind == "audio":
+        classify_audio_asset(fp, label, asset_bundle)
+        return kind
+
+    if kind == "archive" and zipfile.is_zipfile(fp):
+        ex_dir = os.path.join(work_dir, f"unzip_{int(time.time())}_{abs(hash(label)) % 9999}")
+        os.makedirs(ex_dir, exist_ok=True)
+        try:
+            with zipfile.ZipFile(fp, "r") as zf:
+                zf.extractall(ex_dir)
+            _scan_extracted_dir_for_media(ex_dir, docs_texts, discovered_urls, local_video_queue, asset_bundle, source_tag=source_tag)
+        except Exception as exc:
+            print(f"   ⚠️ ZIP extraction note ({label}): {exc}")
+        return kind
+
+    if kind == "video":
+        if get_duration(fp) >= 1.5:
+            local_video_queue.append({"source": "local", "path": fp, "label": label})
+        return kind
+
+    return "unknown"
+
+
+def _scan_extracted_dir_for_media(extract_dir, docs_texts, discovered_urls, local_video_paths, asset_bundle, source_tag="Archive"):
+    for root_d, _, files in os.walk(extract_dir):
+        for fn in sorted(files):
+            if fn.startswith(".") or "__MACOSX" in root_d:
+                continue
+            fp = os.path.join(root_d, fn)
+            _route_local_asset_file(fp, fn, docs_texts, discovered_urls, local_video_paths, asset_bundle, extract_dir, source_tag=source_tag)
+
+
 # ==============================================================================
-# GOOGLE DRIVE DUAL-ENGINE INVENTORY (gdown exact metadata + Playwright fallback)
+# GOOGLE DRIVE DUAL-ENGINE INVENTORY (Videos + Banners/Logos + Audio + Docs)
 # ==============================================================================
 
 
@@ -1062,12 +1553,24 @@ def _classify_drive_item(label, hint=""):
     combo = f"{label} {hint}".lower()
     if VIDEO_EXT_RE.search(combo):
         return "video"
+    if IMAGE_EXT_RE.search(combo):
+        return "image"
+    if AUDIO_EXT_RE.search(combo):
+        return "audio"
+    if ARCHIVE_EXT_RE.search(combo):
+        return "archive"
     if DOC_EXT_RE.search(combo):
         return "doc_file"
     if any(k in combo for k in ("google docs", "google document", "type: document")):
         return "gdoc"
     if any(k in combo for k in ("google sheets", "spreadsheet", "feuille de calcul")):
         return "gsheet"
+    if any(k in combo for k in ("image", "png", "jpeg", "webp", "gif", "banner", "logo", "watermark", "thumbnail", "twitch-style", "graphic")):
+        return "image"
+    if any(k in combo for k in ("audio", "sound", "music", "track", "mp3", "wav")):
+        return "audio"
+    if any(k in combo for k in ("zip", "archive", "compressed")):
+        return "archive"
     if any(k in combo for k in ("video", "vidéo", "quicktime", "mpeg", "movie")):
         return "video"
     if any(k in combo for k in ("pdf", "word", "document", "readme", "rules", "guide", "brief", "instruction", "caption", "script")):
@@ -1075,20 +1578,25 @@ def _classify_drive_item(label, hint=""):
     return "unknown"
 
 
-def download_gdrive_file(file_id, file_name, target_dir, expect_doc=False):
+def download_gdrive_file(file_id, file_name, target_dir, expected_kind="unknown"):
     safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", file_name).strip("_") or f"{file_id}"
-    has_doc_ext = bool(DOC_EXT_RE.search(safe_name))
-    has_vid_ext = bool(VIDEO_EXT_RE.search(safe_name))
-    if not expect_doc and not has_doc_ext and not has_vid_ext:
+    has_known_ext = bool(
+        DOC_EXT_RE.search(safe_name)
+        or VIDEO_EXT_RE.search(safe_name)
+        or IMAGE_EXT_RE.search(safe_name)
+        or AUDIO_EXT_RE.search(safe_name)
+        or ARCHIVE_EXT_RE.search(safe_name)
+    )
+    if expected_kind == "video" and not has_known_ext:
         safe_name += ".mp4"
     out_path = os.path.join(target_dir, f"{file_id[:8]}_{safe_name}")
 
     def _valid_file(p):
-        if not p or not os.path.exists(p):
+        if not p or not os.path.exists(p) or os.path.getsize(p) < 25:
             return False
-        if expect_doc or has_doc_ext:
-            return os.path.getsize(p) > 25
-        return get_duration(p) >= 8.0
+        if expected_kind == "video":
+            return get_duration(p) >= 2.0
+        return True
 
     try:
         res = gdown.download(id=file_id, output=out_path, quiet=True, fuzzy=True)
@@ -1099,7 +1607,7 @@ def download_gdrive_file(file_id, file_name, target_dir, expect_doc=False):
 
     dl_u = build_safe_url(["drive", "usercontent", "google", "com"], ["download"]) + f"?id={file_id}&export=download&confirm=t"
     try:
-        with requests.get(dl_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=180) as r:
+        with requests.get(dl_u, headers={"User-Agent": BROWSER_UA}, stream=True, timeout=180) as r:
             ctype = (r.headers.get("content-type") or "").lower()
             if r.status_code == 200 and "text/html" not in ctype:
                 with open(out_path, "wb") as f:
@@ -1142,11 +1650,7 @@ def _list_gdrive_folder_via_playwright(folder_url):
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
-                locale="en-US",
-                viewport={"width": 1366, "height": 900},
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-            )
+            context = browser.new_context(locale="en-US", viewport={"width": 1366, "height": 900}, user_agent=BROWSER_UA)
             page = context.new_page()
             page.goto(clean_and_normalize_url(folder_url), timeout=25000, wait_until="domcontentloaded")
             page.wait_for_timeout(3500)
@@ -1163,9 +1667,7 @@ def _list_gdrive_folder_via_playwright(folder_url):
                     seen.add(id);
 
                     const candidates = [];
-                    const addCand = (s) => {
-                        if (s && s.trim()) candidates.push(s.trim());
-                    };
+                    const addCand = (s) => { if (s && s.trim()) candidates.push(s.trim()); };
                     addCand(el.getAttribute('data-tooltip'));
                     addCand(el.getAttribute('aria-label'));
                     el.querySelectorAll('[data-tooltip], [aria-label], [title]').forEach(ch => {
@@ -1180,12 +1682,13 @@ def _list_gdrive_folder_via_playwright(folder_url):
                     const htmlLow = (el.innerHTML || '').toLowerCase();
                     const hintLow = hint.toLowerCase();
 
-                    let bestLabel = candidates.find(c => /\\.(mp4|mov|mkv|webm|pdf|docx|doc|txt|md|xlsx|xls|csv)\\b/i.test(c) && !c.endsWith('...'))
+                    const extRe = /\\.(mp4|mov|mkv|webm|m4v|avi|png|jpg|jpeg|webp|gif|svg|mp3|wav|m4a|ogg|zip|pdf|docx|doc|txt|md|xlsx|xls|csv)\\b/i;
+                    let bestLabel = candidates.find(c => extRe.test(c) && !c.endsWith('...'))
                         || candidates.find(c => !c.endsWith('...') && c.length >= 3)
                         || (innerLines[0] || '');
 
-                    const hasFileExt = /\\.(mp4|mov|mkv|webm|m4v|avi|pdf|docx|doc|txt|md|xlsx|xls|csv)\\b/i.test(hint);
-                    const looksMediaOrDoc = hasFileExt || /\\b(video|vidéo|quicktime|google docs|google sheets|document|spreadsheet|pdf)\\b/i.test(hintLow);
+                    const hasFileExt = extRe.test(hint);
+                    const looksMediaOrDoc = hasFileExt || /\\b(video|vidéo|quicktime|image|png|jpeg|webp|gif|banner|logo|audio|mp3|wav|zip|google docs|google sheets|document|spreadsheet|pdf)\\b/i.test(hintLow);
                     const isFolder = !looksMediaOrDoc && (
                         htmlLow.includes('folder') ||
                         /\\b(folder|dossier)\\b/i.test(hintLow) ||
@@ -1202,14 +1705,14 @@ def _list_gdrive_folder_via_playwright(folder_url):
         return []
 
 
-def inventory_gdrive_folder(folder_url, work_dir, depth=0, visited_folders=None):
-    """يجرد مجلد Google Drive بالكامل (مستندات + فيديوهات) ويقرأ كل ملفات القواعد فيه فوراً."""
+def inventory_gdrive_folder(folder_url, work_dir, asset_bundle, local_video_queue, depth=0, visited_folders=None):
+    """يجرد مجلد Google Drive بالكامل (مستندات + بانرات/شعارات + صور + صوتيات + أرشيف + فيديوهات)."""
     if visited_folders is None:
         visited_folders = set()
     m_fid = re.search(r"/folders/([a-zA-Z0-9_-]+)", folder_url)
     fid_key = m_fid.group(1) if m_fid else folder_url
     if depth > 2 or fid_key in visited_folders:
-        return [], [], []
+        return [], [], [], []
     visited_folders.add(fid_key)
 
     print(f"📂 [Drive Inventory] Scanning folder (depth={depth}): {folder_url}")
@@ -1217,9 +1720,8 @@ def inventory_gdrive_folder(folder_url, work_dir, depth=0, visited_folders=None)
     if gdown_items:
         print(f"   ✅ gdown indexed {len(gdown_items)} file(s) with exact names.")
 
-    has_doc_in_gdown = any(_classify_drive_item(it["label"], it["hint"]) in ("doc_file", "gdoc", "gsheet") for it in gdown_items)
     pw_items = []
-    if not gdown_items or not has_doc_in_gdown:
+    if not gdown_items or len(gdown_items) < 2:
         pw_items = _list_gdrive_folder_via_playwright(folder_url)
         if pw_items:
             print(f"   🔎 Browser view indexed {len(pw_items)} Drive item(s).")
@@ -1235,10 +1737,7 @@ def inventory_gdrive_folder(folder_url, work_dir, depth=0, visited_folders=None)
         else:
             merged_by_id[it["id"]] = dict(it)
 
-    docs_texts = []
-    discovered_urls = []
-    video_candidates = []
-    subfolders = []
+    docs_texts, discovered_urls, example_urls, video_candidates, subfolders = [], [], [], [], []
 
     for item in merged_by_id.values():
         fid = item["id"]
@@ -1251,52 +1750,63 @@ def inventory_gdrive_folder(folder_url, work_dir, depth=0, visited_folders=None)
 
         kind = _classify_drive_item(label, hint)
         if kind == "gdoc":
-            txt, links = fetch_google_doc_by_id(fid)
+            txt, links, ex_u = fetch_google_doc_by_id(fid)
             if txt:
                 docs_texts.append(f"[Drive Google Doc: {label}]\n{txt}")
             discovered_urls.extend(links)
+            example_urls.extend(ex_u)
         elif kind == "gsheet":
             sh = fetch_google_sheet_by_id(fid)
             if sh:
                 docs_texts.append(f"[Drive Google Sheet: {label}]\n{sh[:5000]}")
                 discovered_urls.extend([u for u in extract_all_clean_urls(sh) if is_real_asset_url(u)])
-        elif kind == "doc_file":
-            print(f"   📄 Reading Drive document: '{label}'...")
-            p_doc = download_gdrive_file(fid, label, work_dir, expect_doc=True)
-            if p_doc:
-                dt, du = extract_text_and_links_from_local_file(p_doc)
-                if dt:
-                    print(f"   ✅ Extracted {len(dt)} chars from Drive doc '{label}'.")
-                    docs_texts.append(f"[Drive Doc: {label}]\n{dt}")
-                discovered_urls.extend(du)
-            else:
-                txt, links = fetch_google_doc_by_id(fid)
+        elif kind in ("doc_file", "image", "audio", "archive"):
+            print(f"   📥 Harvesting Drive {kind}: '{label}'...")
+            p_dl = download_gdrive_file(fid, label, work_dir, expected_kind=kind)
+            if p_dl:
+                _route_local_asset_file(p_dl, label, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Drive")
+            elif kind == "doc_file":
+                txt, links, ex_u = fetch_google_doc_by_id(fid)
                 if txt:
                     docs_texts.append(f"[Drive Google Doc: {label}]\n{txt}")
                 discovered_urls.extend(links)
+                example_urls.extend(ex_u)
         elif kind == "video":
             video_candidates.append({"source": "gdrive", "id": fid, "label": label, "hint": hint})
         else:
-            txt, links = fetch_google_doc_by_id(fid)
+            txt, links, ex_u = fetch_google_doc_by_id(fid)
             if txt or links:
                 if txt:
                     docs_texts.append(f"[Drive Doc: {label}]\n{txt}")
                 discovered_urls.extend(links)
+                example_urls.extend(ex_u)
             else:
-                video_candidates.append({"source": "gdrive", "id": fid, "label": label, "hint": hint})
+                # قد يكون صورة بانر/شعار بلا امتداد ظاهر في الاسم — ننزّله ونفحص بصمته الثنائية فوراً
+                p_probe = download_gdrive_file(fid, label, work_dir, expected_kind="unknown")
+                if p_probe:
+                    det_k, _ = detect_local_file_kind(p_probe, label)
+                    if det_k in ("image", "audio", "doc_file", "archive"):
+                        _route_local_asset_file(p_probe, label, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Drive")
+                    elif det_k == "video":
+                        local_video_queue.append({"source": "local", "path": p_probe, "label": label})
+                    else:
+                        video_candidates.append({"source": "gdrive", "id": fid, "label": label, "hint": hint})
+                else:
+                    video_candidates.append({"source": "gdrive", "id": fid, "label": label, "hint": hint})
 
     if depth < 2 and subfolders:
         for sf in list(dict.fromkeys(subfolders))[:5]:
-            s_docs, s_urls, s_vids = inventory_gdrive_folder(sf, work_dir, depth=depth + 1, visited_folders=visited_folders)
-            docs_texts.extend(s_docs)
-            discovered_urls.extend(s_urls)
-            video_candidates.extend(s_vids)
+            sd, su, sex, sv = inventory_gdrive_folder(sf, work_dir, asset_bundle, local_video_queue, depth=depth + 1, visited_folders=visited_folders)
+            docs_texts.extend(sd)
+            discovered_urls.extend(su)
+            example_urls.extend(sex)
+            video_candidates.extend(sv)
 
-    return docs_texts, list(dict.fromkeys(discovered_urls)), video_candidates
+    return docs_texts, list(dict.fromkeys(discovered_urls)), list(dict.fromkeys(example_urls)), video_candidates
 
 
 # ==============================================================================
-# DROPBOX SMART INDIVIDUAL-FILE INVENTORY (JSON interception — no broken ZIP)
+# DROPBOX + UNIVERSAL CLOUD HOSTS (OneDrive, MediaFire, GoFile, Pixeldrain, Direct)
 # ==============================================================================
 
 
@@ -1337,16 +1847,12 @@ def _extract_dropbox_entries_from_json(obj, out_files, out_dirs):
                 _extract_dropbox_entries_from_json(v, out_files, out_dirs)
 
 
-def _download_dropbox_single_file(file_url, out_path, max_mb=950):
-    dl_u = _to_dropbox_direct_dl_url(file_url)
+def _download_http_stream_file(url, out_path, max_mb=950, headers=None):
+    hdrs = {"User-Agent": BROWSER_UA}
+    if headers:
+        hdrs.update(headers)
     try:
-        with requests.get(
-            dl_u,
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"},
-            stream=True,
-            allow_redirects=True,
-            timeout=150,
-        ) as r:
+        with requests.get(url, headers=hdrs, stream=True, allow_redirects=True, timeout=150) as r:
             ctype = (r.headers.get("content-type") or "").lower()
             if r.status_code != 200 or "text/html" in ctype:
                 return None
@@ -1359,31 +1865,18 @@ def _download_dropbox_single_file(file_url, out_path, max_mb=950):
                         total += len(chunk)
                         if total > cap_bytes:
                             return None
-            if os.path.exists(out_path) and os.path.getsize(out_path) > 30:
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 25:
                 return out_path
     except Exception as exc:
-        print(f"   -> Dropbox single file download note: {exc}")
+        print(f"   -> HTTP download note: {exc}")
     return None
 
 
-def _scan_extracted_dir_for_media(extract_dir, docs_texts, discovered_urls, local_video_paths):
-    for root_d, _, files in os.walk(extract_dir):
-        for fn in sorted(files):
-            if fn.startswith(".") or "__MACOSX" in root_d:
-                continue
-            fp = os.path.join(root_d, fn)
-            if DOC_EXT_RE.search(fn):
-                dt, du = extract_text_and_links_from_local_file(fp)
-                if dt:
-                    docs_texts.append(f"[Dropbox Doc: {fn}]\n{dt}")
-                discovered_urls.extend(du)
-            elif VIDEO_EXT_RE.search(fn):
-                if get_duration(fp) >= 8.0:
-                    local_video_paths.append({"source": "local", "path": fp, "label": fn})
+def _download_dropbox_single_file(file_url, out_path, max_mb=950):
+    return _download_http_stream_file(_to_dropbox_direct_dl_url(file_url), out_path, max_mb=max_mb)
 
 
-def inventory_dropbox_url(dbx_url, work_dir, depth=0, visited_dbx=None):
-    """يجرد Dropbox عبر التقاط JSON الشبكي والـ DOM لجلب المستندات وروابط الفيديوهات الفردية دون تحميل ZIP ضخم مقطوع."""
+def inventory_dropbox_url(dbx_url, work_dir, asset_bundle, local_video_queue, depth=0, visited_dbx=None):
     if visited_dbx is None:
         visited_dbx = set()
     clean_u = clean_and_normalize_url(dbx_url)
@@ -1396,31 +1889,23 @@ def inventory_dropbox_url(dbx_url, work_dir, depth=0, visited_dbx=None):
 
     if not is_folder_link:
         print(f"📦 [Dropbox File] Inspecting single Dropbox link: {clean_u[:85]}...")
-        base_name = os.path.basename(urlparse(clean_u).path) or f"dbx_{int(time.time())}.mp4"
-        if DOC_EXT_RE.search(base_name):
-            out_doc = os.path.join(work_dir, re.sub(r"[^a-zA-Z0-9._-]", "_", base_name))
-            p_doc = _download_dropbox_single_file(clean_u, out_doc, max_mb=40)
-            if p_doc:
-                dt, du = extract_text_and_links_from_local_file(p_doc)
-                if dt:
-                    docs_texts.append(f"[Dropbox Doc: {base_name}]\n{dt}")
-                discovered_urls.extend(du)
+        base_name = unquote(os.path.basename(urlparse(clean_u).path)) or f"dbx_{int(time.time())}"
+        if DOC_EXT_RE.search(base_name) or IMAGE_EXT_RE.search(base_name) or AUDIO_EXT_RE.search(base_name) or ARCHIVE_EXT_RE.search(base_name):
+            out_f = os.path.join(work_dir, re.sub(r"[^a-zA-Z0-9._-]", "_", base_name))
+            p_dl = _download_dropbox_single_file(clean_u, out_f, max_mb=150)
+            if p_dl:
+                _route_local_asset_file(p_dl, base_name, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Dropbox")
         else:
             video_candidates.append({"source": "dropbox_file", "url": clean_u, "label": base_name, "bytes": 0})
         return docs_texts, list(dict.fromkeys(discovered_urls)), video_candidates
 
-    print(f"📦 [Dropbox Inventory] Inspecting folder individually (no giant ZIP): {clean_u[:85]}...")
-    found_files = []
-    found_dirs = []
+    print(f"📦 [Dropbox Inventory] Inspecting folder individually: {clean_u[:85]}...")
+    found_files, found_dirs = [], []
 
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            context = browser.new_context(
-                locale="en-US",
-                viewport={"width": 1366, "height": 900},
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
-            )
+            context = browser.new_context(locale="en-US", viewport={"width": 1366, "height": 900}, user_agent=BROWSER_UA)
             page = context.new_page()
 
             def _on_resp(resp):
@@ -1473,68 +1958,30 @@ def inventory_dropbox_url(dbx_url, work_dir, depth=0, visited_dbx=None):
     except Exception as exc:
         print(f"   -> Dropbox inspection note: {exc}")
 
-    print(f"   -> Dropbox discovered {len(found_files)} individual file(s) & {len(found_dirs)} subfolder(s).")
+    print(f"   -> Dropbox discovered {len(found_files)} file(s) & {len(found_dirs)} subfolder(s).")
 
     for f_ent in found_files:
         fn = f_ent["filename"]
         fh = f_ent["href"]
-        if DOC_EXT_RE.search(fn):
-            print(f"   📄 Reading Dropbox document: '{fn}'...")
+        if DOC_EXT_RE.search(fn) or IMAGE_EXT_RE.search(fn) or AUDIO_EXT_RE.search(fn) or ARCHIVE_EXT_RE.search(fn):
+            print(f"   📥 Harvesting Dropbox asset: '{fn}'...")
             safe_fn = re.sub(r"[^a-zA-Z0-9._-]", "_", fn)
-            p_doc = _download_dropbox_single_file(fh, os.path.join(work_dir, f"dbx_{safe_fn}"), max_mb=40)
-            if p_doc:
-                dt, du = extract_text_and_links_from_local_file(p_doc)
-                if dt:
-                    print(f"   ✅ Extracted {len(dt)} chars from Dropbox doc '{fn}'.")
-                    docs_texts.append(f"[Dropbox Doc: {fn}]\n{dt}")
-                discovered_urls.extend(du)
+            p_dl = _download_dropbox_single_file(fh, os.path.join(work_dir, f"dbx_{safe_fn}"), max_mb=150)
+            if p_dl:
+                _route_local_asset_file(p_dl, fn, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Dropbox")
         elif VIDEO_EXT_RE.search(fn) or "/scl/fi/" in fh:
             video_candidates.append({"source": "dropbox_file", "url": fh, "label": fn, "bytes": f_ent.get("bytes", 0)})
 
     if not found_files and not found_dirs:
         dl_zip_u = _to_dropbox_direct_dl_url(clean_u)
-        try:
-            with requests.get(
-                dl_zip_u,
-                headers={"User-Agent": "Mozilla/5.0"},
-                stream=True,
-                allow_redirects=True,
-                timeout=45,
-            ) as r:
-                ctype = (r.headers.get("content-type") or "").lower()
-                clen = int(r.headers.get("content-length") or 0)
-                max_zip_mb = 550
-                if r.status_code == 200 and "text/html" not in ctype:
-                    if clen > max_zip_mb * 1024 * 1024:
-                        print(f"   ⚠️ Dropbox folder ZIP is {clen / (1024 * 1024):.0f} MB (too large for bulk ZIP); skipping.")
-                    else:
-                        tmp_zip = os.path.join(work_dir, f"dbx_small_{int(time.time())}.bin")
-                        got = 0
-                        exceeded = False
-                        with open(tmp_zip, "wb") as f:
-                            for chunk in r.iter_content(chunk_size=1048576):
-                                if chunk:
-                                    f.write(chunk)
-                                    got += len(chunk)
-                                    if got > max_zip_mb * 1024 * 1024:
-                                        exceeded = True
-                                        break
-                        if not exceeded and zipfile.is_zipfile(tmp_zip):
-                            ex_dir = os.path.join(work_dir, f"dbx_unzip_{int(time.time())}")
-                            os.makedirs(ex_dir, exist_ok=True)
-                            with zipfile.ZipFile(tmp_zip, "r") as zf:
-                                zf.extractall(ex_dir)
-                            _scan_extracted_dir_for_media(ex_dir, docs_texts, discovered_urls, video_candidates)
-                        elif not exceeded and get_duration(tmp_zip) >= 8.0:
-                            mp4_p = tmp_zip + ".mp4"
-                            os.rename(tmp_zip, mp4_p)
-                            video_candidates.append({"source": "local", "path": mp4_p, "label": "dropbox_video.mp4"})
-        except Exception as exc:
-            print(f"   -> Dropbox safe ZIP fallback note: {exc}")
+        tmp_zip = os.path.join(work_dir, f"dbx_small_{int(time.time())}.bin")
+        p_zip = _download_http_stream_file(dl_zip_u, tmp_zip, max_mb=550)
+        if p_zip:
+            _route_local_asset_file(p_zip, "dropbox_bundle", docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Dropbox")
 
     if depth < 1 and found_dirs:
         for d_ent in found_dirs[:3]:
-            sd, su, sv = inventory_dropbox_url(d_ent["href"], work_dir, depth=depth + 1, visited_dbx=visited_dbx)
+            sd, su, sv = inventory_dropbox_url(d_ent["href"], work_dir, asset_bundle, local_video_queue, depth=depth + 1, visited_dbx=visited_dbx)
             docs_texts.extend(sd)
             discovered_urls.extend(su)
             video_candidates.extend(sv)
@@ -1542,8 +1989,226 @@ def inventory_dropbox_url(dbx_url, work_dir, depth=0, visited_dbx=None):
     return docs_texts, list(dict.fromkeys(discovered_urls)), video_candidates
 
 
+def inventory_other_cloud_or_direct_url(url, work_dir, asset_bundle, local_video_queue):
+    """يدعم OneDrive وPixeldrain وMediaFire وGoFile والروابط المباشرة (PDF/DOCX/PNG/MP3/ZIP/MP4)."""
+    clean_u = clean_and_normalize_url(url)
+    parsed = urlparse(clean_u)
+    host = (parsed.netloc or "").lower().split(":")[0]
+    docs_texts, discovered_urls = [], []
+
+    # 1) GoFile folders (free guest API)
+    if _host_matches(host, ("gofile.io",)):
+        m_gf = re.search(r"/d/([a-zA-Z0-9_-]+)", parsed.path)
+        if m_gf:
+            content_id = m_gf.group(1)
+            print(f"📦 [GoFile Inventory] Reading GoFile folder: {content_id}")
+            try:
+                acc = requests.post("https://api.gofile.io/accounts", headers={"User-Agent": BROWSER_UA}, timeout=20).json()
+                token = (acc.get("data") or {}).get("token", "")
+                if token:
+                    res = requests.get(
+                        f"https://api.gofile.io/contents/{content_id}?wt=4fd6sg89d7s6",
+                        headers={"Authorization": f"Bearer {token}", "User-Agent": BROWSER_UA},
+                        timeout=25,
+                    ).json()
+                    children = ((res.get("data") or {}).get("children") or {}).values()
+                    for ch in list(children)[:15]:
+                        if ch.get("type") == "file" and ch.get("link"):
+                            fn = ch.get("name") or f"gofile_{ch.get('id', 'item')}"
+                            out_p = os.path.join(work_dir, re.sub(r"[^a-zA-Z0-9._-]", "_", fn))
+                            p_dl = _download_http_stream_file(
+                                ch["link"], out_p, max_mb=400, headers={"Cookie": f"accountToken={token}"}
+                            )
+                            if p_dl:
+                                _route_local_asset_file(p_dl, fn, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="GoFile")
+            except Exception as exc:
+                print(f"   -> GoFile note: {exc}")
+        return docs_texts, discovered_urls
+
+    # 2) Pixeldrain
+    if _host_matches(host, ("pixeldrain.com",)):
+        m_pd = re.search(r"/(?:u|api/file)/([a-zA-Z0-9_-]+)", parsed.path)
+        if m_pd:
+            fid = m_pd.group(1)
+            dl_u = f"https://pixeldrain.com/api/file/{fid}"
+            out_p = os.path.join(work_dir, f"pixeldrain_{fid}")
+            p_dl = _download_http_stream_file(dl_u, out_p, max_mb=450)
+            if p_dl:
+                _route_local_asset_file(p_dl, f"pixeldrain_{fid}", docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Pixeldrain")
+        return docs_texts, discovered_urls
+
+    # 3) MediaFire
+    if _host_matches(host, ("mediafire.com",)):
+        print(f"📦 [MediaFire] Resolving download link: {clean_u[:80]}...")
+        try:
+            r = requests.get(clean_u, headers={"User-Agent": BROWSER_UA}, timeout=20)
+            m_dl = re.search(r'href=["\'](https?://download\d+\.mediafire\.com/[^"\']+)["\']', r.text, flags=re.IGNORECASE)
+            if m_dl:
+                dl_u = html_lib.unescape(m_dl.group(1))
+                fn = unquote(os.path.basename(urlparse(dl_u).path)) or f"mediafire_{int(time.time())}"
+                out_p = os.path.join(work_dir, re.sub(r"[^a-zA-Z0-9._-]", "_", fn))
+                p_dl = _download_http_stream_file(dl_u, out_p, max_mb=450)
+                if p_dl:
+                    _route_local_asset_file(p_dl, fn, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="MediaFire")
+        except Exception as exc:
+            print(f"   -> MediaFire note: {exc}")
+        return docs_texts, discovered_urls
+
+    # 4) OneDrive / 1drv.ms / SharePoint direct shared file
+    if _host_matches(host, ("onedrive.live.com", "1drv.ms", "sharepoint.com")):
+        print(f"📦 [OneDrive] Attempting direct asset fetch: {clean_u[:80]}...")
+        try:
+            b64 = base64.urlsafe_b64encode(clean_u.encode("utf-8")).decode("ascii").rstrip("=")
+            api_dl = f"https://api.onedrive.com/v1.0/shares/u!{b64}/root/content"
+            out_p = os.path.join(work_dir, f"onedrive_{int(time.time())}")
+            p_dl = _download_http_stream_file(api_dl, out_p, max_mb=450)
+            if not p_dl:
+                sep = "&" if "?" in clean_u else "?"
+                p_dl = _download_http_stream_file(f"{clean_u}{sep}download=1", out_p, max_mb=450)
+            if p_dl:
+                _route_local_asset_file(p_dl, "onedrive_asset", docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="OneDrive")
+        except Exception as exc:
+            print(f"   -> OneDrive note: {exc}")
+        return docs_texts, discovered_urls
+
+    # 5) Direct downloadable file (PDF, DOCX, PNG, JPG, WEBP, GIF, MP3, WAV, ZIP)
+    if is_direct_downloadable_file_url(clean_u) and not VIDEO_EXT_RE.search(parsed.path or ""):
+        fn = unquote(os.path.basename(parsed.path)) or f"direct_{int(time.time())}"
+        print(f"📥 [Direct File] Downloading '{fn}'...")
+        out_p = os.path.join(work_dir, re.sub(r"[^a-zA-Z0-9._-]", "_", fn))
+        p_dl = _download_http_stream_file(clean_u, out_p, max_mb=200)
+        if p_dl:
+            _route_local_asset_file(p_dl, fn, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="Direct")
+        return docs_texts, discovered_urls
+
+    return docs_texts, discovered_urls
+
+
 # ==============================================================================
-# YOUTUBE & UNIVERSAL VIDEO DOWNLOADERS (Intact WARP + ProxyChains4 + 1080p)
+# COMPLIANCE & CUTOFF DATE EXTRACTOR (Applies to ALL Campaigns Automatically)
+# ==============================================================================
+
+
+MONTH_MAP = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def extract_min_upload_date_yyyymmdd(full_text):
+    """يستخرج تاريخ القطع المسموح للبثوث (مثل 10/20/26 أو 2026-10-20 أو Oct 20, 2026) بصيغة YYYYMMDD."""
+    txt = str(full_text or "")
+    low = txt.lower()
+
+    # 1) YYYY-MM-DD after from/after/since
+    m_iso = re.search(r"\b(?:from|after|since|starting)\s+(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b", low)
+    if m_iso:
+        y, mo, d = int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}{mo:02d}{d:02d}"
+
+    # 2) MM/DD/YY or MM/DD/YYYY (or DD/MM/YY if first > 12)
+    m_slash = re.search(r"\b(?:from|after|since|starting)\s+(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b", low)
+    if m_slash:
+        a, b, y_raw = int(m_slash.group(1)), int(m_slash.group(2)), int(m_slash.group(3))
+        y = (2000 + y_raw) if y_raw < 100 else y_raw
+        if a > 12 and 1 <= b <= 12:
+            d, mo = a, b
+        else:
+            mo, d = a, b
+        if 2020 <= y <= 2035 and 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}{mo:02d}{d:02d}"
+
+    # 3) Month name e.g. from Oct 20, 2026
+    m_mon = re.search(
+        r"\b(?:from|after|since|starting)\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s*(20\d{2}|\d{2}))?\b",
+        low,
+    )
+    if m_mon:
+        mo = MONTH_MAP[m_mon.group(1)]
+        d = int(m_mon.group(2))
+        y_raw = int(m_mon.group(3)) if m_mon.group(3) else datetime.now(timezone.utc).year
+        y = (2000 + y_raw) if y_raw < 100 else y_raw
+        if 1 <= d <= 31:
+            return f"{y:04d}{mo:02d}{d:02d}"
+
+    # 4) "only clip newer streams" / "no old streams" -> default rolling 35-day freshness window
+    if any(k in low for k in ("no clipping old streams", "only clip newer streams", "recent streams only", "from recent streams only", "no old streams")):
+        return (datetime.now(timezone.utc) - timedelta(days=35)).strftime("%Y%m%d")
+
+    return ""
+
+
+def extract_compliance_flags(full_text, asset_bundle):
+    low = str(full_text or "").lower()
+    has_visual_overlay = bool(
+        asset_bundle.get("banner_overlays")
+        or asset_bundle.get("logo_overlays")
+        or asset_bundle.get("animated_overlays")
+    )
+
+    requires_banner = has_visual_overlay or any(
+        k in low for k in ("use the provided banner", "banner should be visible", "include the banner", "use our logo", "add the logo", "watermark must")
+    )
+    requires_face = any(
+        k in low for k in ("show brett's face", "face must be visible", "show face", "show his face", "show her face", "show the creator's face")
+    )
+    requires_bio = any(
+        k in low for k in ("links in bio", "link in bio", "in your bio", "put in bio", "fanpage for @")
+    )
+    requires_analytics = any(
+        k in low for k in ("video analytics", "screen recording", "send analytics", "analytics proof")
+    )
+    no_competing_ui = any(
+        k in low for k in ("competing platform branding", "do not include the youtube, instagram, tiktok", "no tiktok watermark", "no platform logos")
+    )
+
+    community_links = []
+    for ln in str(full_text or "").splitlines():
+        if any(k in ln.lower() for k in ("must be in here", "join", "discord", "community", "approved")):
+            for u in extract_all_clean_urls(ln):
+                if any(h in u.lower() for h in ("whop.com/", "discord.gg/", "discord.com/", "t.me/")):
+                    if u not in community_links:
+                        community_links.append(u)
+    # التقاط روابط whop.com القريبة من سطر "must be in here"
+    lines = str(full_text or "").splitlines()
+    for i, ln in enumerate(lines):
+        if "must be in here" in ln.lower() and i + 1 < len(lines):
+            for u in extract_all_clean_urls(lines[i + 1]):
+                if u not in community_links:
+                    community_links.append(u)
+
+    t1_match = re.search(r"([^\n]*(?:tier\s*1|t1\s+audience|usa,\s*canada)[^\n]*)", str(full_text or ""), flags=re.IGNORECASE)
+    min_date = extract_min_upload_date_yyyymmdd(full_text)
+
+    return {
+        "requires_banner_overlay": requires_banner,
+        "requires_face_visible": requires_face,
+        "requires_bio_link": requires_bio,
+        "requires_community_join": community_links[:4],
+        "requires_analytics_proof": requires_analytics,
+        "no_competing_platform_logos": no_competing_ui,
+        "min_upload_date": min_date,
+        "tier1_requirement": t1_match.group(1).strip()[:160] if t1_match else "",
+    }
+
+
+def _entry_passes_date_cutoff(entry_dict, min_upload_date):
+    if not min_upload_date or not isinstance(entry_dict, dict):
+        return True
+    up_date = str(entry_dict.get("upload_date") or "").strip()
+    if not up_date and entry_dict.get("timestamp"):
+        try:
+            up_date = datetime.fromtimestamp(int(entry_dict["timestamp"]), tz=timezone.utc).strftime("%Y%m%d")
+        except Exception:
+            up_date = ""
+    if len(up_date) == 8 and up_date.isdigit():
+        return up_date >= min_upload_date
+    return True
+
+
+# ==============================================================================
+# STREAM / VOD / YOUTUBE HARVESTERS (Twitch, Kick, Rumble, Vimeo, YouTube)
 # ==============================================================================
 
 
@@ -1562,6 +2227,10 @@ def _wrap_net_cmd(base_cmd, use_warp=True):
     return base_cmd
 
 
+def _yt_cookie_args():
+    return ["--cookies", YT_COOKIES_FILE] if YT_COOKIES_FILE and os.path.exists(YT_COOKIES_FILE) else []
+
+
 def _short_err(stderr_text):
     lines = [ln.strip() for ln in (stderr_text or "").splitlines() if ln.strip() and ("ERROR" in ln or "403" in ln or "HTTP" in ln or "Sign in" in ln)]
     if lines:
@@ -1570,7 +2239,16 @@ def _short_err(stderr_text):
     return tail[-1][:220] if tail else "unknown error"
 
 
-def resolve_youtube_channel_to_videos(channel_url):
+def _find_downloaded_file(prefix_base):
+    for cand in sorted(glob.glob(f"{prefix_base}.*")):
+        if cand.endswith((".part", ".ytdl", ".tmp")):
+            continue
+        if get_duration(cand) >= 8.0:
+            return cand
+    return None
+
+
+def resolve_youtube_channel_to_videos(channel_url, min_upload_date=""):
     clean_u = clean_and_normalize_url(channel_url)
     parsed = urlparse(clean_u)
     path = parsed.path.rstrip("/")
@@ -1594,7 +2272,9 @@ def resolve_youtube_channel_to_videos(channel_url):
         print(f"🔎 [YouTube Resolver] Inspecting: {tab_u}")
         for use_warp in ([True, False] if HAS_PROXYCHAINS else [False]):
             cmd = _wrap_net_cmd(
-                ["yt-dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "6", "--no-warnings", tab_u],
+                ["yt-dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "8", "--no-warnings"]
+                + _yt_cookie_args()
+                + [tab_u],
                 use_warp=use_warp,
             )
             res = run_cmd(cmd, timeout=35)
@@ -1609,6 +2289,9 @@ def resolve_youtube_channel_to_videos(channel_url):
                             vid = ent.get("id", "")
                             if str(ent.get("live_status") or "").lower() == "is_upcoming":
                                 continue
+                            if not _entry_passes_date_cutoff(ent, min_upload_date):
+                                print(f"   ⏭️ Skipping older YouTube video {vid} (before cutoff {min_upload_date}).")
+                                continue
                             if vid and len(vid) == 11:
                                 watch_u = build_safe_url(["www", "youtube", "com"], ["watch"]) + f"?v={vid}"
                                 if watch_u not in found_videos:
@@ -1621,7 +2304,7 @@ def resolve_youtube_channel_to_videos(channel_url):
                     pass
             if found_videos:
                 break
-        if len(found_videos) >= 3:
+        if len(found_videos) >= 4:
             break
 
     print(f"   ✅ Resolved {len(found_videos)} YouTube videos/VODs.")
@@ -1631,7 +2314,10 @@ def resolve_youtube_channel_to_videos(channel_url):
 def get_youtube_metadata(canonical_url):
     for use_warp in ([True, False] if HAS_PROXYCHAINS else [False]):
         cmd = _wrap_net_cmd(
-            ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings"] + JS_RUNTIME_ARGS + [canonical_url],
+            ["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings"]
+            + JS_RUNTIME_ARGS
+            + _yt_cookie_args()
+            + [canonical_url],
             use_warp=use_warp,
         )
         res = run_cmd(cmd, timeout=35)
@@ -1642,11 +2328,12 @@ def get_youtube_metadata(canonical_url):
                     "duration": float(data.get("duration") or 0),
                     "live_status": str(data.get("live_status") or "").lower(),
                     "title": str(data.get("title") or ""),
+                    "upload_date": str(data.get("upload_date") or ""),
                     "heatmap": data.get("heatmap") or [],
                 }
             except Exception:
                 pass
-    return {"duration": 0.0, "live_status": "", "title": "", "heatmap": []}
+    return {"duration": 0.0, "live_status": "", "title": "", "upload_date": "", "heatmap": []}
 
 
 def select_viral_start_points(dur, heatmap, max_slices=3):
@@ -1680,16 +2367,7 @@ def select_viral_start_points(dur, heatmap, max_slices=3):
     return [dur * 0.16, dur * 0.44, dur * 0.72][:max_slices]
 
 
-def _find_downloaded_file(prefix_base):
-    for cand in sorted(glob.glob(f"{prefix_base}.*")):
-        if cand.endswith((".part", ".ytdl", ".tmp")):
-            continue
-        if get_duration(cand) >= 10.0:
-            return cand
-    return None
-
-
-def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
+def download_youtube_smart_slices(video_url, dl_dir, max_slices=3, min_upload_date=""):
     m = re.search(r"(?:v=|youtu\.be/|/embed/|/live/)([a-zA-Z0-9_-]{11})", video_url)
     if not m:
         return []
@@ -1697,10 +2375,14 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     canonical_url = build_safe_url(["www", "youtube", "com"], ["watch"]) + f"?v={vid_id}"
 
     meta = get_youtube_metadata(canonical_url)
+    if min_upload_date and meta.get("upload_date") and meta["upload_date"] < min_upload_date:
+        print(f"   ⏭️ Skipping YouTube {vid_id} (upload_date={meta['upload_date']} < cutoff {min_upload_date}).")
+        return []
+
     dur = meta["duration"]
     live_st = meta["live_status"]
     heatmap = meta.get("heatmap", [])
-    print(f"🎬 [YouTube Slicer] Video={vid_id} | Title='{meta['title'][:45]}' | Dur={dur:.0f}s | Status={live_st or 'vod'}")
+    print(f"🎬 [YouTube Slicer] Video={vid_id} | Title='{meta['title'][:45]}' | Dur={dur:.0f}s | Date={meta.get('upload_date') or '?'}")
 
     profiles = []
     if HAS_PROXYCHAINS:
@@ -1739,6 +2421,7 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
                     "-o", f"{out_base}.%(ext)s",
                 ]
                 + JS_RUNTIME_ARGS
+                + _yt_cookie_args()
                 + extra_args
                 + [canonical_url]
             )
@@ -1746,8 +2429,7 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
             dl_file = _find_downloaded_file(out_base)
             if dl_file:
                 if not is_black_screen_cta_overlay(dl_file):
-                    res_str = get_video_resolution(dl_file)
-                    print(f"   ✅ Sliced clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s | {res_str})!")
+                    print(f"   ✅ Sliced clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s | {get_video_resolution(dl_file)})!")
                     harvested.append((dl_file, meta["title"] or os.path.basename(dl_file)))
                     slice_ok = True
                     break
@@ -1760,69 +2442,184 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3):
     return harvested
 
 
-def download_universal_video_fallback(url, dl_dir, idx_tag=0):
-    clean_u = clean_and_normalize_url(url)
+def download_universal_video_smart(url, dl_dir, idx_tag=0, max_slices=3, min_upload_date=""):
+    """
+    يسحب من Twitch / Kick / Rumble / Vimeo / Loom / Streamable / TikTok / X / SoundCloud:
+    - يفك قوائم بثوث القنوات (مثل twitch.tv/user/videos)
+    - يطبّق تاريخ القطع المسموح
+    - يقصّ مقاطع 58 ثانية مباشرة من البثوث الطويلة دون تنزيل بث كامل لعدة ساعات.
+    """
+    clean_u = normalize_video_platform_url(url)
     parsed = urlparse(clean_u)
     host = (parsed.netloc or "").lower().split(":")[0]
-    if not (_host_matches(host, KNOWN_VIDEO_PLATFORM_DOMAINS) or VIDEO_EXT_RE.search(parsed.path or "")):
-        return None
 
-    print(f"🌐 [Universal Video Harvester] Trying URL: {clean_u[:80]}...")
-    out_base = os.path.join(dl_dir, f"univ_{idx_tag}")
-
+    # رابط MP4 مباشر
     if VIDEO_EXT_RE.search(parsed.path or ""):
-        out_mp4 = f"{out_base}.mp4"
+        out_mp4 = os.path.join(dl_dir, f"direct_vid_{idx_tag}.mp4")
+        p_dl = _download_http_stream_file(clean_u, out_mp4, max_mb=450)
+        if p_dl and get_duration(p_dl) >= 8.0:
+            print(f"   ✅ Downloaded direct video ({get_duration(p_dl):.1f}s)")
+            return [(p_dl, os.path.basename(parsed.path) or "direct_video.mp4")]
+        return []
+
+    print(f"🌐 [Universal Harvester] Inspecting: {clean_u[:90]}...")
+    # فحص قائمة البثوث/الفيديوهات (لتويتش وكيك وغيرها) لفرز الأحدث وتطبيق تاريخ القطع
+    target_entries = []
+    res_meta = run_cmd(
+        ["yt-dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", "6", "--no-warnings", clean_u],
+        timeout=45,
+    )
+    if res_meta.returncode == 0 and res_meta.stdout.strip().startswith("{"):
         try:
-            with requests.get(clean_u, headers={"User-Agent": "Mozilla/5.0"}, stream=True, timeout=120) as r:
-                if r.status_code == 200:
-                    with open(out_mp4, "wb") as f:
-                        for chunk in r.iter_content(chunk_size=1048576):
-                            if chunk:
-                                f.write(chunk)
-                    if get_duration(out_mp4) >= 8.0:
-                        print(f"   ✅ Downloaded direct video ({get_duration(out_mp4):.1f}s)")
-                        return out_mp4
+            data = json.loads(res_meta.stdout)
+            entries = data.get("entries")
+            if isinstance(entries, list) and entries:
+                for ent in entries:
+                    if not isinstance(ent, dict):
+                        continue
+                    if str(ent.get("live_status") or "").lower() in ("is_live", "is_upcoming"):
+                        continue
+                    if not _entry_passes_date_cutoff(ent, min_upload_date):
+                        print(f"   ⏭️ Skipping older VOD '{str(ent.get('title') or '')[:35]}' (before cutoff {min_upload_date}).")
+                        continue
+                    eu = ent.get("webpage_url") or ent.get("url")
+                    if eu and str(eu).startswith("http"):
+                        target_entries.append(
+                            {
+                                "url": str(eu),
+                                "title": str(ent.get("title") or f"vod_{idx_tag}"),
+                                "duration": float(ent.get("duration") or 0),
+                            }
+                        )
+            else:
+                if _entry_passes_date_cutoff(data, min_upload_date):
+                    target_entries.append(
+                        {
+                            "url": clean_u,
+                            "title": str(data.get("title") or f"clip_{idx_tag}"),
+                            "duration": float(data.get("duration") or 0),
+                        }
+                    )
+                else:
+                    print(f"   ⏭️ Skipping older media (upload_date={data.get('upload_date')} < cutoff {min_upload_date}).")
+                    return []
         except Exception:
             pass
 
-    for use_warp in ([False, True] if HAS_PROXYCHAINS else [False]):
-        cmd = _wrap_net_cmd(
-            [
-                "yt-dlp", "--no-playlist", "--no-check-certificates",
-                "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/b",
-                "--merge-output-format", "mp4",
-                "-o", f"{out_base}.%(ext)s",
-                clean_u,
-            ],
-            use_warp=use_warp,
-        )
-        run_cmd(cmd, timeout=150)
-        dl_f = _find_downloaded_file(out_base)
-        if dl_f and not is_black_screen_cta_overlay(dl_f):
-            print(f"   ✅ Extracted video via Universal Harvester ({get_duration(dl_f):.1f}s | {get_video_resolution(dl_f)})")
-            return dl_f
+    if not target_entries:
+        target_entries = [{"url": clean_u, "title": f"univ_{idx_tag}", "duration": 0.0}]
 
-    return None
+    harvested = []
+    for v_i, ent in enumerate(target_entries[:3]):
+        if len(harvested) >= max_slices:
+            break
+        vu = ent["url"]
+        vtitle = ent["title"]
+        vdur = ent["duration"]
+
+        # إذا كان بثاً طويلاً (أكثر من 120 ثانية) أو من Twitch/Kick نأخذ شرائح 58 ثانية مباشرة
+        if vdur <= 0 and any(h in host for h in ("twitch.tv", "kick.com")):
+            r_one = run_cmd(["yt-dlp", "--dump-single-json", "--no-playlist", "--no-warnings", vu], timeout=35)
+            if r_one.returncode == 0 and r_one.stdout.strip().startswith("{"):
+                try:
+                    d1 = json.loads(r_one.stdout)
+                    if not _entry_passes_date_cutoff(d1, min_upload_date):
+                        print(f"   ⏭️ Skipping older stream '{str(d1.get('title') or '')[:35]}' (before {min_upload_date}).")
+                        continue
+                    vdur = float(d1.get("duration") or 0)
+                    vtitle = str(d1.get("title") or vtitle)
+                except Exception:
+                    pass
+
+        need_slice = vdur > 110.0
+        starts = select_viral_start_points(vdur, [], max_slices=max_slices - len(harvested)) if need_slice else [0.0]
+
+        for s_i, st in enumerate(starts, start=1):
+            if len(harvested) >= max_slices:
+                break
+            out_base = os.path.join(dl_dir, f"univ_{idx_tag}_{v_i}_s{s_i}")
+            section_args = ["--download-sections", f"*{int(st)}-{int(st + 58)}"] if need_slice else []
+
+            got_file = None
+            for use_warp in ([False, True] if HAS_PROXYCHAINS else [False]):
+                for old_f in glob.glob(f"{out_base}.*"):
+                    try:
+                        os.remove(old_f)
+                    except Exception:
+                        pass
+                cmd = _wrap_net_cmd(
+                    [
+                        "yt-dlp", "--no-playlist", "--no-check-certificates",
+                        "--socket-timeout", "25", "--retries", "2",
+                    ]
+                    + section_args
+                    + [
+                        "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/b",
+                        "--merge-output-format", "mp4",
+                        "-o", f"{out_base}.%(ext)s",
+                        vu,
+                    ],
+                    use_warp=use_warp,
+                )
+                run_cmd(cmd, timeout=160)
+                dl_f = _find_downloaded_file(out_base)
+                if dl_f:
+                    got_file = dl_f
+                    break
+
+            # خطة احتياطية سريعة لبثوث HLS (Twitch/Kick) عبر ffmpeg seek مباشر
+            if not got_file and need_slice:
+                r_g = run_cmd(["yt-dlp", "--no-playlist", "-f", "b[height<=1080]/b", "-g", vu], timeout=35)
+                stream_u = (r_g.stdout or "").strip().splitlines()[0].strip() if (r_g.stdout or "").strip() else ""
+                if stream_u.startswith("http"):
+                    out_ff = f"{out_base}.mp4"
+                    run_cmd(
+                        ["ffmpeg", "-y", "-ss", str(int(st)), "-i", stream_u, "-t", "58", "-c", "copy", out_ff],
+                        timeout=120,
+                    )
+                    if get_duration(out_ff) >= 10.0:
+                        got_file = out_ff
+
+            if got_file:
+                print(f"   ✅ Harvested stream/video clip: '{vtitle[:42]}' ({get_duration(got_file):.1f}s | {get_video_resolution(got_file)})")
+                harvested.append((got_file, vtitle))
+
+    return harvested
 
 
 # ==============================================================================
-# RULE & SMART BLUEPRINT ANALYSIS (Syncs with scout.py Blueprint Engine)
+# RULE & SMART BLUEPRINT ANALYSIS
 # ==============================================================================
 
 
 def extract_platform_specific_mentions(full_text, ai_platform_mentions):
-    """يفصل منشن كل منصة بدقة (بما فيها الاختصارات YT: وTT: وIG:) بدون خلطها معاً."""
+    """يفصل منشن كل منصة بدقة (يدعم @handle وكذلك صيغة Tiktok: Username وYoutube: Username بدون @)."""
     explicit_map = {"tiktok": [], "instagram": [], "youtube": []}
 
     for line in full_text.splitlines():
-        low_l = line.lower()
-        handles_in_line = re.findall(r"@[a-zA-Z0-9_.-]{2,30}", line)
-        if not handles_in_line:
+        st = line.strip()
+        low_l = st.lower()
+        if not st:
             continue
+
+        handles_in_line = re.findall(r"@[a-zA-Z0-9_.-]{2,30}", st)
         mentions_tiktok = bool(re.search(r"\b(?:tiktok|tik\s?tok|tt)\b", low_l))
         mentions_ig = bool(re.search(r"\b(?:instagram|insta|reels|ig)\b", low_l))
         mentions_yt = bool(re.search(r"\b(?:youtube|shorts|yt)\b", low_l))
-        if mentions_tiktok or mentions_ig or mentions_yt:
+
+        # التقاط الصيغة الشائعة بدون @ مثل: "Tiktok: BrettLiftsXP" أو "Youtube: BrettLiftsXP"
+        if not handles_in_line and (mentions_tiktok or mentions_ig or mentions_yt):
+            m_bare = re.search(
+                r"\b(?:tiktok|tik\s?tok|tt|instagram|insta|ig|youtube|yt)\s*[:\-]\s*@?([a-zA-Z0-9_.-]{3,30})\b",
+                st,
+                flags=re.IGNORECASE,
+            )
+            if m_bare:
+                cand = m_bare.group(1).strip()
+                if cand.lower() not in ("http", "https", "www", "shorts", "reels", "videos", "channel", "home", "live"):
+                    handles_in_line.append("@" + cand.lstrip("@"))
+
+        if handles_in_line and (mentions_tiktok or mentions_ig or mentions_yt):
             for h in handles_in_line:
                 if mentions_tiktok and h not in explicit_map["tiktok"]:
                     explicit_map["tiktok"].append(h)
@@ -1844,14 +2641,15 @@ def extract_platform_specific_mentions(full_text, ai_platform_mentions):
             vals = ai_platform_mentions.get(p_key, [])
             if isinstance(vals, list):
                 for v in vals:
-                    if isinstance(v, str) and v.startswith("@") and v not in plat_map[p_key]:
-                        plat_map[p_key].append(v)
+                    if isinstance(v, str) and len(v.strip()) >= 3:
+                        vh = v.strip() if v.strip().startswith("@") else ("@" + v.strip())
+                        if vh not in plat_map[p_key]:
+                            plat_map[p_key].append(vh)
 
     return plat_map
 
 
 def extract_mandatory_caption_notes(full_text):
-    """يستخرج أي شروط وصف إلزامية صريحة لضمان التزام Stage 3 بها."""
     notes = []
     priority_tags = []
     for line in full_text.splitlines():
@@ -1867,15 +2665,17 @@ def extract_mandatory_caption_notes(full_text):
                 "must say",
                 "utiliser une légende",
                 "use caption",
+                "must tag",
                 "tag ",
                 "first line of caption",
+                "banner should be visible",
             )
         ):
             notes.append(st[:220])
             for tg in re.findall(r"#[a-zA-Z0-9_éèêàùç]{2,30}", st):
                 if tg not in priority_tags:
                     priority_tags.append(tg)
-    return " | ".join(list(dict.fromkeys(notes))[:4]), priority_tags
+    return " | ".join(list(dict.fromkeys(notes))[:5]), priority_tags
 
 
 def _fallback_blueprint(campaign_name, full_text):
@@ -1900,12 +2700,11 @@ def _fallback_blueprint(campaign_name, full_text):
     }
 
 
-def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit_platforms, all_user_urls, niche_hint=""):
+def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit_platforms, all_user_urls, compliance_flags, niche_hint=""):
     ai_res = ai_brain.analyze_brief_stage2(campaign_name, full_text, all_user_urls) or {}
     low = f"{campaign_name} {full_text}".lower()
     urls_low = " ".join(all_user_urls).lower()
 
-    # إعادة تحليل خطة الإنتاج الذكية على كامل النصوص المستخرجة (بما فيها Docs وNotion وما لصقه المستخدم)
     if scout_analyzer and hasattr(scout_analyzer, "analyze_campaign_production_blueprint"):
         blueprint = scout_analyzer.analyze_campaign_production_blueprint(
             campaign_name,
@@ -1951,16 +2750,15 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         det_plats.append("youtube")
     final_platforms = ai_plats or det_plats or explicit_platforms or ["tiktok", "instagram", "youtube"]
 
-    # ضبط المدة باحترام شروط الحملة وحدود Shorts الآمنة (15-52 ثانية كحد أقصى)
     min_dur = float(blueprint.get("duration_min_sec", 18))
     max_dur = float(blueprint.get("duration_max_sec", 48))
     try:
         a_min, a_max = float(ai_res.get("min_duration_sec", 0)), float(ai_res.get("max_duration_sec", 0))
-        if 12.0 <= a_min < a_max <= 55.0:
+        if 10.0 <= a_min < a_max <= 55.0:
             min_dur, max_dur = a_min, min(52.0, a_max)
     except Exception:
         pass
-    min_dur = max(12.0, min(min_dur, 40.0))
+    min_dur = max(10.0, min(min_dur, 40.0))
     max_dur = min(54.0, max(min_dur + 8.0, max_dur))
 
     plat_mentions = extract_platform_specific_mentions(full_text, ai_res.get("platform_mentions", {}))
@@ -1974,7 +2772,12 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
             + re.findall(r"@[a-zA-Z0-9_.-]{2,30}", full_text)
         )
     )
-    all_mentions = [m for m in all_mentions if f"youtube.com/{m}".lower() not in urls_low]
+    # لا نحذف المنشن فقط لأنه ظهر في youtube.com/@Handle إذا كان مطلوباً صراحةً في التاغات
+    explicit_all = set(plat_mentions["tiktok"] + plat_mentions["instagram"] + plat_mentions["youtube"])
+    all_mentions = [
+        m for m in all_mentions
+        if (m in explicit_all) or (f"youtube.com/{m}".lower() not in urls_low)
+    ]
     for p_k in ("tiktok", "instagram", "youtube"):
         if not plat_mentions[p_k]:
             plat_mentions[p_k] = all_mentions[:4]
@@ -1992,8 +2795,12 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         hashtags = ["#gaming", "#clips", "#viral", "#shorts"] if content_mode == "gaming_visual" else ["#clips", "#viral", "#fyp", "#shorts"]
 
     no_branding = any(k in low for k in ("no added watermarks", "third-party branding", "no watermark"))
-    must_edit_cut = bool(ai_res.get("must_edit_cut", False)) or any(k in low for k in ("no raw clips", "must be edited", "edited + cut", "edited and cut"))
-    require_creator_focus = content_mode in ("gaming_visual", "product_demo") or any(k in low for k in ("main focus", "must appear", "streamer"))
+    must_edit_cut = bool(ai_res.get("must_edit_cut", False)) or any(k in low for k in ("no raw clips", "must be edited", "edited + cut", "edited and cut", "not basic clips"))
+    require_creator_focus = (
+        bool(compliance_flags.get("requires_face_visible"))
+        or content_mode in ("gaming_visual", "product_demo")
+        or any(k in low for k in ("main focus", "must appear", "streamer"))
+    )
     allow_hook = False if (content_mode in ("gaming_visual", "product_demo") or no_branding) else bool(ai_res.get("allow_top_hook_overlay", True))
 
     ai_constraints = str(ai_res.get("owner_constraints", "")).strip()
@@ -2002,17 +2809,14 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     constraints = " | ".join(dict.fromkeys(constraints_parts))[:700]
 
     prod_kws = [str(k).lower().strip() for k in ai_res.get("product_keywords", []) if isinstance(k, str) and len(k.strip()) >= 3]
-    if "kitsch" in low and "kitsch" not in prod_kws:
-        prod_kws.append("kitsch")
-
-    ai_source_urls = [clean_and_normalize_url(u) for u in ai_res.get("source_video_urls", []) if isinstance(u, str) and is_real_asset_url(u)]
+    ai_source_urls = [normalize_video_platform_url(u) for u in ai_res.get("source_video_urls", []) if isinstance(u, str) and is_real_asset_url(u)]
     ai_doc_urls = [clean_and_normalize_url(u) for u in ai_res.get("rule_doc_urls", []) if isinstance(u, str)]
-    ai_ignore = {clean_and_normalize_url(u) for u in (ai_res.get("example_urls", []) + ai_res.get("ignore_urls", [])) if isinstance(u, str)}
+    ai_ignore = {normalize_video_platform_url(u) for u in (ai_res.get("example_urls", []) + ai_res.get("ignore_urls", [])) if isinstance(u, str)}
 
     print(
         f"🧠 [Stage 2 Smart Blueprint] Archetype={archetype} | Mode={content_mode} | Layout={blueprint['recommended_layout']} "
-        f"| Frame={blueprint['framing_angle_mode']} | MaxZoom={blueprint['max_safe_zoom']} | Split={blueprint['split_screen_policy']} "
-        f"| Lang={language.upper()} | Dur={min_dur:.0f}-{max_dur:.0f}s"
+        f"| Frame={blueprint['framing_angle_mode']} | Lang={language.upper()} | Dur={min_dur:.0f}-{max_dur:.0f}s "
+        f"| Mentions={all_mentions[:4]} | Cutoff={compliance_flags.get('min_upload_date') or 'none'}"
     )
 
     return {
@@ -2031,6 +2835,7 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
         "no_third_party_branding": no_branding,
         "allow_top_hook_overlay": allow_hook,
         "owner_constraints": constraints,
+        "compliance_flags": compliance_flags,
         "topic_keywords": [str(k).lower() for k in ai_res.get("topic_keywords", []) if isinstance(k, str)][:25],
         "ai_source_urls": ai_source_urls,
         "ai_doc_urls": ai_doc_urls,
@@ -2039,21 +2844,16 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
 
 
 def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0, mute_audio=False):
-    """
-    يحفظ المقطع بدقة 1080p حقيقية مع الحفاظ الكامل على دقة الفيديوهات العمودية (1080x1920)
-    والأفقية (1920x1080) دون تقليصها أو تشويش تفاصيل الوجه.
-    """
     dur = get_duration(raw_path)
-    if dur < 8.0:
+    if dur < 7.0:
         return False
     w, h = get_video_dimensions(raw_path)
-    # إصلاح حاسم: العمودي يُحجّم بالعرض (1080x1920)، والأفقي بالارتفاع (1920x1080)
     if h > w and w > 0:
         vf_scale = "scale='min(1080,iw)':-2:flags=lanczos"
     else:
         vf_scale = "scale=-2:'min(1080,ih)':flags=lanczos"
 
-    clip_d = min(max_len, max(8.0, dur - 0.1))
+    clip_d = min(max_len, max(7.0, dur - 0.1))
     cmd = [
         "ffmpeg", "-y", "-i", raw_path, "-t", f"{clip_d:.2f}",
         "-vf", vf_scale, "-r", "30",
@@ -2067,7 +2867,39 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0, mute_audio=False):
     cmd.append(dest_path)
 
     run_cmd(cmd, timeout=180)
-    return get_duration(dest_path) >= 8.0
+    return get_duration(dest_path) >= 7.0
+
+
+def write_compliance_step_summary(c_name, compliance_flags, saved_banners, saved_logos, saved_anim, saved_audio, saved_vids):
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    lines = [
+        f"## 🎯 Stage 2 Harvest Summary — {c_name}",
+        f"- **Primary Videos:** `{len(saved_vids)}` | **Banners:** `{len(saved_banners)}` | **Logos:** `{len(saved_logos)}` | **Animated Overlays:** `{len(saved_anim)}` | **Campaign Audio:** `{len(saved_audio)}`",
+    ]
+    if compliance_flags.get("min_upload_date"):
+        lines.append(f"- 📅 **Freshness Cutoff Enforced:** `{compliance_flags['min_upload_date']}`+")
+    if compliance_flags.get("requires_banner_overlay"):
+        status = "✅ Banner/Logo harvested & ready for Stage 3" if (saved_banners or saved_logos or saved_anim) else "⚠️ Banner required by doc, verify Assets folder!"
+        lines.append(f"- 🏷️ **Banner Requirement:** {status}")
+    if compliance_flags.get("requires_bio_link"):
+        lines.append("- ⚠️ **MANUAL ACCOUNT CHECK:** Campaign doc mentions putting creator link(s) in account Bio.")
+    if compliance_flags.get("requires_community_join"):
+        lines.append(f"- ⚠️ **MANUAL JOIN REQUIRED:** {', '.join(compliance_flags['requires_community_join'])}")
+    if compliance_flags.get("requires_analytics_proof"):
+        lines.append("- 📊 **Payout Verification:** Screen recording of video analytics required at min views.")
+    if compliance_flags.get("tier1_requirement"):
+        lines.append(f"- 🌍 **Audience Target:** {compliance_flags['tier1_requirement']}")
+
+    print("\n📋 [Campaign Compliance Audit]")
+    for ln in lines[1:]:
+        print("  ", ln)
+
+    if step_summary:
+        try:
+            with open(step_summary, "a", encoding="utf-8") as sf:
+                sf.write("\n".join(lines) + "\n\n")
+        except Exception:
+            pass
 
 
 def harvest_single_brief(b_meta):
@@ -2078,6 +2910,7 @@ def harvest_single_brief(b_meta):
     blacklist = load_source_blacklist()
     all_docs = [b_meta["full_brief_raw"]]
     expanded_urls = list(b_meta["asset_urls"])
+    collected_example_urls = list(b_meta.get("example_urls") or [])
 
     visited_docs = set()
     visited_gdrive_folders = set()
@@ -2087,26 +2920,33 @@ def harvest_single_brief(b_meta):
     dropbox_video_queue = []
     local_video_queue = []
 
+    asset_bundle = {
+        "banner_overlays": [],
+        "logo_overlays": [],
+        "animated_overlays": [],
+        "broll_images": [],
+        "campaign_audio": [],
+    }
+
     # ------------------------------------------------------------------
-    # PHASE 1: قراءة كل الروابط والمستندات أولاً لفهم كامل شروط الحملة
+    # PHASE 1: قراءة كل الروابط والمستندات والمجلدات السحابية والأصول
     # ------------------------------------------------------------------
-    print("📚 [Phase 1] Reading all campaign rules, Notion pages, Google Docs & folder documents...")
+    print("📚 [Phase 1] Reading all rules, Docs, Sheets, Notion, Link Hubs & Cloud Asset folders...")
     idx_u = 0
-    while idx_u < len(expanded_urls) and idx_u < 28:
+    while idx_u < len(expanded_urls) and idx_u < 35:
         u = expanded_urls[idx_u]
         idx_u += 1
         if u in visited_docs:
             continue
         ul = u.lower()
+        host = (urlparse(u).netloc or "").lower().split(":")[0]
 
         if "docs.google.com/document" in ul:
             visited_docs.add(u)
-            txt, hidden_links = fetch_google_doc_text_and_links(u)
+            txt, hidden_links, ex_links = fetch_google_doc_text_and_links(u)
+            collected_example_urls.extend(ex_links)
             if txt:
                 all_docs.append(txt)
-                for cu in extract_all_clean_urls(txt):
-                    if is_real_asset_url(cu) and cu not in expanded_urls:
-                        expanded_urls.append(cu)
             for hu in hidden_links:
                 if is_real_asset_url(hu) and hu not in expanded_urls:
                     expanded_urls.append(hu)
@@ -2120,16 +2960,28 @@ def harvest_single_brief(b_meta):
                         expanded_urls.append(cu)
         elif is_notion_url(u):
             visited_docs.add(u)
-            nt_txt, nt_links = fetch_notion_page_text_and_links(u)
+            nt_txt, nt_links, ex_links = fetch_notion_page_text_and_links(u)
+            collected_example_urls.extend(ex_links)
             if nt_txt:
                 all_docs.append(f"[Notion Rules]\n{nt_txt}")
             for cu in nt_links:
                 if is_real_asset_url(cu) and cu not in expanded_urls:
                     expanded_urls.append(cu)
+        elif is_link_hub_url(u):
+            visited_docs.add(u)
+            hub_txt, hub_links = fetch_link_hub_text_and_links(u)
+            if hub_txt:
+                all_docs.append(f"[Link Hub]\n{hub_txt}")
+            for cu in hub_links:
+                if is_real_asset_url(cu) and cu not in expanded_urls:
+                    expanded_urls.append(cu)
         elif "drive.google.com" in ul and ("/folders/" in ul or "drive/u/" in ul):
             visited_docs.add(u)
-            d_docs, d_urls, d_vids = inventory_gdrive_folder(u, TEMP_DL, depth=0, visited_folders=visited_gdrive_folders)
+            d_docs, d_urls, d_ex, d_vids = inventory_gdrive_folder(
+                u, TEMP_DL, asset_bundle, local_video_queue, depth=0, visited_folders=visited_gdrive_folders
+            )
             all_docs.extend(d_docs)
+            collected_example_urls.extend(d_ex)
             for du in d_urls:
                 if is_real_asset_url(du) and du not in expanded_urls:
                     expanded_urls.append(du)
@@ -2138,7 +2990,9 @@ def harvest_single_brief(b_meta):
                     gdrive_video_queue.append(vc)
         elif "dropbox.com" in ul:
             visited_docs.add(u)
-            x_docs, x_urls, x_vids = inventory_dropbox_url(u, TEMP_DL, depth=0, visited_dbx=visited_dropbox)
+            x_docs, x_urls, x_vids = inventory_dropbox_url(
+                u, TEMP_DL, asset_bundle, local_video_queue, depth=0, visited_dbx=visited_dropbox
+            )
             all_docs.extend(x_docs)
             for xu in x_urls:
                 if is_real_asset_url(xu) and xu not in expanded_urls:
@@ -2148,9 +3002,25 @@ def harvest_single_brief(b_meta):
                     local_video_queue.append(vc)
                 elif vc["url"] not in [x["url"] for x in dropbox_video_queue]:
                     dropbox_video_queue.append(vc)
+        elif _host_matches(host, ("onedrive.live.com", "1drv.ms", "sharepoint.com", "mediafire.com", "gofile.io", "pixeldrain.com")) or (
+            is_direct_downloadable_file_url(u) and not VIDEO_EXT_RE.search(urlparse(u).path or "")
+        ):
+            visited_docs.add(u)
+            o_docs, o_urls = inventory_other_cloud_or_direct_url(u, TEMP_DL, asset_bundle, local_video_queue)
+            all_docs.extend(o_docs)
+            for ou in o_urls:
+                if is_real_asset_url(ou) and ou not in expanded_urls:
+                    expanded_urls.append(ou)
 
     combined_rules_text = "\n\n".join(doc for doc in all_docs if doc and doc.strip())
-    print(f"🧠 [Phase 1 Complete] Total campaign context gathered: {len(combined_rules_text)} chars | Drive videos={len(gdrive_video_queue)} | Dropbox videos={len(dropbox_video_queue)}")
+    compliance_flags = extract_compliance_flags(combined_rules_text, asset_bundle)
+    min_upload_date = compliance_flags.get("min_upload_date", "")
+
+    print(
+        f"🧠 [Phase 1 Complete] Context={len(combined_rules_text)} chars | DriveVids={len(gdrive_video_queue)} | "
+        f"DropboxVids={len(dropbox_video_queue)} | Banners={len(asset_bundle['banner_overlays'])} | "
+        f"Logos={len(asset_bundle['logo_overlays'])} | Audio={len(asset_bundle['campaign_audio'])}"
+    )
 
     rules = build_rules_schema_with_ai(
         combined_rules_text,
@@ -2158,13 +3028,14 @@ def harvest_single_brief(b_meta):
         b_meta["creator_brand"],
         b_meta["allowed_platforms"],
         expanded_urls,
+        compliance_flags=compliance_flags,
         niche_hint=b_meta.get("niche", ""),
     )
 
     # ------------------------------------------------------------------
-    # PHASE 2: سحب وفحص الفيديوهات (عزل الأساسي عن الخلفية + القائمة السوداء)
+    # PHASE 2: سحب وفحص الفيديوهات (تقديم التخزين السحابي وTwitch/Kick قبل YouTube)
     # ------------------------------------------------------------------
-    ignore_set = set(rules["ai_ignore_urls"])
+    ignore_set = set(rules["ai_ignore_urls"]) | set(collected_example_urls)
     remaining_urls = [
         u for u in list(dict.fromkeys(expanded_urls + rules["ai_source_urls"]))
         if u not in ignore_set and u not in visited_docs and is_real_asset_url(u)
@@ -2180,48 +3051,56 @@ def harvest_single_brief(b_meta):
             break
         classify_video_candidate(
             l_item["path"], l_item["label"], real_raw_videos, fallback_videos,
-            cta_overlays, clean_bg_videos, rules, blacklist=blacklist,
+            cta_overlays, clean_bg_videos, asset_bundle, rules, blacklist=blacklist,
         )
 
-    # 1) Google Drive single file links pasted directly
+    # 1) Google Drive single file links pasted directly (قد تكون فيديو أو صورة بانر)
     for u in list(remaining_urls):
         ul = u.lower()
         if "drive.google.com/file/d/" in ul or "drive.google.com/open?id=" in ul:
             m_fid = re.search(r"(?:/file/d/|id=)([a-zA-Z0-9_-]{20,})", u)
-            if m_fid and m_fid.group(1) not in [x["id"] for x in gdrive_video_queue]:
-                gdrive_video_queue.insert(0, {"source": "gdrive", "id": m_fid.group(1), "label": f"drive_file_{m_fid.group(1)[:8]}.mp4"})
+            if m_fid:
+                fid = m_fid.group(1)
+                p_single = download_gdrive_file(fid, f"drive_{fid[:8]}", TEMP_DL, expected_kind="unknown")
+                if p_single:
+                    det_k, _ = detect_local_file_kind(p_single, f"drive_{fid[:8]}")
+                    if det_k in ("image", "audio", "doc_file", "archive"):
+                        _route_local_asset_file(p_single, f"drive_{fid[:8]}", all_docs, remaining_urls, local_video_queue, asset_bundle, TEMP_DL, source_tag="Drive")
+                    elif det_k == "video":
+                        classify_video_candidate(
+                            p_single, f"drive_{fid[:8]}.mp4", real_raw_videos, fallback_videos,
+                            cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=f"gdrive:{fid}", blacklist=blacklist,
+                        )
             remaining_urls.remove(u)
 
-    # 2) Download from Google Drive inventoried videos FIRST
+    # 2) Google Drive inventoried videos FIRST
     if gdrive_video_queue and len(real_raw_videos) < 3:
-        print(f"⬇️ [Phase 2 - Google Drive] Inspecting up to 10 Drive candidate(s)...")
+        print("⬇️ [Phase 2 - Google Drive] Inspecting Drive video candidates...")
         for g_item in gdrive_video_queue[:12]:
             if len(real_raw_videos) >= 3:
                 break
             src_key = f"gdrive:{g_item['id']}"
             if src_key in blacklist:
-                print(f"   ⏭️ Skipping blacklisted Drive video '{g_item['label']}' ({blacklist[src_key].get('reason')})")
+                print(f"   ⏭️ Skipping blacklisted Drive video '{g_item['label']}'")
                 continue
             print(f"   ⬇️ Downloading Drive video: '{g_item['label']}'...")
-            pv = download_gdrive_file(g_item["id"], g_item["label"], TEMP_DL, expect_doc=False)
+            pv = download_gdrive_file(g_item["id"], g_item["label"], TEMP_DL, expected_kind="video")
             if pv:
                 classify_video_candidate(
                     pv, g_item["label"], real_raw_videos, fallback_videos,
-                    cta_overlays, clean_bg_videos, rules, source_key=src_key, blacklist=blacklist,
+                    cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=src_key, blacklist=blacklist,
                 )
 
-    # 3) Download from Dropbox individual files SECOND
+    # 3) Dropbox individual videos SECOND
     if dropbox_video_queue and len(real_raw_videos) < 3:
         sorted_dbx = sorted(dropbox_video_queue, key=lambda x: (x.get("bytes") or 0) if (x.get("bytes") or 0) > 50000 else 10**12)
-        print(f"⬇️ [Phase 2 - Dropbox] Inspecting from {len(sorted_dbx)} individual Dropbox video(s)...")
+        print(f"⬇️ [Phase 2 - Dropbox] Inspecting from {len(sorted_dbx)} Dropbox video(s)...")
         for idx_dbx, d_item in enumerate(sorted_dbx[:10]):
             if len(real_raw_videos) >= 3:
                 break
             src_key = f"dropbox:{d_item['url']}"
             if src_key in blacklist:
-                print(f"   ⏭️ Skipping blacklisted Dropbox file '{d_item['label']}'")
                 continue
-            print(f"   ⬇️ Downloading Dropbox file: '{d_item['label']}'...")
             safe_l = re.sub(r"[^a-zA-Z0-9._-]", "_", d_item["label"])
             if not VIDEO_EXT_RE.search(safe_l):
                 safe_l += ".mp4"
@@ -2230,51 +3109,64 @@ def harvest_single_brief(b_meta):
             if pv:
                 classify_video_candidate(
                     pv, d_item["label"], real_raw_videos, fallback_videos,
-                    cta_overlays, clean_bg_videos, rules, source_key=src_key, source_url=d_item["url"], blacklist=blacklist,
+                    cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=src_key, source_url=d_item["url"], blacklist=blacklist,
                 )
 
-    # 4) YouTube channels/videos THIRD
-    yt_video_queue = []
-    other_video_urls = []
+    # فصل روابط Twitch/Kick/Vimeo/Direct عن روابط YouTube لتقديم المصادر الأقل حظراً أولاً
+    stream_and_other_urls = []
+    yt_source_urls = []
     for u in remaining_urls:
         ul = u.lower()
-        if is_youtube_channel_or_tab_url(u):
-            yt_video_queue.extend(resolve_youtube_channel_to_videos(u))
-        elif "youtube.com/watch?v=" in ul or "youtu.be/" in ul:
-            yt_video_queue.append(u)
+        if "youtube.com" in ul or "youtu.be" in ul:
+            yt_source_urls.append(u)
+        elif "soundcloud.com" in ul:
+            # سحب المسار الصوتي من SoundCloud
+            out_a = os.path.join(TEMP_DL, f"sc_audio_{len(asset_bundle['campaign_audio'])}.mp3")
+            run_cmd(["yt-dlp", "-x", "--audio-format", "mp3", "-o", out_a, u], timeout=90)
+            if os.path.exists(out_a):
+                classify_audio_asset(out_a, "soundcloud_track.mp3", asset_bundle)
         else:
-            other_video_urls.append(u)
+            stream_and_other_urls.append(u)
 
-    for yt_u in list(dict.fromkeys(yt_video_queue)):
-        if len(real_raw_videos) >= 3:
-            break
-        src_key = f"yt:{yt_u}"
-        if src_key in blacklist:
-            print(f"   ⏭️ Skipping blacklisted YouTube URL: {yt_u}")
-            continue
-        needed = 3 - len(real_raw_videos)
-        clips = download_youtube_smart_slices(yt_u, TEMP_DL, max_slices=needed)
-        for cp, cp_label in clips:
-            classify_video_candidate(
-                cp, cp_label, real_raw_videos, fallback_videos,
-                cta_overlays, clean_bg_videos, rules, source_key=src_key, source_url=yt_u, blacklist=blacklist,
-            )
-
-    # 5) Other known video hosts FOURTH
-    for idx_o, oth_u in enumerate(list(dict.fromkeys(other_video_urls))):
+    # 4) Twitch, Kick, Rumble, Vimeo, Loom, Streamable, Direct MP4 THIRD (Zero YT bot-block)
+    for idx_o, oth_u in enumerate(list(dict.fromkeys(stream_and_other_urls))):
         if len(real_raw_videos) >= 3:
             break
         src_key = f"univ:{oth_u}"
         if src_key in blacklist:
             continue
-        uv = download_universal_video_fallback(oth_u, TEMP_DL, idx_tag=idx_o)
-        if uv:
+        needed = 3 - len(real_raw_videos)
+        clips = download_universal_video_smart(oth_u, TEMP_DL, idx_tag=idx_o, max_slices=needed, min_upload_date=min_upload_date)
+        for cp, cp_label in clips:
             classify_video_candidate(
-                uv, os.path.basename(uv), real_raw_videos, fallback_videos,
-                cta_overlays, clean_bg_videos, rules, source_key=src_key, source_url=oth_u, blacklist=blacklist,
+                cp, cp_label, real_raw_videos, fallback_videos,
+                cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=src_key, source_url=oth_u, blacklist=blacklist,
             )
 
-    # ترتيب المقاطع الأساسية حسب أعلى جودة وحدة بصرية
+    # 5) YouTube channels/videos FOURTH
+    if len(real_raw_videos) < 3 and yt_source_urls:
+        yt_video_queue = []
+        for u in yt_source_urls:
+            ul = u.lower()
+            if is_youtube_channel_or_tab_url(u):
+                yt_video_queue.extend(resolve_youtube_channel_to_videos(u, min_upload_date=min_upload_date))
+            elif "youtube.com/watch?v=" in ul or "youtu.be/" in ul:
+                yt_video_queue.append(u)
+
+        for yt_u in list(dict.fromkeys(yt_video_queue)):
+            if len(real_raw_videos) >= 3:
+                break
+            src_key = f"yt:{yt_u}"
+            if src_key in blacklist:
+                continue
+            needed = 3 - len(real_raw_videos)
+            clips = download_youtube_smart_slices(yt_u, TEMP_DL, max_slices=needed, min_upload_date=min_upload_date)
+            for cp, cp_label in clips:
+                classify_video_candidate(
+                    cp, cp_label, real_raw_videos, fallback_videos,
+                    cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=src_key, source_url=yt_u, blacklist=blacklist,
+                )
+
     real_raw_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)
     fallback_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)
 
@@ -2285,14 +3177,17 @@ def harvest_single_brief(b_meta):
         final_video_pool.extend(fallback_videos[:needed])
 
     if not final_video_pool:
-        if cta_overlays:
-            print("❌ [Banner-Only Warning] Source folder contains ONLY black-screen CTA overlay banners and NO raw footage.")
+        if cta_overlays or asset_bundle["banner_overlays"] or asset_bundle["logo_overlays"]:
+            print("❌ [Assets-Only Warning] Harvested overlays/banners, but NO quality-verified raw video clips could be downloaded.")
         else:
             print("❌ [Harvest Failed] Could not download any quality-verified primary video clips from the provided links.")
         return False
 
+    # تنظيف شامل لـ POOL_DIR من أي ملفات قديمة (فيديو + صور + بانرات + صوت) لمنع تسرب أصول حملة سابقة
     for item in os.listdir(POOL_DIR):
-        if item.endswith(".mp4") or item == "manifest.json":
+        if item in ("daily_campaigns_ledger.json", "source_blacklist.json"):
+            continue
+        if item == "manifest.json" or item.lower().endswith((".mp4", ".mov", ".webm", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".m4a")):
             try:
                 os.remove(os.path.join(POOL_DIR, item))
             except Exception:
@@ -2321,7 +3216,6 @@ def harvest_single_brief(b_meta):
     if not saved_files:
         return False
 
-    # حفظ مقاطع الخلفية الصامتة المعزولة (مكتومة الصوت إجبارياً 100%)
     saved_bg_files = []
     bg_profiles = {}
     for idx_bg, bg_item in enumerate(clean_bg_videos[:2], start=1):
@@ -2331,6 +3225,46 @@ def harvest_single_brief(b_meta):
             saved_bg_files.append(bg_name)
             bg_profiles[bg_name] = bg_item["profile"]
             print(f"🎮 Saved SILENT BACKGROUND #{idx_bg}: {dest_bg} (Audio Muted 100%)")
+
+    # حفظ البانرات والشعارات والصور والصوتيات في Harvested_Pool ليستخدمها studio.py تلقائياً
+    saved_banners = []
+    for i, b_it in enumerate(asset_bundle["banner_overlays"][:3], start=1):
+        ext = b_it.get("ext") or ".png"
+        fn = f"banner_overlay_{i:02d}{ext}"
+        shutil.copy2(b_it["path"], os.path.join(POOL_DIR, fn))
+        saved_banners.append({k: b_it[k] for k in ("label", "width", "height", "aspect_ratio", "has_alpha", "kind")} | {"file": fn})
+        print(f"🏷️ Saved BANNER OVERLAY #{i}: {fn} ({b_it['width']}x{b_it['height']})")
+
+    saved_logos = []
+    for i, l_it in enumerate(asset_bundle["logo_overlays"][:3], start=1):
+        ext = l_it.get("ext") or ".png"
+        fn = f"logo_overlay_{i:02d}{ext}"
+        shutil.copy2(l_it["path"], os.path.join(POOL_DIR, fn))
+        saved_logos.append({k: l_it[k] for k in ("label", "width", "height", "aspect_ratio", "has_alpha", "kind")} | {"file": fn})
+        print(f"🔖 Saved LOGO OVERLAY #{i}: {fn} ({l_it['width']}x{l_it['height']})")
+
+    saved_anim = []
+    for i, a_it in enumerate(asset_bundle["animated_overlays"][:2], start=1):
+        ext = os.path.splitext(a_it["path"])[1].lower() or ".mp4"
+        fn = f"anim_overlay_{i:02d}{ext}"
+        shutil.copy2(a_it["path"], os.path.join(POOL_DIR, fn))
+        saved_anim.append({"file": fn, "label": a_it["label"], "width": a_it["width"], "height": a_it["height"], "duration_sec": a_it["duration_sec"], "bg_type": a_it["bg_type"]})
+        print(f"✨ Saved ANIMATED OVERLAY #{i}: {fn} ({a_it['bg_type']})")
+
+    saved_broll_imgs = []
+    for i, im_it in enumerate(asset_bundle["broll_images"][:5], start=1):
+        ext = im_it.get("ext") or ".jpg"
+        fn = f"broll_img_{i:02d}{ext}"
+        shutil.copy2(im_it["path"], os.path.join(POOL_DIR, fn))
+        saved_broll_imgs.append({"file": fn, "label": im_it["label"], "width": im_it["width"], "height": im_it["height"]})
+
+    saved_audio = []
+    for i, au_it in enumerate(asset_bundle["campaign_audio"][:2], start=1):
+        ext = os.path.splitext(au_it["path"])[1].lower() or ".mp3"
+        fn = f"campaign_audio_{i:02d}{ext}"
+        shutil.copy2(au_it["path"], os.path.join(POOL_DIR, fn))
+        saved_audio.append({"file": fn, "label": au_it["label"], "duration_sec": au_it["duration_sec"]})
+        print(f"🎵 Saved CAMPAIGN AUDIO #{i}: {fn} ({au_it['duration_sec']}s)")
 
     saved_overlay = ""
     if cta_overlays:
@@ -2350,6 +3284,12 @@ def harvest_single_brief(b_meta):
         "clip_profiles": clip_profiles,
         "background_profiles": bg_profiles,
         "cta_overlay": saved_overlay,
+        "banner_overlays": saved_banners,
+        "logo_overlays": saved_logos,
+        "animated_overlays": saved_anim,
+        "broll_images": saved_broll_imgs,
+        "campaign_audio": saved_audio,
+        "compliance_flags": compliance_flags,
         "production_blueprint": rules["production_blueprint"],
         "rules_schema": rules,
         "full_instructions": combined_rules_text[:18000],
@@ -2357,12 +3297,13 @@ def harvest_single_brief(b_meta):
     with open(os.path.join(POOL_DIR, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
+    write_compliance_step_summary(c_name, compliance_flags, saved_banners, saved_logos, saved_anim, saved_audio, saved_files)
     mark_campaign_completed_today(c_name)
     return True
 
 
 def main():
-    print(f"🚀 [Stage 2] Universal AI Harvester + Pre-Harvest Scanner (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 2] Universal AI Harvester + Asset Classifier + Pre-Harvest Scanner (Brain: {ai_brain.get_active_ollama_model()})...")
     briefs = select_target_briefs()
     if not briefs:
         if os.environ.get("TARGET_BRIEF_FILE"):
@@ -2373,7 +3314,7 @@ def main():
     for b_meta in briefs:
         if harvest_single_brief(b_meta):
             shutil.rmtree(TEMP_DL, ignore_errors=True)
-            print(f"✅ STAGE 2 SUCCESS: Quality-Verified Pool Ready for Stage 3 -> '{b_meta['campaign_name']}'")
+            print(f"✅ STAGE 2 SUCCESS: Quality-Verified Pool & Assets Ready for Stage 3 -> '{b_meta['campaign_name']}'")
             sys.exit(0)
 
     print("❌ STAGE 2 FAILED: No quality-verified footage could be harvested.")

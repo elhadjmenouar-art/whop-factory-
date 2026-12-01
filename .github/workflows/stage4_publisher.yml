@@ -62,8 +62,11 @@ jobs:
         env:
           PAUSE_PIPELINE: ${{ vars.PAUSE_PIPELINE || 'false' }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          MEDIA_BRIDGE_TOKEN: ${{ secrets.MEDIA_BRIDGE_TOKEN }}
+          MEDIA_BRIDGE_REPO: ${{ secrets.MEDIA_BRIDGE_REPO }}
+          BRIDGE_RETENTION_DAYS: '7'
           MAX_DRAFTS_PER_RUN: '2'
-        run: python publisher.py
+        run: python -u publisher.py
 
       - name: Commit Queue Cleanup & Publish History
         if: steps.check.outputs.should_run == 'true'

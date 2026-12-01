@@ -63,5 +63,55 @@
     "external_promo_allowed": true,
     "transcript_summary": "Mandatory mission. Meet Brett. Oh shit. Let's go drop on the vehicle in another six. Uh oh. There's only you knew. Oh. Yeah, I can carry you like that. The deer probably way more to you. It just fell out?",
     "owner_rules": "You must tag Brett in all clips posted in order for them to be approved. Also with twitch, and youtube links in bio. | CAMPAIGN_NAME: BrettLiftsXP GTA VI Clipping Campaign- $2 CPM | BIO_LINK_REQUIRED: NO (VERIFIED) | ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)"
+  },
+  {
+    "uploaded_at_utc": "2026-12-01T10:15:35.744335+00:00",
+    "video_file": "Ready_brettliftsxp_gta_vi_clipping_20261201_0003.mp4",
+    "campaign_name": "BrettLiftsXP GTA VI Clipping Campaign- $2 CPM",
+    "creator_brand": "BrettLiftsXP GTA VI",
+    "payout_rate": "$2.00 / 1K Views",
+    "archetype": "GAMING_STREAMER",
+    "framing_angle_mode": "GAMING_FACECAM_AND_HUD_SAFE",
+    "active_mode": "gaming_visual",
+    "duration_sec": 43.05,
+    "allowed_platforms": [
+      "tiktok",
+      "instagram",
+      "youtube"
+    ],
+    "staging_provider": "GitHub Release Bridge (Durable)",
+    "staged_media_url": "https://github.com/elhadjmenouar-art/media-bridge/releases/download/vid-20261201-101528-2050/Ready_brettliftsxp_gta_vi_clipping_20261201_0003.mp4",
+    "applied_overlays": [
+      "BANNER:Twitch-Style BrettLiftsXp Stream Logo.png Image Shared"
+    ],
+    "compliance_flags": {
+      "requires_banner_overlay": true,
+      "requires_face_visible": true,
+      "requires_bio_link": true,
+      "requires_community_join": [
+        "https://whop.com/clips-by-jai"
+      ],
+      "requires_analytics_proof": true,
+      "no_competing_platform_logos": true,
+      "min_upload_date": "20261020",
+      "tier1_requirement": "* 50% Tier 1 audience (USA, Canada, Europe)"
+    },
+    "buffer_youtube": {
+      "post_id": "6b0e9e46839abde2f0b4ea6c",
+      "channel_id": "6b0b76b58541f09ecbdcb282",
+      "status": "draft"
+    },
+    "buffer_tiktok": {
+      "post_id": "6b0e9e47839abde2f0b4eb2c",
+      "channel_id": "6b0b77358541f09ecbdcb582",
+      "status": "draft"
+    },
+    "buffer_discovery_promo": {},
+    "youtube_title": "BrettLiftsXP GTA VI — It Was 500 Coins? #gaming #shorts",
+    "tiktok_caption": "BrettLiftsXP GTA VI: It Was 500 Coins? @BrettLiftsXP #gaming #clips #viral #shorts #fyp",
+    "auto_engagement_prompt": "Rate this play 1–10 — pure skill or pure luck? 👇",
+    "external_promo_allowed": true,
+    "transcript_summary": "Did someone send me a gift? I swear somebody sent me a gift. Get the fuck out my car. Get the fuck out my car. I don't know, I look over and it has like a little gift on my screen. I don't know none of this shit was gonna happen. It was 500 coins? You know, I figured they weren't gonna win. Pin it. Bro, why is it not showing me? Shaz, business. Who sent it? Wait, who sent the gift real quick? Was it O.J. family? O.J. family, thank you for the gift. I don't know why look look there's the gift rig",
+    "owner_rules": "You must tag Brett in all clips posted in order for them to be approved. Also with twitch, and youtube links in bio. | * Twitch Banner should be visible in the video or caption.(Attached Below) | CAMPAIGN_NAME: BrettLiftsXP GTA VI Clipping Campaign- $2 CPM | BIO_LINK_REQUIRED: NO (VERIFIED) | ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)"
   }
 ]

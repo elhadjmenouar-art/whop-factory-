@@ -14,6 +14,7 @@ HISTORY_LOG = os.path.join(HISTORY_DIR, "published_log.json")
 os.makedirs(HISTORY_DIR, exist_ok=True)
 
 MAX_DRAFTS_PER_RUN = int(os.environ.get("MAX_DRAFTS_PER_RUN", "2"))
+BRIDGE_RETENTION_DAYS = int(os.environ.get("BRIDGE_RETENTION_DAYS", "7"))
 TIKTOK_SAFE_CAPTION_LIMIT = 148
 YOUTUBE_TITLE_LIMIT = 98
 YOUTUBE_DESC_LIMIT = 4900
@@ -293,7 +294,7 @@ def build_discovery_channel_caption(meta, engagement_prompt, max_len=240):
 
 
 # ==============================================================================
-# DURABLE LONG-LIVED MP4 STAGING WITH REAL BINARY (ftyp) VERIFICATION
+# GITHUB PUBLIC RELEASE BRIDGE + AUTO-CLEANUP + DIRECT MP4 (ftyp) VERIFICATION
 # ==============================================================================
 
 
@@ -337,37 +338,120 @@ def _verify_mp4_url(url, provider_name):
         return False
 
 
-def _stage_via_catbox(video_path, fname):
-    """استضافة مجانية دائمة (حتى 200MB) لا تنتهي صلاحيتها مع مسودات Buffer."""
+def cleanup_old_github_bridge_releases(repo_slug, token, max_age_days=BRIDGE_RETENTION_DAYS):
+    """يحذف تلقائياً الإصدارات القديمة (الأقدم من 7 أيام) والوسوم المرتبطة بها من مستودع الجسر العام."""
+    if not repo_slug or not token:
+        return
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "whop-factory-publisher/1.0",
+    }
+    try:
+        r = requests.get(f"https://api.github.com/repos/{repo_slug}/releases?per_page=40", headers=headers, timeout=25)
+        if r.status_code != 200:
+            return
+        now_dt = datetime.now(timezone.utc)
+        deleted_cnt = 0
+        for rel in r.json() or []:
+            tag = str(rel.get("tag_name") or "")
+            if not tag.startswith("vid-"):
+                continue
+            created_str = str(rel.get("created_at") or "")
+            if not created_str:
+                continue
+            created_dt = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
+            age_days = (now_dt - created_dt).total_seconds() / 86400.0
+            if age_days > max_age_days:
+                rel_id = rel.get("id")
+                if rel_id:
+                    requests.delete(f"https://api.github.com/repos/{repo_slug}/releases/{rel_id}", headers=headers, timeout=20)
+                requests.delete(f"https://api.github.com/repos/{repo_slug}/git/refs/tags/{tag}", headers=headers, timeout=20)
+                deleted_cnt += 1
+        if deleted_cnt:
+            print(f"🧹 [GitHub Bridge Cleanup] Pruned {deleted_cnt} old video release(s) older than {max_age_days} days.")
+    except Exception as exc:
+        print(f"   ⚠️ [GitHub Bridge Cleanup] Note: {exc}")
+
+
+def _stage_via_github_release_bridge(video_path, fname):
+    """يرفع الفيديو إلى قسم Releases في مستودع GitHub العام كجسر CDN دائم وسريع ومضمون 100% لـ Buffer."""
+    token = os.environ.get("MEDIA_BRIDGE_TOKEN", "").strip()
+    repo_slug = os.environ.get("MEDIA_BRIDGE_REPO", "").strip()
+    if not token or not repo_slug or "/" not in repo_slug:
+        print("   ⚠️ [GitHub Bridge] MEDIA_BRIDGE_TOKEN or MEDIA_BRIDGE_REPO secret is missing.")
+        return None
+
+    cleanup_old_github_bridge_releases(repo_slug, token, max_age_days=BRIDGE_RETENTION_DAYS)
+
+    api_headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "whop-factory-publisher/1.0",
+    }
+
+    safe_fn = re.sub(r"[^a-zA-Z0-9._-]", "_", fname)
+    tag_name = f"vid-{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+
+    rel_payload = {
+        "tag_name": tag_name,
+        "name": f"Media Stage {safe_fn}",
+        "body": "Automated durable video staging asset for Buffer publishing.",
+        "draft": False,
+        "prerelease": False,
+    }
+    r_rel = requests.post(
+        f"https://api.github.com/repos/{repo_slug}/releases",
+        headers=api_headers,
+        json=rel_payload,
+        timeout=45,
+    )
+    if r_rel.status_code not in (200, 201):
+        print(f"   ⚠️ [GitHub Bridge] Release create failed ({r_rel.status_code}): {r_rel.text[:220]}")
+        return None
+
+    rel_data = r_rel.json()
+    upload_url_tmpl = str(rel_data.get("upload_url") or "")
+    upload_base = upload_url_tmpl.split("{", 1)[0]
+    if not upload_base:
+        return None
+
+    upload_headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "video/mp4",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "whop-factory-publisher/1.0",
+    }
     with open(video_path, "rb") as vf:
-        r = requests.post(
-            "https://catbox.moe/user/api.php",
-            headers={
-                "User-Agent": BROWSER_UA,
-                "Origin": "https://catbox.moe",
-                "Referer": "https://catbox.moe/",
-                "Accept": "*/*",
-            },
-            data={"reqtype": "fileupload"},
-            files={"fileToUpload": (fname, vf, "video/mp4")},
-            timeout=210,
+        r_up = requests.post(
+            f"{upload_base}?name={safe_fn}",
+            headers=upload_headers,
+            data=vf,
+            timeout=240,
         )
-    cand = (r.text or "").strip()
-    if r.status_code == 200 and cand.startswith("https://"):
-        return cand
-    print(f"   ⚠️ Catbox note ({r.status_code}): {cand[:160]}")
+    if r_up.status_code not in (200, 201):
+        print(f"   ⚠️ [GitHub Bridge] Asset upload failed ({r_up.status_code}): {r_up.text[:220]}")
+        return None
+
+    asset_data = r_up.json()
+    dl_url = str(asset_data.get("browser_download_url") or "").strip()
+    if dl_url.startswith("https://"):
+        return dl_url
     return None
 
 
 def _stage_via_pixeldrain(video_path, fname):
-    """استضافة طويلة الأمد (120 يوماً) بصلاحية مباشرة لملف الفيديو."""
+    """احتياط طويل الأمد (120 يوماً) بصلاحية مباشرة لملف الفيديو."""
     safe_fn = re.sub(r"[^a-zA-Z0-9._-]", "_", fname)
     with open(video_path, "rb") as vf:
         r = requests.put(
             f"https://pixeldrain.com/api/file/{safe_fn}",
             headers={"User-Agent": BROWSER_UA, "Content-Type": "video/mp4"},
             data=vf,
-            timeout=210,
+            timeout=180,
         )
     if r.status_code in (200, 201):
         try:
@@ -381,7 +465,7 @@ def _stage_via_pixeldrain(video_path, fname):
 
 
 def _stage_via_litterbox_72h(video_path, fname):
-    """احتياط طويل الأمد لـ 72 ساعة (3 أيام كاملة) بدلاً من ساعة واحدة."""
+    """احتياط 72 ساعة في حال تعذر الجسر الأساسي."""
     with open(video_path, "rb") as vf:
         r = requests.post(
             "https://litterbox.catbox.moe/resources/internals/api.php",
@@ -393,7 +477,7 @@ def _stage_via_litterbox_72h(video_path, fname):
             },
             data={"reqtype": "fileupload", "time": "72h"},
             files={"fileToUpload": (fname, vf, "video/mp4")},
-            timeout=210,
+            timeout=180,
         )
     cand = (r.text or "").strip()
     if r.status_code == 200 and cand.startswith("https://"):
@@ -402,32 +486,15 @@ def _stage_via_litterbox_72h(video_path, fname):
     return None
 
 
-def _stage_via_0x0(video_path, fname):
-    """احتياط إضافي (يبقى 30 يوماً فأكثر حسب الحجم)."""
-    with open(video_path, "rb") as vf:
-        r = requests.post(
-            "https://0x0.st",
-            headers={"User-Agent": "curl/8.5.0"},
-            files={"file": (fname, vf, "video/mp4")},
-            timeout=210,
-        )
-    cand = (r.text or "").strip()
-    if r.status_code == 200 and cand.startswith("https://"):
-        return cand
-    print(f"   ⚠️ 0x0.st note ({r.status_code}): {cand[:160]}")
-    return None
-
-
 STAGING_PROVIDERS = [
-    ("Catbox (Permanent)", _stage_via_catbox),
+    ("GitHub Release Bridge (Durable)", _stage_via_github_release_bridge),
     ("Pixeldrain (120d)", _stage_via_pixeldrain),
     ("Litterbox (72h)", _stage_via_litterbox_72h),
-    ("0x0.st (30d+)", _stage_via_0x0),
 ]
 
 
 def iter_verified_staged_urls(video_path):
-    """يولّد روابط MP4 دائمة أو طويلة الأمد ومفحوصة واحداً تلو الآخر حتى يقبل Buffer قراءة الفيديو بنجاح."""
+    """يولّد روابط MP4 دائمة ومفحوصة واحداً تلو الآخر حتى يقبل Buffer قراءة الفيديو بنجاح."""
     fname = os.path.basename(video_path)
     size_mb = os.path.getsize(video_path) / (1024 * 1024)
     print(f"☁️ [Durable Media Staging] Preparing long-lived MP4 URL for '{fname}' ({size_mb:.1f} MB)...")
@@ -828,7 +895,7 @@ def write_github_run_summary(uploaded_records):
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     if not step_summary or not uploaded_records:
         return
-    lines = ["## ✅ Stage 4: Sent to Buffer Drafts (Durable Media Links Enabled)", ""]
+    lines = ["## ✅ Stage 4: Sent to Buffer Drafts (GitHub Public Media Bridge)", ""]
     for idx, rec in enumerate(uploaded_records, start=1):
         sent_to = []
         if rec.get("buffer_youtube"):
@@ -839,7 +906,7 @@ def write_github_run_summary(uploaded_records):
             sent_to.append(f"{extra_svc.title()} (Auto-Promo)")
 
         overlays = ", ".join(rec.get("applied_overlays") or []) or "None"
-        host_lbl = rec.get("staging_provider") or "Durable Host"
+        host_lbl = rec.get("staging_provider") or "GitHub Bridge"
         lines.append(
             f"{idx}. **{rec.get('campaign_name', '')}** — Drafts ready on: `{', '.join(sent_to)}` | "
             f"Media Host: `{host_lbl}` | Overlays: `{overlays}`"
@@ -859,7 +926,7 @@ def write_github_run_summary(uploaded_records):
 
 
 def main():
-    print("🚀 [Stage 4] Buffer Drafts Auto-Publisher (Durable Staging + Hands-Free Auto-Promo)...")
+    print("🚀 [Stage 4] Buffer Drafts Auto-Publisher (GitHub Media Bridge + Auto-Promo)...")
     if os.environ.get("PAUSE_PIPELINE", "false").lower() == "true":
         print("⏸️ [Paused] PAUSE_PIPELINE is enabled. Exiting cleanly.")
         sys.exit(0)
@@ -961,7 +1028,6 @@ def main():
         working_url = ""
         working_provider = ""
 
-        # يجرب المستضيفين الدائمين وطويلي الأمد بالترتيب حتى يقبل Buffer قراءة الفيديو بنجاح
         for prov_name, staged_url in iter_verified_staged_urls(video_path):
             url_rejected_by_buffer = False
 

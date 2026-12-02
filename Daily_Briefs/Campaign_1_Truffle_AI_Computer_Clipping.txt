@@ -28,3 +28,8 @@ EXTRACTED_CAMPAIGN_RULES:
 - Truffle AI Computer | Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+
+https://docs.google.com/document/d/1q24NdlSC4p_fgcyUINrs7Y6qldUHpO1TK9XVoHndS3o/edit?usp=drivesdk
+
+Consignes
+Read the google doc for resources + requirements

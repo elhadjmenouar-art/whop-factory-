@@ -6,9 +6,9 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $759 left / $1,000 (76% remaining)
+REMAINING_BUDGET: $751 left / $1,000 (75% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: BrettLiftsXP GTA VI Clipping Campaign- $2 CPM
+AI_SCOUT_NOTE: Casino-themed TikTok campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/954cf1f2-1a69-4f0f-b46c-18a9dfddb219
 
 === SMART_PRODUCTION_BLUEPRINT ===

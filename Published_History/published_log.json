@@ -113,5 +113,51 @@
     "external_promo_allowed": true,
     "transcript_summary": "Did someone send me a gift? I swear somebody sent me a gift. Get the fuck out my car. Get the fuck out my car. I don't know, I look over and it has like a little gift on my screen. I don't know none of this shit was gonna happen. It was 500 coins? You know, I figured they weren't gonna win. Pin it. Bro, why is it not showing me? Shaz, business. Who sent it? Wait, who sent the gift real quick? Was it O.J. family? O.J. family, thank you for the gift. I don't know why look look there's the gift rig",
     "owner_rules": "You must tag Brett in all clips posted in order for them to be approved. Also with twitch, and youtube links in bio. | * Twitch Banner should be visible in the video or caption.(Attached Below) | CAMPAIGN_NAME: BrettLiftsXP GTA VI Clipping Campaign- $2 CPM | BIO_LINK_REQUIRED: NO (VERIFIED) | ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)"
+  },
+  {
+    "uploaded_at_utc": "2026-12-02T16:52:40.786547+00:00",
+    "video_file": "Ready_truffle_ai_computer_clipping_20261202_1643.mp4",
+    "campaign_name": "Truffle AI Computer | Clipping",
+    "creator_brand": "Truffle AI Computer",
+    "payout_rate": "$3.00 / 1K Views",
+    "archetype": "PODCAST_INTERVIEW",
+    "framing_angle_mode": "DUAL_SPEAKER_SAFE_FIT",
+    "active_mode": "podcast_speech",
+    "duration_sec": 49.92,
+    "allowed_platforms": [
+      "tiktok",
+      "instagram",
+      "youtube"
+    ],
+    "staging_provider": "GitHub Release Bridge (Durable)",
+    "staged_media_url": "https://github.com/elhadjmenouar-art/media-bridge/releases/download/vid-20261202-165234-2041/Ready_truffle_ai_computer_clipping_20261202_1643.mp4",
+    "applied_overlays": [],
+    "compliance_flags": {
+      "requires_banner_overlay": false,
+      "requires_face_visible": false,
+      "requires_bio_link": false,
+      "requires_community_join": [],
+      "requires_analytics_proof": true,
+      "no_competing_platform_logos": false,
+      "min_upload_date": "",
+      "tier1_requirement": "Tier 1 majority  ·  English only"
+    },
+    "buffer_youtube": {
+      "post_id": "6b104cd726f83a23d9cfc35f",
+      "channel_id": "6b0b76b58541f09ecbdcb282",
+      "status": "draft"
+    },
+    "buffer_tiktok": {
+      "post_id": "6b104cd83097a93657293ddf",
+      "channel_id": "6b0b77358541f09ecbdcb582",
+      "status": "draft"
+    },
+    "buffer_discovery_promo": {},
+    "youtube_title": "Truffle AI Computer — Creates Personalized Windows Around Your #AI #shorts",
+    "tiktok_caption": "Truffle AI Computer: Creates Personalized Windows Around Your — Agree or disagree? Drop 1 (Yes) or 2 (No) 👇 @itsalltruffles @iamgingertrash #AI #fyp",
+    "auto_engagement_prompt": "Agree or disagree? Drop 1 (Yes) or 2 (No) 👇",
+    "external_promo_allowed": true,
+    "transcript_summary": "That's why we designed a Surface called Home. It's an intelligent desktop that creates personalized windows around your priorities and interests, changing as your day unfolds. Truffle already knows about your morning coffee order and can place it for you. It then briefs you on a meeting coming up, joins the call to take notes, and knows exactly what to work on right after, and in the style you like things done to. It manages your invoicing and accounting while keeping everything private. It's en",
+    "owner_rules": "No tags. Don’t tag the brand. Say “Truffle” by name in your caption or on-screen text | ✔  Don’t tag Truffle. No brand tags on any platform. We want these to look organic. | CAMPAIGN_NAME: Truffle AI Computer | Clipping | BIO_LINK_REQUIRED: NO (VERIFIED) | ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)"
   }
 ]

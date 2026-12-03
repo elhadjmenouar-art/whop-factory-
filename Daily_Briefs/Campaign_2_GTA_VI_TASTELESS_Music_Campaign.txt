@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: BrettLiftsXP GTA VI Clipping Campaign- $2 CPM
-CREATOR_BRAND: BrettLiftsXP GTA VI
+CAMPAIGN_NAME: GTA VI "TASTELESS" Music Campaign
+CREATOR_BRAND: GTA VI "TASTELESS" Music
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $751 left / $1,000 (75% remaining)
+PAYOUT_RATE: $1.50 / 1K Views
+REMAINING_BUDGET: $877 left / $1,000 (88% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Casino-themed TikTok campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/954cf1f2-1a69-4f0f-b46c-18a9dfddb219
+AI_SCOUT_NOTE: Adult/NSFW content campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a4e5f27f-ab82-4be5-b8dd-8978eb6db248
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,10 +25,8 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Funnel Clips Community
-- BrettLiftsXP GTA VI Clipping Campaign- $2 CPM
-- Clip Bretts Content from recent streams only! Old clips from old streams will not be accepted. Check Requirement Doc for more details
-- Creator requirements
-- Join to unlock 1 requirement and 4 files
+- Music Promo Clippers
+- GTA VI "TASTELESS" Music Campaign
+- Get paid to add this song to GTA clips! Use the official audio, and display the artist and song name on-screen.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

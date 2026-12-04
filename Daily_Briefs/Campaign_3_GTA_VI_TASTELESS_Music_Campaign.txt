@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: GTA VI "IF I COULD FLY" Music Campaign
-CREATOR_BRAND: GTA VI "IF I COULD FLY" Music
+CAMPAIGN_NAME: GTA VI "TASTELESS" Music Campaign
+CREATOR_BRAND: GTA VI "TASTELESS" Music
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $857 left / $1,000 (86% remaining)
+PAYOUT_RATE: $3.00 / 1K Views
+REMAINING_BUDGET: $855 left / $1,000 (86% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Casino-themed music campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/1eb0504b-e2ab-478c-9e10-427033e698c8
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a4e5f27f-ab82-4be5-b8dd-8978eb6db248
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -26,7 +26,10 @@ REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
 - Music Promo Clippers
-- GTA VI "IF I COULD FLY" Music Campaign
+- GTA VI "TASTELESS" Music Campaign
 - Get paid to add this song to GTA clips! Use the official audio, and display the artist and song name on-screen.
+- Alma Cheriff – Don't Wanna Talk About It – $1/1K
+- $2,300 Abbie Gamboa 'Love Is' Music Campaign
+- BERA - Official Sound Clips [8308]
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

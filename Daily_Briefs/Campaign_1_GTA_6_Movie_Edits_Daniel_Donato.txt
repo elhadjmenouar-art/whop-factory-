@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: GTA 6 x GTA Clipper Tool Campaign
-CREATOR_BRAND: GTA 6
+CAMPAIGN_NAME: GTA 6 & Movie Edits | Daniel Donato
+CREATOR_BRAND: GTA 6 & Movie Edits | Daniel Donato
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $1,000 left / $1,000 (100% remaining)
-ALLOWED_PLATFORMS: tiktok, youtube
-AI_SCOUT_NOTE: Gaming campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/de2b2ee3-bb22-453e-ae1a-c07bf89c5ef4
+PAYOUT_RATE: $3.00 / 1K Views
+REMAINING_BUDGET: $1,461 left / $1,463 (100% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/6c7baa32-18e4-4901-b14a-cc8eb471f4a7
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,10 +25,10 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- GTA 6 x GTA Clipper Tool Campaign
-- Creator requirements
-- Join to unlock 1 requirement and 2 files
-- Marathon Symbiosis Game Clipping
-- GAIMIN LAUNCHER | PC Gaming Clips
+- GTA 6 & Movie Edits | Daniel Donato
+- Sonic the Hedgehog | Movie Edits
+- Hazlett · Live Performance Clipping
+- The Womack Sisters | Grammy Clipping
+- Slash · Press Circuit Clips
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

@@ -5,8 +5,8 @@ NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $2,852 left / $3,000 (95% remaining)
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $2,748 left / $3,000 (92% remaining)
 ALLOWED_PLATFORMS: youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/fca02c06-f8ae-411b-90b3-62ef6d2a6c1b
@@ -27,5 +27,7 @@ REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
 - Clipping Hall of Fame
 - Clip any Foltyn GTA 6 video and get paid!
+- TROLLHEIM: GNOMES Clipping
+- GAIMIN LAUNCHER - PC Gaming Clips
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

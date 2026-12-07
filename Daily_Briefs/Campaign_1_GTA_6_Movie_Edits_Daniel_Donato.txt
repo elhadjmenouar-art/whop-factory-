@@ -6,7 +6,7 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $3.00 / 1K Views
-REMAINING_BUDGET: $1,461 left / $1,463 (100% remaining)
+REMAINING_BUDGET: $1,459 left / $1,463 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/6c7baa32-18e4-4901-b14a-cc8eb471f4a7
@@ -28,7 +28,8 @@ EXTRACTED_CAMPAIGN_RULES:
 - GTA 6 & Movie Edits | Daniel Donato
 - Sonic the Hedgehog | Movie Edits
 - Hazlett · Live Performance Clipping
-- The Womack Sisters | Grammy Clipping
 - Slash · Press Circuit Clips
+- The Womack Sisters | Grammy Clipping
+- TROLLHEIM: GNOMES Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

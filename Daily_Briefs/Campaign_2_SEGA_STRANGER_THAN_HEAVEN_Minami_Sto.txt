@@ -6,9 +6,9 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $20,901 left / $24,000 (87% remaining)
+REMAINING_BUDGET: $20,305 left / $24,000 (85% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Creator campaign with strong payout, promoting a casino.
+AI_SCOUT_NOTE: Clipping campaign with strong payout and ethical considerations.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/aa0b3e29-0080-42c8-9e0d-a1cce1d3a738
 
 === SMART_PRODUCTION_BLUEPRINT ===

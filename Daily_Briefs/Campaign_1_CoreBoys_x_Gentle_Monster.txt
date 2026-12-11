@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Blizzard - Overwatch Season 6 and Hudson Clipping
-CREATOR_BRAND: Blizzard
+CAMPAIGN_NAME: CoreBoys x Gentle Monster
+CREATOR_BRAND: CoreBoys
 STATUS: ACTIVE
 NICHE: podcast
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $15,856 left / $20,000 (79% remaining)
+REMAINING_BUDGET: $80,000 left / $80,000 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/9fda5bc0-df73-41e0-a6e6-b46ca36b4fcc
+AI_SCOUT_NOTE: A gaming-related clip campaign with a strong payout and ethical considerations.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a653485c-cee6-491f-92ea-9dd089eb3de9
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: PODCAST_INTERVIEW
@@ -25,11 +25,7 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Blizzard - Overwatch Season 6 and Hudson Clipping
-- Clip the official Hudson hero trailer and Season 6 launch trailer. Build hype for Season 6 and the new hero, Hudson. Post to TikTok, Instagram Reels, or YouTube Shorts.
-- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
-- Carvana - Radiovana Podcast Clipping
-- Canva - AI 2.1 Launch Clipping
-- LTK - Holiday Gift Guides Clipping
+- Clip Farm pays creators $1.25 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $80,000.00 of $80,000.00 budget left. Status: Accepting clips.
+- Gurudev Podcast Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

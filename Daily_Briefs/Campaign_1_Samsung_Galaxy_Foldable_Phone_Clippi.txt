@@ -1,0 +1,35 @@
+CAMPAIGN_NAME: Samsung Galaxy Foldable Phone Clipping Campaign
+CREATOR_BRAND: Samsung Gala
+STATUS: ACTIVE
+NICHE: product_app
+AUDIENCE_RULE: T1 REQUIRED (US/UK/CA/AUS) -> USE YOUTUBE SHORTS
+BIO_LINK_REQUIRED: NO (VERIFIED)
+ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
+PAYOUT_RATE: $20.00 / 1K Views
+REMAINING_BUDGET: $12,336 left / $15,000 (82% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/491167cf-de51-4f1a-aa8a-e2d5dd1b3dad
+
+=== SMART_PRODUCTION_BLUEPRINT ===
+CONTENT_ARCHETYPE: APP_PRODUCT_DEMO
+RECOMMENDED_LAYOUT: CONTAIN_FIT_BLUR_BG
+FRAMING_AND_ANGLE_MODE: FULL_FRAME_CONTAIN_NO_CROP
+MAX_SAFE_ZOOM: 1.05x
+SPLIT_SCREEN_POLICY: FORBIDDEN
+AUDIO_POLICY: PRIMARY_ONLY_MUTE_BG
+SUBTITLE_POLICY: CLEAN_AUTO_CAPTIONS_SAFE_ZONE
+TARGET_DURATION_RANGE: 18-52s
+CAMERA_FRAMING_NOTE: Protect full app/product UI and logos; zero aggressive zoom or edge cropping.
+SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES | VERIFY_NO_EDGE_OR_FACE_CUTOFF
+REQUIRED_HASHTAGS: #Ad #ExploreGalaxy
+REQUIRED_MENTIONS: NONE
+EXTRACTED_CAMPAIGN_RULES:
+- ClippedIn pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram. $12,335.44 of $15,000.00 budget left. Status: Accepting clips.
+- Samsung Galaxy Foldable Phone Clipping Campaign
+- Content requirements
+- Amxnradio "Nothing Comes Easy" Music Campaign
+- $2,300 Abbie Gamboa 'Love Is' Music Campaign
+- Hintora.ai Clipping | $2 per 1K views
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

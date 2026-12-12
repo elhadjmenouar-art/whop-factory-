@@ -8,7 +8,7 @@ ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
 REMAINING_BUDGET: $80,000 left / $80,000 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: A gaming-related clip campaign with a strong payout and ethical considerations.
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a653485c-cee6-491f-92ea-9dd089eb3de9
 
 === SMART_PRODUCTION_BLUEPRINT ===

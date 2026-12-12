@@ -1,0 +1,33 @@
+CAMPAIGN_NAME: Gurudev Podcast Clipping
+CREATOR_BRAND: Gurudev Podcast
+STATUS: ACTIVE
+NICHE: podcast
+AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
+BIO_LINK_REQUIRED: NO (VERIFIED)
+ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $9,448 left / $9,600 (98% remaining)
+ALLOWED_PLATFORMS: instagram, youtube
+AI_SCOUT_NOTE: Short-form video clipping campaign for a spiritual teacher with strong payout and ethical considerations.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/cfdca3fe-26df-4679-bae7-7ed4542a2703
+
+=== SMART_PRODUCTION_BLUEPRINT ===
+CONTENT_ARCHETYPE: PODCAST_INTERVIEW
+RECOMMENDED_LAYOUT: FULL_VERTICAL_SMART_FRAME
+FRAMING_AND_ANGLE_MODE: FACE_CENTER_TRACKING
+MAX_SAFE_ZOOM: 1.30x
+SPLIT_SCREEN_POLICY: OPTIONAL_IF_HORIZONTAL_SILENT_BG_ONLY
+AUDIO_POLICY: PRIMARY_ONLY_MUTE_BG
+SUBTITLE_POLICY: CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS
+TARGET_DURATION_RANGE: 18-52s
+CAMERA_FRAMING_NOTE: Track active speaker face safely with capped zoom to avoid blur or cut faces.
+SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES | CHECK_TOP_AND_BOTTOM_ZONES_SEPARATELY | REJECT_BG_WITH_SPEECH_OR_BURNED_SUBS
+REQUIRED_HASHTAGS: NONE
+REQUIRED_MENTIONS: NONE
+EXTRACTED_CAMPAIGN_RULES:
+- Clip Farm pays creators $1.25 per 1,000 views. Platforms: Instagram, YouTube, X. $9,447.15 of $9,600.00 budget left. Status: Accepting clips.
+- Gurudev Podcast Clipping
+- Gurudev is a world-known spiritual teacher. He started Art of Living. He sat down with three podcast hosts. Clip his best moments. You get paid for every view.
+- Content requirements
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

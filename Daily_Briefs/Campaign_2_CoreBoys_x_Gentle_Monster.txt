@@ -6,7 +6,7 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $80,000 left / $80,000 (100% remaining)
+REMAINING_BUDGET: $79,997 left / $80,000 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a653485c-cee6-491f-92ea-9dd089eb3de9
@@ -25,7 +25,7 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Clip Farm pays creators $1.25 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $80,000.00 of $80,000.00 budget left. Status: Accepting clips.
+- Clip Farm pays creators $1.25 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $79,996.61 of $80,000.00 budget left. Status: Accepting clips.
 - Gurudev Podcast Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

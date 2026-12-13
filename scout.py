@@ -94,6 +94,13 @@ GAMING_FORBIDDEN_SIGNALS = [
     "pas de gameplay", "pas de jeux vidéo",
 ]
 
+NON_GAMING_DISTRACTOR_SIGNALS = [
+    "reviews", "review", "launch clips", "product showcase", "unboxing",
+    "app demo", "mobile app", "web app", "website demo", "chrome extension",
+    "ecommerce", "e-commerce", "podcast", "podcasts", "skincare", "eyewear",
+    "fashion", "beauty",
+]
+
 PRODUCT_APP_SIGNALS = [
     "app demo", "mobile app", "web app", "saas", "software", "ai tool",
     "screen recording", "tutorial", "walkthrough", "dashboard", "interface",
@@ -219,29 +226,46 @@ def requires_engagement_or_likes(text):
 
 
 def is_gaming_campaign(title, full_rules_text, ai_niche=""):
-    """تحقق صارم من أن الحملة تنتمي إلى مجال الألعاب ولا تمنع محتوى الألعاب."""
-    combined = f"{title or ''}\n{(full_rules_text or '')[:4500]}".lower()
+    """تحقق صارم من أن الحملة تخص الألعاب فعلاً ولا تتسرّب منها حملات المراجعات أو المنتجات أو الترفيه العام."""
+    title_low = (title or "").lower()
+    body_low = ((full_rules_text or "")[:4500]).lower()
+    combined = f"{title_low}\n{body_low}"
+
     if any(sig in combined for sig in GAMING_FORBIDDEN_SIGNALS):
         return False
 
-    # إزالة عبارات النفي قبل فحص وجود إشارات الألعاب
-    sanitized = re.sub(
+    sanitized_title = re.sub(
         r"\b(?:no|not|without|avoid|ban|banned|prohibited|pas\s+de)\s+"
         r"(?:gaming|gameplay|gta|subway\s+surfers|video\s+games?)\b",
         " ",
-        combined,
+        title_low,
+    )
+    sanitized_body = re.sub(
+        r"\b(?:no|not|without|avoid|ban|banned|prohibited|pas\s+de)\s+"
+        r"(?:gaming|gameplay|gta|subway\s+surfers|video\s+games?)\b",
+        " ",
+        body_low,
     )
 
-    clean_ai = str(ai_niche or "").strip().lower()
-    if clean_ai == "gaming":
+    title_hits = sum(1 for sig in GAMING_SIGNALS if re.search(r"\b" + re.escape(sig) + r"\b", sanitized_title))
+    body_hits = sum(1 for sig in GAMING_SIGNALS if re.search(r"\b" + re.escape(sig) + r"\b", sanitized_body))
+    distractor_hits = sum(
+        1 for sig in NON_GAMING_DISTRACTOR_SIGNALS
+        if re.search(r"\b" + re.escape(sig) + r"\b", f"{sanitized_title}\n{sanitized_body}")
+    )
+
+    if "[gaming]" in title_low or title_hits >= 1:
+        if distractor_hits >= 2 and body_hits < 2:
+            return False
         return True
 
-    gaming_hits = 0
-    for sig in GAMING_SIGNALS:
-        if re.search(r"\b" + re.escape(sig) + r"\b", sanitized):
-            gaming_hits += 1
-            if gaming_hits >= 1:
-                return True
+    if body_hits >= 2 and body_hits > distractor_hits:
+        return True
+
+    clean_ai = str(ai_niche or "").strip().lower()
+    if clean_ai == "gaming" and body_hits >= 1 and distractor_hits == 0:
+        return True
+
     return False
 
 
@@ -409,8 +433,10 @@ def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
     }
 
     best_archetype = max(scores, key=scores.get)
-    if clean_niche == "gaming" or scores[best_archetype] == 0:
+    if clean_niche == "gaming":
         best_archetype = "GAMING_STREAMER"
+    elif scores[best_archetype] == 0:
+        best_archetype = "GENERAL_CREATOR_CLIPS"
 
     has_dual_speaker = any(s in low for s in DUAL_SPEAKER_SIGNALS)
     forbids_split = any(s in low for s in SPLIT_SCREEN_FORBIDDEN_SIGNALS)

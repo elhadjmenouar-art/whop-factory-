@@ -82,7 +82,16 @@ GAMING_SIGNALS = [
     "gameplay", "twitch", "kick stream", "livestream", "fortnite", "minecraft",
     "valorant", "call of duty", "warzone", "roblox", "league of legends",
     "counter-strike", "cs2", "apex legends", "gta", "esports", "facecam",
-    "streamer", "gaming",
+    "streamer", "gaming", "gaming clips", "video game", "video games",
+    "gamer", "gamers", "ps5", "playstation", "xbox", "pc gaming", "steam",
+    "nintendo", "battle royale", "fps", "rpg", "mmorpg", "sandbox",
+    "game clip", "game clips", "gaming montage", "clutch", "jeux vidéo",
+    "jeux video",
+]
+
+GAMING_FORBIDDEN_SIGNALS = [
+    "no gaming", "no gameplay", "not a gaming", "non-gaming",
+    "pas de gameplay", "pas de jeux vidéo",
 ]
 
 PRODUCT_APP_SIGNALS = [
@@ -135,8 +144,8 @@ FACE_TRACK_SIGNALS = [
 ]
 
 HIGH_VALUE_NICHES = [
-    "podcast", "finance", "business", "ai", "tech", "crypto", "trading",
-    "entrepreneur", "investing", "money", "clipping", "clips", "interview", "wealth",
+    "gaming", "gameplay", "clips", "streamer", "twitch", "kick", "esports",
+    "gta", "fortnite", "minecraft", "valorant", "warzone", "roblox", "clutch",
 ]
 
 ASSET_URL_DOMAINS = (
@@ -209,6 +218,33 @@ def requires_engagement_or_likes(text):
     return False, ""
 
 
+def is_gaming_campaign(title, full_rules_text, ai_niche=""):
+    """تحقق صارم من أن الحملة تنتمي إلى مجال الألعاب ولا تمنع محتوى الألعاب."""
+    combined = f"{title or ''}\n{(full_rules_text or '')[:4500]}".lower()
+    if any(sig in combined for sig in GAMING_FORBIDDEN_SIGNALS):
+        return False
+
+    # إزالة عبارات النفي قبل فحص وجود إشارات الألعاب
+    sanitized = re.sub(
+        r"\b(?:no|not|without|avoid|ban|banned|prohibited|pas\s+de)\s+"
+        r"(?:gaming|gameplay|gta|subway\s+surfers|video\s+games?)\b",
+        " ",
+        combined,
+    )
+
+    clean_ai = str(ai_niche or "").strip().lower()
+    if clean_ai == "gaming":
+        return True
+
+    gaming_hits = 0
+    for sig in GAMING_SIGNALS:
+        if re.search(r"\b" + re.escape(sig) + r"\b", sanitized):
+            gaming_hits += 1
+            if gaming_hits >= 1:
+                return True
+    return False
+
+
 def fetch_linked_google_docs_text(doc_urls):
     """يقرأ نص مستندات Google Docs/Sheets المرفقة بصفحة الحملة لاكتشاف الشروط وقواعد المونتاج المخفية."""
     chunks = []
@@ -255,7 +291,6 @@ def extract_asset_links(raw_urls, text):
             continue
         if not any(dom in low for dom in ASSET_URL_DOMAINS):
             continue
-        # استبعاد الروابط الجذرية الفارغة مثل https://youtube.com/
         path_part = re.sub(r"^https?://[^/]+", "", low).strip("/")
         if not path_part:
             continue
@@ -299,7 +334,6 @@ def extract_duration_limits(text):
             if 10 <= v <= 90:
                 max_s = v
 
-    # احترام حدود YouTube Shorts القصيرة دائماً
     min_s = max(12, min(min_s, 42))
     max_s = max(min(max_s, 55), min_s + 8)
     max_s = min(max_s, 55)
@@ -357,9 +391,6 @@ def extract_key_visual_rules(text):
 def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
     """
     محلّل خبير قابل لإعادة الاستخدام في Stage 1 و Stage 2 و Stage 3.
-    يقرأ معطيات الحملة بالكامل (بما فيها الروابط والشروط التي يضيفها المستخدم يدوياً)
-    ويستنتج: نوع الحملة، قالب الإطار، زاوية التصوير، سقف التكبير الآمن، سياسة الشاشة المقسّمة،
-    سياسة الصوت، المدة، وملف الفحص الصارم للسكانر قبل التصدير النهائي.
     """
     combined = f"{title or ''}\n{full_rules_text or ''}"
     low = combined.lower()
@@ -370,7 +401,7 @@ def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
 
     scores = {
         "PODCAST_INTERVIEW": count_hits(PODCAST_SIGNALS) + (2 if clean_niche == "podcast" else 0),
-        "GAMING_STREAMER": count_hits(GAMING_SIGNALS) + (2 if clean_niche == "gaming" else 0),
+        "GAMING_STREAMER": count_hits(GAMING_SIGNALS) + (3 if clean_niche == "gaming" else 0),
         "APP_PRODUCT_DEMO": count_hits(PRODUCT_APP_SIGNALS) + (2 if clean_niche in ("product_app", "tech", "saas") else 0),
         "MUSIC_AUDIO_PROMO": count_hits(MUSIC_PROMO_SIGNALS) + (2 if clean_niche == "music" else 0),
         "SPORTS_ACTION": count_hits(SPORTS_ACTION_SIGNALS) + (2 if clean_niche == "sports" else 0),
@@ -378,8 +409,8 @@ def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
     }
 
     best_archetype = max(scores, key=scores.get)
-    if scores[best_archetype] == 0:
-        best_archetype = "GENERAL_CREATOR_CLIPS"
+    if clean_niche == "gaming" or scores[best_archetype] == 0:
+        best_archetype = "GAMING_STREAMER"
 
     has_dual_speaker = any(s in low for s in DUAL_SPEAKER_SIGNALS)
     forbids_split = any(s in low for s in SPLIT_SCREEN_FORBIDDEN_SIGNALS)
@@ -387,7 +418,6 @@ def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
     forbids_crop = any(s in low for s in NO_CROP_PROTECT_SIGNALS)
     prefers_face_track = any(s in low for s in FACE_TRACK_SIGNALS)
 
-    # ضبط الإطار، زاوية التصوير، سقف التكبير، وسياسة الشاشة المقسّمة لكل نمط حملة
     if best_archetype == "APP_PRODUCT_DEMO":
         layout = "CONTAIN_FIT_BLUR_BG"
         framing_mode = "FULL_FRAME_CONTAIN_NO_CROP"
@@ -446,7 +476,7 @@ def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
         audio_policy = "PRIMARY_ONLY_MUTE_BG"
         subtitle_policy = "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS"
 
-    else:  # COMEDY_CLIPS_REACTION or GENERAL_CREATOR_CLIPS
+    else:
         if requires_split:
             layout = "SPLIT_TOP_CLEAN_BOTTOM_MUTE"
             split_policy = "REQUIRED_SILENT_BG_ONLY"
@@ -473,7 +503,6 @@ def analyze_campaign_production_blueprint(title, full_rules_text, niche=""):
         audio_policy = "PRIMARY_ONLY_MUTE_BG"
         subtitle_policy = "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS"
 
-    # احترام صريح لشروط عدم القص أو تفضيل الشاشة الكاملة حتى لو تداخلت الإشارات
     if forbids_crop and max_zoom > 1.08:
         max_zoom = 1.05
         framing_mode = "FULL_FRAME_CONTAIN_NO_CROP"
@@ -534,30 +563,27 @@ def detect_accurate_niche(title, page_text, ai_niche):
     combined = f"{title} {page_text[:3000]}".lower()
     clean_ai = str(ai_niche or "general").strip().lower()
 
-    has_podcast = any(k in combined for k in PODCAST_SIGNALS)
     has_gaming = any(k in combined for k in GAMING_SIGNALS)
+    if has_gaming or clean_ai == "gaming":
+        return "gaming"
+
+    has_podcast = any(k in combined for k in PODCAST_SIGNALS)
     has_biz = any(k in combined for k in BUSINESS_FINANCE_SIGNALS)
     has_product = any(k in combined for k in PRODUCT_APP_SIGNALS)
     has_music = any(k in combined for k in MUSIC_PROMO_SIGNALS)
     has_sports = any(k in combined for k in SPORTS_ACTION_SIGNALS)
     has_comedy = any(k in combined for k in COMEDY_CLIPS_SIGNALS)
 
-    if has_podcast and not has_gaming:
+    if has_podcast:
         return "podcast"
-    if has_gaming and not has_podcast:
-        return "gaming"
-    if has_music and not has_podcast:
+    if has_music:
         return "music"
-    if has_product and not has_gaming:
+    if has_product:
         return "product_app"
-    if has_sports and not has_gaming:
+    if has_sports:
         return "sports"
     if has_comedy and not has_biz:
         return "comedy_clips"
-    if clean_ai == "gaming" and not has_gaming:
-        if has_biz:
-            return "business"
-        return "lifestyle"
     return clean_ai or "general"
 
 
@@ -727,8 +753,13 @@ def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hi
         print(f"   🧠🚫 AI Brain Rejected '{title[:40]}': {ai_verdict['rejection_reason']}")
         return None
 
-    accurate_niche = detect_accurate_niche(title, full_rules_text, ai_verdict.get("niche"))
+    if not is_gaming_campaign(title, full_rules_text, ai_verdict.get("niche")):
+        print(f"   🎮🚫 Rejected '{title[:40]}': non-gaming campaign (strict gaming mode)")
+        return None
+
+    accurate_niche = "gaming"
     audience_rule = detect_audience_rule(full_rules_text)
+    is_worldwide = audience_rule.startswith("WORLDWIDE")
     supports_youtube = "youtube" in platforms
     blueprint = analyze_campaign_production_blueprint(title, full_rules_text, niche=accurate_niche)
     detected_assets = extract_asset_links(page_links, full_rules_text)
@@ -736,7 +767,7 @@ def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hi
     niche_hits = sum(1 for kw in HIGH_VALUE_NICHES if kw in combined_low)
     freshness = 0.4 if any(w in combined_low for w in ["hour", "heure", "today", "1 day", "2 days", "3 days", "new"]) else 0.0
     yt_bonus = 6.0 if supports_youtube else -4.0
-    worldwide_bonus = 1.5 if audience_rule.startswith("WORLDWIDE") else 0.0
+    worldwide_bonus = 8.0 if is_worldwide else -3.0
     asset_bonus = 1.0 if detected_assets else 0.0
 
     score = (
@@ -758,6 +789,7 @@ def evaluate_campaign_record(title, url, page_text, extra_doc_text="", status_hi
         "budget": budget,
         "allowed_platforms": platforms,
         "supports_youtube": supports_youtube,
+        "is_worldwide": is_worldwide,
         "audience_rule": audience_rule,
         "niche": accurate_niche,
         "ai_summary": ai_verdict["short_summary"],
@@ -902,7 +934,7 @@ def scout_contentrewards_with_playwright():
                     valid_campaigns.append(evaluated)
                     bp = evaluated["blueprint"]
                     rem_s = f"${evaluated['budget']['remaining_usd']:.0f}" if evaluated["budget"]["remaining_usd"] is not None else "Open"
-                    aud_tag = "T1" if "T1 REQUIRED" in evaluated["audience_rule"] else "WORLDWIDE"
+                    aud_tag = "WORLDWIDE" if evaluated["is_worldwide"] else "T1"
                     print(
                         f"   ✅ QUALIFIED: '{evaluated['campaign_name']}' | RPM=${evaluated['rpm_usd']:.2f} "
                         f"| Left={rem_s} | Type={bp['archetype']} | Frame={bp['framing_angle_mode']} "
@@ -920,20 +952,28 @@ def select_top_3_campaigns(candidates):
     if not candidates:
         return []
 
-    yt_high_rpm = [c for c in candidates if c["supports_youtube"] and c["rpm_usd"] >= PREFERRED_MIN_RPM_USD]
+    ww_yt_high = [c for c in candidates if c.get("is_worldwide") and c["supports_youtube"] and c["rpm_usd"] >= PREFERRED_MIN_RPM_USD]
+    ww_all = [c for c in candidates if c.get("is_worldwide")]
     yt_all = [c for c in candidates if c["supports_youtube"]]
-    high_rpm = [c for c in candidates if c["rpm_usd"] >= PREFERRED_MIN_RPM_USD]
 
-    if len(yt_high_rpm) >= 3:
-        pool = yt_high_rpm
+    if len(ww_yt_high) >= 3:
+        pool = ww_yt_high
+    elif len(ww_all) >= 3:
+        pool = ww_all
     elif len(yt_all) >= 3:
         pool = yt_all
-    elif len(high_rpm) >= 3:
-        pool = high_rpm
     else:
         pool = candidates
 
-    pool.sort(key=lambda c: (1 if c["supports_youtube"] else 0, c["rpm_usd"], c["score"]), reverse=True)
+    pool.sort(
+        key=lambda c: (
+            1 if c.get("is_worldwide") else 0,
+            1 if c["supports_youtube"] else 0,
+            c["rpm_usd"],
+            c["score"],
+        ),
+        reverse=True,
+    )
     return pool[:3]
 
 
@@ -946,7 +986,7 @@ def write_campaign_brief_files(top_campaigns):
 
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     readme_lines = [
-        f"# Daily Top 3 Active High-RPM Campaigns ({today_str})",
+        f"# Daily Top 3 Active High-RPM Gaming Campaigns ({today_str})",
         "",
         "| # | Campaign | Payout (RPM) | Remaining Budget | Archetype & Framing | Audience | Platforms | Link |",
         "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
@@ -969,7 +1009,7 @@ def write_campaign_brief_files(top_campaigns):
 
         rpm_str = f"${c['rpm_usd']:.2f} / 1K Views" if c["rpm_usd"] > 0 else "$1.50 / 1K Views"
         plats_str = ", ".join(c["allowed_platforms"])
-        aud_short = "T1 (Use YT)" if "T1 REQUIRED" in c["audience_rule"] else "Worldwide"
+        aud_short = "Worldwide" if c.get("is_worldwide") else "T1 (Use YT)"
         bp = c["blueprint"]
 
         hashtags_str = " ".join(bp["required_hashtags"]) if bp["required_hashtags"] else "NONE"
@@ -1033,11 +1073,11 @@ def main():
     candidates = scout_contentrewards_with_playwright()
     top_3 = select_top_3_campaigns(candidates)
     if not top_3:
-        print("❌ [Stage 1] No active views-only campaigns met budget, YouTube & clean criteria.")
+        print("❌ [Stage 1] No active views-only gaming campaigns met budget & clean criteria.")
         sys.exit(1)
 
     created = write_campaign_brief_files(top_3)
-    print(f"✅ STAGE 1 SUCCESS: Generated {len(created)} smart campaign briefs:")
+    print(f"✅ STAGE 1 SUCCESS: Generated {len(created)} smart gaming campaign briefs:")
     for fn in created:
         print(f"   📄 {fn}")
 

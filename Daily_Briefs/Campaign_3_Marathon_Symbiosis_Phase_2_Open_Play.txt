@@ -6,9 +6,9 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $2,034 left / $5,000 (41% remaining)
+REMAINING_BUDGET: $1,974 left / $5,000 (39% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Casino promotion in a gaming campaign.
+AI_SCOUT_NOTE: Casino promotion campaign.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/e2b071b6-96a0-4fa8-8f9a-23df436d9016
 
 === SMART_PRODUCTION_BLUEPRINT ===
@@ -25,45 +25,8 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: #BungiePartner #ad
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Acrune pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $2,030.69 of $5,000.00 budget left. Status: Accepting clips.
+- Acrune pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $1,973.33 of $5,000.00 budget left. Status: Accepting clips.
 - Creator requirements
 - Join to unlock 1 requirement and 5 files
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
-
-https://discord.com/invite/pFYv8JEgA
-https://drive.google.com/file/d/15BGkUzcHH0SMeP2dCAjI2dH6dSYJ7-g5/view?usp=drivesdk
-https://drive.google.com/drive/folders/1l8xHJwft3Exql2gLERIHERlDXR0PXVDc
-https://drive.google.com/drive/folders/17cS4C8d84wgl340boZHNhMKSEMua4Wc4
-https://drive.google.com/drive/folders/1XalPErKLmYZjWx9T8cMEZdU4ArJr_Pfa
-https://drive.google.com/drive/folders/1_HZ4sImHe9Qe5VtD1X_Kh7gFzfPkaRo1
-
-Consignes:
-Caption must include #BungiePartner
-
-Never say “coming soon”, “free next week”, “free forever”
-
-Real Marathon gameplay in the first 3 seconds, with on-screen text.
-
-End every clip with on-screen text: "Download and play Marathon for free until December 15"
-
-At least 40% of your audience must be Tier 1 (US, UK, Canada, Australia, New Zealand, Ireland).
-
-Only footage from the approved creator library and the Marathon content library linked above. Embargoed footage = rejection and ban.
-
-Original audio or the approved Marathon soundtrack (linked above) only. No trending or copyrighted audio.
-
-Never say "coming soon", "launching December 8" or "free next week". Never say the game is permanently free. Never use #ad.
-
-Show real squad moments, clutch plays, Expedition PvE or 3v3 Deathmatch. Crew Up (play with friends) can be mentioned. No unrelated meme hooks.
-
-Gaming, sports or meme pages that reach ARC Raiders, Helldivers, Destiny and CoD players.
-
-At least 0.5% engagement.
-
-Posts over 1,000 views need demo verification: open a ticket in the Acrune Discord (link above). Instagram demos are checked on a Google Meet call; screen recordings are not accepted.
-
-
-Exigences pour les créateurs:
-
-Gaming, sports and meme pages on TikTok, Instagram and YouTube. Best fit: audiences of casual squad gamers (ARC Raiders, Helldivers 2, Destiny, Call of Duty).

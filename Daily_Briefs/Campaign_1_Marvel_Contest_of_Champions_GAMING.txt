@@ -1,0 +1,32 @@
+CAMPAIGN_NAME: Marvel Contest of Champions [GAMING]
+CREATOR_BRAND: Marvel Contest of Champions [GAMING
+STATUS: ACTIVE
+NICHE: gaming
+AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
+BIO_LINK_REQUIRED: NO (VERIFIED)
+ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $4,375 left / $6,000 (73% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+AI_SCOUT_NOTE: This campaign is for short videos about Marvel Contest of Champions, a gaming platform, and is not for gambling or other prohibited activities.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a6a8334d-0430-4f01-bf53-cc6abef7068d
+
+=== SMART_PRODUCTION_BLUEPRINT ===
+CONTENT_ARCHETYPE: GAMING_STREAMER
+RECOMMENDED_LAYOUT: GAMING_SMART_VERTICAL
+FRAMING_AND_ANGLE_MODE: GAMING_FACECAM_AND_HUD_SAFE
+MAX_SAFE_ZOOM: 1.15x
+SPLIT_SCREEN_POLICY: FORBIDDEN
+AUDIO_POLICY: PRIMARY_ONLY_MUTE_BG
+SUBTITLE_POLICY: CLEAN_AUTO_CAPTIONS_AVOID_EXISTING_SUBS
+TARGET_DURATION_RANGE: 18-52s
+CAMERA_FRAMING_NOTE: Preserve streamer facecam and gameplay HUD; never stack a second gameplay clip underneath.
+SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES | VERIFY_NO_EDGE_OR_FACE_CUTOFF
+REQUIRED_HASHTAGS: NONE
+REQUIRED_MENTIONS: NONE
+EXTRACTED_CAMPAIGN_RULES:
+- BloxClips pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $4,374.26 of $6,000.00 budget left. Status: Accepting clips.
+- Creator requirements
+- Join to unlock 10 requirements and 1 file
+
+--- PASTE_OWNER_FILES_AND_RULES_BELOW ---

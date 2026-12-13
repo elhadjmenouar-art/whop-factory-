@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Reddit - Reviews Launch Clips
-CREATOR_BRAND: Reddit
+CAMPAIGN_NAME: Fantasy Blacksmith Simulator
+CREATOR_BRAND: Fantasy Blacksmith Simulator
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $9,445 left / $10,500 (90% remaining)
+REMAINING_BUDGET: $1,079 left / $2,000 (54% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Clipping campaign for a gaming review launch with strong payout and ethical considerations.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/2b32d783-7b45-40ac-b7aa-127f000e09fa
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/ac7c919a-7b12-414f-b770-16a4912516ce
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,11 +25,8 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Reddit - Reviews Launch Clips
-- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
-- Spyro A Realm Beyond - Reveal Clipping
-- Instinct AI - Noah Shinn Interview Clipping
-- Simpsons Hit & Run Trailer Clipping
-- Canva - AI 2.1 Launch Clipping
+- BloxClips pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $1,078.92 of $2,000.00 budget left. Status: Accepting clips.
+- Creator requirements
+- Join to unlock 3 requirements and 1 file
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

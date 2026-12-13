@@ -6,9 +6,9 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $4,375 left / $6,000 (73% remaining)
+REMAINING_BUDGET: $4,797 left / $6,000 (80% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: This campaign is for short videos about Marvel Contest of Champions, a gaming platform, and is not for gambling or other prohibited activities.
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a6a8334d-0430-4f01-bf53-cc6abef7068d
 
 === SMART_PRODUCTION_BLUEPRINT ===
@@ -25,7 +25,7 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- BloxClips pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $4,374.26 of $6,000.00 budget left. Status: Accepting clips.
+- BloxClips pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $4,796.56 of $6,000.00 budget left. Status: Accepting clips.
 - Creator requirements
 - Join to unlock 10 requirements and 1 file
 

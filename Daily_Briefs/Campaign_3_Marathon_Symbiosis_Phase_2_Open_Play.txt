@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: CoreBoys x Gentle Monster
-CREATOR_BRAND: CoreBoys
+CAMPAIGN_NAME: Marathon: Symbiosis [Phase 2 · Open Play Week]
+CREATOR_BRAND: Marathon: Symbiosis [Phase 2 · Open
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $79,655 left / $80,000 (100% remaining)
+REMAINING_BUDGET: $2,034 left / $5,000 (41% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a653485c-cee6-491f-92ea-9dd089eb3de9
+AI_SCOUT_NOTE: Casino promotion in a gaming campaign.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/e2b071b6-96a0-4fa8-8f9a-23df436d9016
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -22,10 +22,11 @@ SUBTITLE_POLICY: CLEAN_AUTO_CAPTIONS_AVOID_EXISTING_SUBS
 TARGET_DURATION_RANGE: 18-52s
 CAMERA_FRAMING_NOTE: Preserve streamer facecam and gameplay HUD; never stack a second gameplay clip underneath.
 SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES | VERIFY_NO_EDGE_OR_FACE_CUTOFF
-REQUIRED_HASHTAGS: NONE
+REQUIRED_HASHTAGS: #BungiePartner #ad
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Clip Farm pays creators $1.25 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $79,654.74 of $80,000.00 budget left. Status: Accepting clips.
-- Gurudev Podcast Clipping
+- Acrune pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $2,030.69 of $5,000.00 budget left. Status: Accepting clips.
+- Creator requirements
+- Join to unlock 1 requirement and 5 files
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

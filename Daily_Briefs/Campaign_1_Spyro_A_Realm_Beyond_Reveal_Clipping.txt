@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Atomic Heart: The CUBE - Trailer Reaction
-CREATOR_BRAND: Atomic Heart: The CUBE
+CAMPAIGN_NAME: Spyro A Realm Beyond - Reveal Clipping
+CREATOR_BRAND: Spyro A Realm Beyond
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $16,744 left / $20,000 (84% remaining)
+REMAINING_BUDGET: $31,468 left / $41,000 (77% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/d3f04fab-f89e-4aa4-9f69-83f0a70453aa
+AI_SCOUT_NOTE: Clipping campaign for a gaming reveal with strong payout and ethical considerations.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/c984f91a-b831-4be3-a2f6-fb50def82e1c
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,6 +25,11 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Clip Farm pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $16,743.64 of $20,000.00 budget left. Status: Accepting clips.
+- Spyro A Realm Beyond - Reveal Clipping
+- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
+- Canva - AI 2.1 Launch Clipping
+- SEGA - Persona 4 Revival TGA Orchestra Clipping
+- Dr. Guillaume Dulude - Psychology Clipping
+- LTK - Holiday Gift Guides Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

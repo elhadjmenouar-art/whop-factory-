@@ -6,9 +6,9 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $31,468 left / $41,000 (77% remaining)
+REMAINING_BUDGET: $30,536 left / $41,000 (74% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Clipping campaign for a gaming reveal with strong payout and ethical considerations.
+AI_SCOUT_NOTE: Clipping campaign for a gaming reveal with strong payout and ethical guidelines.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/c984f91a-b831-4be3-a2f6-fb50def82e1c
 
 === SMART_PRODUCTION_BLUEPRINT ===
@@ -27,9 +27,5 @@ REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
 - Spyro A Realm Beyond - Reveal Clipping
 - Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
-- Canva - AI 2.1 Launch Clipping
-- SEGA - Persona 4 Revival TGA Orchestra Clipping
-- Dr. Guillaume Dulude - Psychology Clipping
-- LTK - Holiday Gift Guides Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

@@ -172,7 +172,13 @@ def detect_us_only_or_strict_tier1(text):
     return False, ""
 
 
-def write_early_rejection_file(campaign_name, campaign_url, reason_detail, brief_filepath):
+def write_early_rejection_file(
+    campaign_name,
+    campaign_url,
+    reason_detail,
+    brief_filepath,
+    reason_title="Audience restriction detected (US-only or strict Tier 1 requirement)",
+):
     """يكتب ملف رفض واضح ومستقل لتوضيح سبب الإيقاف المبكر وتوفير دقائق التشغيل."""
     os.makedirs(REJECTED_BRIEFS_DIR, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", campaign_name or "campaign").strip("_")[:40]
@@ -185,7 +191,7 @@ def write_early_rejection_file(campaign_name, campaign_url, reason_detail, brief
         f"CAMPAIGN_NAME: {campaign_name}\n"
         f"CAMPAIGN_PAGE_URL: {campaign_url or 'N/A'}\n"
         f"SOURCE_BRIEF_FILE: {brief_filepath}\n"
-        f"REJECTION_REASON: Audience restriction detected (US-only or strict Tier 1 requirement)\n"
+        f"REJECTION_REASON: {reason_title}\n"
         f"MATCHED_RULE_SNIPPET: {reason_detail}\n"
     )
     with open(rej_path, "w", encoding="utf-8") as f:
@@ -1142,8 +1148,8 @@ def select_target_briefs():
     if target_fp and os.path.exists(target_fp):
         print(f"🎯 [Direct Target] Processing edited brief: {target_fp}")
         b_meta = parse_brief_file(target_fp)
-        if not b_meta["asset_urls"]:
-            print(f"❌ No downloadable source links found in '{target_fp}'.")
+        if not b_meta["asset_urls"] and len(b_meta["user_pasted_content"].strip()) < 20:
+            print(f"❌ No downloadable source links or pasted rules found in '{target_fp}'.")
             return []
         clean_ok, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
         if not clean_ok:
@@ -1159,8 +1165,8 @@ def select_target_briefs():
         if bn == "readme.txt" or bn.startswith("rejected_"):
             continue
         b_meta = parse_brief_file(fp)
-        if not b_meta["asset_urls"]:
-            print(f"   ⏭️ Skipping '{os.path.basename(fp)}' (no user source links pasted yet).")
+        if not b_meta["asset_urls"] and len(b_meta["user_pasted_content"].strip()) < 20:
+            print(f"   ⏭️ Skipping '{os.path.basename(fp)}' (no user source links or rules pasted yet).")
             continue
         clean_ok, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
         if not clean_ok:
@@ -2226,6 +2232,104 @@ def _find_downloaded_file(prefix_base):
     return None
 
 
+def search_youtube_candidates(query, max_results=5, min_upload_date=""):
+    """يبحث في يوتيوب عن بيانات أول N نتائج فقط (دون تحميل) لاختيار الفيديو الرسمي الصحيح."""
+    clean_q = re.sub(r"\s+", " ", str(query or "")).strip()
+    if not clean_q:
+        return []
+    print(f"🔎 [Smart YT Search] Querying YouTube: '{clean_q}'...")
+    candidates = []
+    for use_warp in ([True, False] if HAS_PROXYCHAINS else [False]):
+        cmd = _wrap_net_cmd(
+            [
+                "yt-dlp",
+                "--flat-playlist",
+                "--dump-single-json",
+                "--no-warnings",
+                "--default-search",
+                "ytsearch",
+            ]
+            + _yt_cookie_args()
+            + [f"ytsearch{max_results}:{clean_q}"],
+            use_warp=use_warp,
+        )
+        res = run_cmd(cmd, timeout=35)
+        if res.returncode == 0 and res.stdout.strip().startswith("{"):
+            try:
+                data = json.loads(res.stdout)
+                for ent in data.get("entries") or []:
+                    if not isinstance(ent, dict):
+                        continue
+                    vid = str(ent.get("id") or "").strip()
+                    if not vid or len(vid) != 11:
+                        continue
+                    if not _entry_passes_date_cutoff(ent, min_upload_date):
+                        continue
+                    watch_u = build_safe_url(["www", "youtube", "com"], ["watch"]) + f"?v={vid}"
+                    candidates.append(
+                        {
+                            "id": vid,
+                            "url": watch_u,
+                            "title": str(ent.get("title") or "").strip(),
+                            "channel": str(ent.get("channel") or ent.get("uploader") or "").strip(),
+                            "uploader": str(ent.get("uploader") or "").strip(),
+                            "duration": float(ent.get("duration") or 0.0),
+                            "view_count": int(ent.get("view_count") or 0),
+                            "upload_date": str(ent.get("upload_date") or "").strip(),
+                        }
+                    )
+            except Exception:
+                pass
+        if candidates:
+            break
+    return candidates
+
+
+def auto_discover_official_youtube_video(c_name, combined_rules_text, rules, min_upload_date=""):
+    """
+    يستشير العقل (ai_brain) عندما لا يضع المعلن رابط فيديو:
+    - إذا كانت الحملة تتطلب خامات خاصة/تصوير شخصي -> يرجع PRIVATE_REQUIRED.
+    - إذا كانت الخامات عامة على يوتيوب -> يبحث ويدقق ويختار الفيديو الرسمي الأعلى ثقة.
+    """
+    print("🧠 [AI Auto-Discovery] No direct video links provided. Consulting AI Brain on full campaign context...")
+    plan = ai_brain.plan_missing_source_video_search(
+        c_name,
+        combined_rules_text,
+        required_mentions=rules.get("required_mentions", []),
+    )
+    print(
+        f"🧠 [AI Discovery Plan] Type={plan.get('source_type')} | CanSearchYT={plan.get('can_search_youtube')} "
+        f"| Queries={plan.get('search_queries')} | PrefChannels={plan.get('preferred_channels')} "
+        f"| Reason='{plan.get('reason')}'"
+    )
+
+    if not plan.get("can_search_youtube"):
+        return "PRIVATE_REQUIRED", plan.get("reason") or "Private or original user-recorded footage required."
+
+    all_cands = []
+    seen_ids = set()
+    for q in (plan.get("search_queries") or [])[:3]:
+        for cand in search_youtube_candidates(q, max_results=5, min_upload_date=min_upload_date):
+            if cand["id"] not in seen_ids:
+                seen_ids.add(cand["id"])
+                all_cands.append(cand)
+        if len(all_cands) >= 8:
+            break
+
+    if not all_cands:
+        return "NOT_FOUND", "YouTube search returned no candidate videos."
+
+    best = ai_brain.select_best_youtube_candidate(c_name, all_cands, plan)
+    if not best:
+        return "NOT_FOUND", "No YouTube search result passed official-source confidence checks."
+
+    print(
+        f"🎯 [AI Verified Official Video] Selected '{best['title'][:65]}' "
+        f"| Channel='{best['channel']}' | Score={best.get('confidence_score')} | URL={best['url']}"
+    )
+    return "FOUND", best
+
+
 def resolve_youtube_channel_to_videos(channel_url, min_upload_date=""):
     clean_u = clean_and_normalize_url(channel_url)
     parsed = urlparse(clean_u)
@@ -2979,10 +3083,11 @@ def harvest_single_brief(b_meta):
         f"Logos={len(asset_bundle['logo_overlays'])} | Audio={len(asset_bundle['campaign_audio'])}"
     )
 
+    m_url = re.search(r"https?://[^\s]+", b_meta.get("full_brief_raw", ""))
+    camp_u = m_url.group(0) if m_url else ""
+
     is_restricted, rule_snippet = detect_us_only_or_strict_tier1(combined_rules_text)
     if is_restricted:
-        m_url = re.search(r"https?://[^\s]+", b_meta.get("full_brief_raw", ""))
-        camp_u = m_url.group(0) if m_url else ""
         write_early_rejection_file(
             campaign_name=c_name,
             campaign_url=camp_u,
@@ -3126,6 +3231,28 @@ def harvest_single_brief(b_meta):
                     cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=src_key, source_url=yt_u, blacklist=blacklist,
                 )
 
+    if not real_raw_videos and not fallback_videos:
+        disc_status, disc_payload = auto_discover_official_youtube_video(
+            c_name, combined_rules_text, rules, min_upload_date=min_upload_date
+        )
+        if disc_status == "PRIVATE_REQUIRED":
+            write_early_rejection_file(
+                campaign_name=c_name,
+                campaign_url=camp_u,
+                reason_detail=str(disc_payload),
+                brief_filepath=b_meta["filepath"],
+                reason_title="Private or original user-recorded footage required (no public YouTube source)",
+            )
+            return "EARLY_REJECTED"
+        if disc_status == "FOUND" and isinstance(disc_payload, dict) and disc_payload.get("url"):
+            auto_u = disc_payload["url"]
+            clips = download_youtube_smart_slices(auto_u, TEMP_DL, max_slices=3, min_upload_date=min_upload_date)
+            for cp, cp_label in clips:
+                classify_video_candidate(
+                    cp, cp_label, real_raw_videos, fallback_videos,
+                    cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=f"yt_auto:{auto_u}", source_url=auto_u, blacklist=blacklist,
+                )
+
     real_raw_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)
     fallback_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)
 
@@ -3265,7 +3392,7 @@ def main():
     if not briefs:
         if os.environ.get("TARGET_BRIEF_FILE"):
             sys.exit(1)
-        print("⏸️ [Idle] No campaign briefs with user links found in Daily_Briefs/.")
+        print("⏸️ [Idle] No campaign briefs with user links or rules found in Daily_Briefs/.")
         sys.exit(0)
 
     for b_meta in briefs:

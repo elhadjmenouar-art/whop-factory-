@@ -29,3 +29,14 @@ EXTRACTED_CAMPAIGN_RULES:
 - Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+
+https://docs.google.com/document/d/1mFLiEkXr_NZhf1FZTUirhSRumD24FRoNk9QpAKEeN7o/edit?usp=drivesdk 
+
+Consignes:
+Caption must include one of #Ad, #Advertisement or #Sponsored
+
+Caption must mention @spyro on TikTok and Instagram
+
+Caption must mention @SpyroTheDragon on YouTube
+
+No explicit content

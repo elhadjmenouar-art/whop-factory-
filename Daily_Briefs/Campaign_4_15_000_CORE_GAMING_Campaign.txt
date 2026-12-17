@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Atomic Heart: The CUBE - Trailer Reaction
-CREATOR_BRAND: Atomic Heart: The CUBE
+CAMPAIGN_NAME: $15,000 CORE GAMING Campaign
+CREATOR_BRAND: CORE GAMING
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $13,680 left / $20,000 (68% remaining)
+PAYOUT_RATE: $1.00 / 1K Views
+REMAINING_BUDGET: $9,911 left / $19,408 (51% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/d3f04fab-f89e-4aa4-9f69-83f0a70453aa
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/b0614c84-a926-4237-bf28-6ba7f768d436
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,6 +25,6 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Clip Farm pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $13,679.98 of $20,000.00 budget left. Status: Accepting clips.
+- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $9,911.56 of $19,408.98 budget left. Status: Accepting clips.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

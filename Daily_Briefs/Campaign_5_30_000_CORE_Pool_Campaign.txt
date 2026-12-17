@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: $10,000 Girlies Cup Clipping Campaign
-CREATOR_BRAND: Girlies Cup
+CAMPAIGN_NAME: $30,000 CORE Pool Campaign
+CREATOR_BRAND: CORE Pool
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.75 / 1K Views
-REMAINING_BUDGET: $9,032 left / $10,000 (90% remaining)
+PAYOUT_RATE: $1.50 / 1K Views
+REMAINING_BUDGET: Active (Verified Open)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Casino-themed short-form video campaign.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/c738ec68-3846-448c-8042-de5cae33cc4a
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/f61f31ed-09bf-4394-8309-4533cbebcabe
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -23,11 +23,12 @@ TARGET_DURATION_RANGE: 18-52s
 CAMERA_FRAMING_NOTE: Preserve streamer facecam and gameplay HUD; never stack a second gameplay clip underneath.
 SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES | VERIFY_NO_EDGE_OR_FACE_CUTOFF
 REQUIRED_HASHTAGS: NONE
-REQUIRED_MENTIONS: NONE
+REQUIRED_MENTIONS: @core @createownruneverything
 EXTRACTED_CAMPAIGN_RULES:
-- Reach pays creators $0.75–$1.00 per 1,000 views; varies by platform. Platforms: TikTok, Instagram, YouTube, X. $9,031.57 of $10,000.00 budget left. Status: Accepting clips.
-- $10,000 Girlies Cup Clipping Campaign
-- Footage must come from the approved Girlies Cup streamers or the official Fortnite broadcast only. Rules & Requirements: https://reachclipping.com/GirliesCup
-- $6,000 Turok Originals Clipping Campaign
+- Reach pays creators $30,000.00 pool budget, split by views and paid when the pool ends. Platforms: TikTok, Instagram, X, YouTube. Status: Accepting clips.
+DETECTED_ASSET_LINKS:
+- https://www.instagram.com/createownruneverything
+- https://www.tiktok.com/@core
+- https://www.youtube.com/@createownruneverything
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

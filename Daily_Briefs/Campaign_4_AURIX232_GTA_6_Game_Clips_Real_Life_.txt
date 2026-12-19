@@ -31,6 +31,7 @@ EXTRACTED_CAMPAIGN_RULES:
 - Join to unlock 1 requirement and 1 file
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+
 https://creatorbrief.artistinfluence.com/brief/IQLVal09h96og-kX9i07
 
 Consignes:

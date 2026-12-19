@@ -108,5 +108,27 @@ jobs:
           git config --local user.email "bot@apexmindsdaily.com"
           git config --local user.name "Stage 3 Studio Bot"
           git add -A Ready_To_Publish/
-          git diff --staged --quiet || git commit -m "Stage 3: Rendered QA-verified vertical video & promo kit"
-          git push
+          if git diff --staged --quiet; then
+            echo "ℹ️ No new Ready_To_Publish changes to commit."
+            exit 0
+          fi
+          git commit -m "Stage 3: Rendered QA-verified vertical video & promo kit"
+
+          PUSHED=0
+          for attempt in 1 2 3 4; do
+            if git push origin HEAD:main; then
+              PUSHED=1
+              break
+            fi
+            echo "⚠️ Push rejected on attempt $attempt; rebasing onto latest origin/main..."
+            git fetch origin main
+            if ! git rebase --autostash origin/main; then
+              git rebase --abort || true
+              git merge --no-edit -X ours origin/main || true
+            fi
+          done
+
+          if [ "$PUSHED" -ne 1 ]; then
+            echo "❌ Failed to push Ready_To_Publish/ after retries."
+            exit 1
+          fi

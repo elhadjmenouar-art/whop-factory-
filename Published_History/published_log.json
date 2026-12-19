@@ -159,5 +159,41 @@
     "external_promo_allowed": true,
     "transcript_summary": "That's why we designed a Surface called Home. It's an intelligent desktop that creates personalized windows around your priorities and interests, changing as your day unfolds. Truffle already knows about your morning coffee order and can place it for you. It then briefs you on a meeting coming up, joins the call to take notes, and knows exactly what to work on right after, and in the style you like things done to. It manages your invoicing and accounting while keeping everything private. It's en",
     "owner_rules": "No tags. Don’t tag the brand. Say “Truffle” by name in your caption or on-screen text | ✔  Don’t tag Truffle. No brand tags on any platform. We want these to look organic. | CAMPAIGN_NAME: Truffle AI Computer | Clipping | BIO_LINK_REQUIRED: NO (VERIFIED) | ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)"
+  },
+  {
+    "uploaded_at_utc": "2026-12-19T17:02:26.997680+00:00",
+    "video_file": "Ready_20_000_social_media_justice__20261219_1658.mp4",
+    "campaign_name": "$20,000+ Social Media Justice Clipping Campaign",
+    "creator_brand": "$20,000+ Social Media Justice Clipp",
+    "payout_rate": "$3.00 / 1K Views",
+    "archetype": "COMEDY_CLIPS_REACTION",
+    "framing_angle_mode": "ADAPTIVE_CENTER_FACE_SAFE",
+    "active_mode": "comedy_clips",
+    "duration_sec": 47.22,
+    "allowed_platforms": [
+      "tiktok",
+      "youtube"
+    ],
+    "staging_provider": "GitHub Release Bridge (Durable)",
+    "staged_media_url": "https://github.com/elhadjmenouar-art/media-bridge/releases/download/vid-20261219-170220-1979/Ready_20_000_social_media_justice__20261219_1658.mp4",
+    "applied_overlays": [],
+    "compliance_flags": {},
+    "buffer_youtube": {
+      "post_id": "6b26b8a28853afb10bd43686",
+      "channel_id": "6b0b76b58541f09ecbdcb282",
+      "status": "draft"
+    },
+    "buffer_tiktok": {
+      "post_id": "6b26b8a2cdca2b4c2a26a805",
+      "channel_id": "6b0b77358541f09ecbdcb582",
+      "status": "draft"
+    },
+    "buffer_discovery_promo": {},
+    "youtube_title": "Social Media Justice — He Did Not Expect This #SocialMediaJustice #shorts",
+    "tiktok_caption": "Social Media Justice: He Did Not Expect This — Did you expect that ending? Rate it 1–10 😂👇 @dominatingmotivation2 #SocialMediaJustice #fyp",
+    "auto_engagement_prompt": "Did you expect that ending? Rate it 1–10 😂👇",
+    "external_promo_allowed": true,
+    "transcript_summary": "And so after 15 is a lot harder. And so they started actually optimizing to addict younger and younger users of the platform. And you know, I remember when the social dilemma came out years ago by Tristan Harris and others working in that area at the time. And it's showing a China really bright light on kind of some of these issues around the the really dark side of social media and the Negative impact it's having I'm curious from your perspective Why do you feel like these companies have not sh",
+    "owner_rules": "Standard compliance"
   }
 ]

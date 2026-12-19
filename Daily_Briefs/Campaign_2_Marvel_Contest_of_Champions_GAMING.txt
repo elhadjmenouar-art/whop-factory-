@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Spyro A Realm Beyond - Reveal Clipping
-CREATOR_BRAND: Spyro A Realm Beyond
+CAMPAIGN_NAME: Marvel Contest of Champions [GAMING]
+CREATOR_BRAND: Marvel Contest of Champions [GAMING
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $20,445 left / $41,000 (50% remaining)
+REMAINING_BUDGET: $2,792 left / $6,000 (47% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/c984f91a-b831-4be3-a2f6-fb50def82e1c
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a6a8334d-0430-4f01-bf53-cc6abef7068d
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,7 +25,10 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Spyro A Realm Beyond - Reveal Clipping
-- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
+- BloxClips pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $2,790.14 of $6,000.00 budget left. Status: Accepting clips.
+- Creator requirements
+- Join to unlock 10 requirements and 1 file
+- Call of Duty - MW4 DMZ Action Extraction Clipping
+- $6,000 Turok Originals Clipping Campaign
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

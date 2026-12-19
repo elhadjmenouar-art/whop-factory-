@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import time
-from urllib.parse import parse_qs, unquote, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qs, unquote, urlencode, urljoin, urlparse, urlunparse
 import zipfile
 import zlib
 
@@ -39,6 +39,7 @@ os.makedirs(TEMP_DL, exist_ok=True)
 MIN_ACCEPTABLE_WIDTH = 420
 MIN_ACCEPTABLE_HEIGHT = 360
 MIN_ACCEPTABLE_SHARPNESS = 16.0
+MAX_GENERIC_PAGES = 12
 
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -69,6 +70,47 @@ NON_ASSET_HOSTS = {
     "t.me", "telegram.me", "www.telegram.me",
     "discord.gg", "discord.com", "www.discord.com",
 }
+
+TECH_SKIP_DOMAINS = (
+    "fonts.googleapis.com",
+    "fonts.gstatic.com",
+    "gstatic.com",
+    "accounts.google.com",
+    "support.google.com",
+    "policies.google.com",
+    "schemas.openxmlformats.org",
+    "w3.org",
+    "schema.org",
+    "gravatar.com",
+    "googletagmanager.com",
+    "google-analytics.com",
+    "doubleclick.net",
+    "facebook.net",
+    "connect.facebook.net",
+    "apple.com",
+    "play.google.com",
+    "apps.apple.com",
+)
+
+TECH_SKIP_PATH_FRAGMENTS = (
+    "/privacy",
+    "/terms",
+    "/tos",
+    "/login",
+    "/signin",
+    "/sign-in",
+    "/signup",
+    "/sign-up",
+    "/register",
+    "/cookie",
+    "/legal",
+    "/help-center",
+)
+
+STATIC_WEB_ASSET_EXT_RE = re.compile(
+    r"\.(?:css|js|mjs|cjs|ico|woff|woff2|ttf|eot|otf|map|webmanifest)\b",
+    flags=re.IGNORECASE,
+)
 
 SOCIAL_PROFILE_OR_POST_HOSTS = {
     "twitter.com", "www.twitter.com", "mobile.twitter.com",
@@ -327,7 +369,7 @@ def extract_source_vs_example_urls(text):
         line_urls = extract_all_clean_urls(st)
         for u in line_urls:
             is_always_asset = _host_matches(urlparse(u).netloc, KNOWN_DOC_OR_STORAGE_DOMAINS) or any(
-                k in st.lower() for k in ("assets", "banner", "logo", "requirement", "rules", "drive")
+                k in st.lower() for k in ("assets", "banner", "logo", "requirement", "rules", "drive", "brief", "sound")
             )
             if in_examples and not is_always_asset:
                 if u not in example_urls:
@@ -397,27 +439,41 @@ def is_social_direct_media_post(u):
 
 
 def is_real_asset_url(u):
+    """
+    قاعدة القائمة السوداء (Inspect First, Filter Later):
+    تقبل أي رابط http/https عام يضعه صاحب الحملة (مثل مواقع البريف الخاصة أو صفحات التحميل)
+    وتستبعد فقط الروابط التقنية الفارغة وروابط المجتمعات/السوشيال غير المباشرة.
+    """
     try:
         parsed = urlparse(u.strip())
+        scheme = (parsed.scheme or "").lower()
         host = (parsed.netloc or "").lower().split(":")[0]
         path = (parsed.path or "").lower()
     except Exception:
         return False
-    if not host or host in NON_ASSET_HOSTS:
+    if scheme not in ("http", "https") or not host or "." not in host:
+        return False
+    if host in NON_ASSET_HOSTS:
+        return False
+    if _host_matches(host, TECH_SKIP_DOMAINS):
+        return False
+    if STATIC_WEB_ASSET_EXT_RE.search(path):
+        return False
+    if any(frag in path for frag in TECH_SKIP_PATH_FRAGMENTS):
         return False
     if "/shorts/" in path and _host_matches(host, ("youtube.com", "youtu.be")):
         return False
-    if _host_matches(host, KNOWN_DOC_OR_STORAGE_DOMAINS):
-        return True
-    if _host_matches(host, KNOWN_LINK_HUB_DOMAINS):
-        return True
-    if _host_matches(host, KNOWN_VIDEO_PLATFORM_DOMAINS):
-        return True
-    if is_direct_downloadable_file_url(u):
-        return True
-    if is_social_direct_media_post(u):
-        return True
-    return False
+    if host in SOCIAL_PROFILE_OR_POST_HOSTS:
+        return is_social_direct_media_post(u)
+    return True
+
+
+def is_known_video_or_social_media_url(u):
+    try:
+        host = (urlparse(u.strip()).netloc or "").lower().split(":")[0]
+    except Exception:
+        return False
+    return _host_matches(host, KNOWN_VIDEO_PLATFORM_DOMAINS) or is_social_direct_media_post(u)
 
 
 def is_content_ethically_clean(text):
@@ -1224,8 +1280,6 @@ def fetch_google_doc_by_id(doc_id):
                 unwrapped = unwrap_google_redirect(raw_href)
                 if not unwrapped or doc_id in unwrapped or unwrapped in ex_set:
                     continue
-                if any(skip in unwrapped.lower() for skip in ("fonts.googleapis.com", "gstatic.com", "schemas.openxmlformats")):
-                    continue
                 if is_real_asset_url(unwrapped) and unwrapped not in hidden_links:
                     hidden_links.append(unwrapped)
     except Exception:
@@ -1365,6 +1419,220 @@ def fetch_notion_page_text_and_links(notion_url):
     except Exception as exc:
         print(f"   -> Notion read note: {exc}")
     return "", [], []
+
+
+def _is_high_signal_discovered_link(u, origin_host):
+    """يسمح بتوسيع الروابط المكتشفة داخل صفحة عامة إذا كانت خامات أو مستندات أو منصات معروفة، لمنع التشتت."""
+    try:
+        parsed = urlparse(u)
+        h = (parsed.netloc or "").lower().split(":")[0]
+        p = (parsed.path or "").lower()
+    except Exception:
+        return False
+    if not is_real_asset_url(u):
+        return False
+    if _host_matches(h, KNOWN_DOC_OR_STORAGE_DOMAINS) or _host_matches(h, KNOWN_LINK_HUB_DOMAINS) or _host_matches(h, KNOWN_VIDEO_PLATFORM_DOMAINS):
+        return True
+    if is_direct_downloadable_file_url(u) or is_social_direct_media_post(u):
+        return True
+    if h == origin_host and any(k in p for k in ("brief", "asset", "download", "clip", "sound", "audio", "media", "pack", "kit", "file")):
+        return True
+    return False
+
+
+def fetch_generic_campaign_page(page_url, work_dir, asset_bundle, local_video_queue):
+    """
+    مستكشف عام ذكي لأي رابط يضعه صاحب الحملة (مثل creatorbrief.artistinfluence.com أو أي موقع بريف/تحميل):
+    1) يفحص إن كان الرابط ملفاً مباشراً (صوت/فيديو/مستند/أرشيف) ويحمّله فوراً.
+    2) يقرأ الصفحة بسرعة عبر HTTP.
+    3) إذا كانت تعتمد على JavaScript أو نصها قصير، يفتحها بـ Playwright ويلتقط النص والوسائط والروابط المخفية.
+    """
+    clean_u = clean_and_normalize_url(page_url)
+    parsed_u = urlparse(clean_u)
+    origin_host = (parsed_u.netloc or "").lower().split(":")[0]
+    print(f"🌐 [Universal Link Inspector] Inspecting: {clean_u[:95]}...")
+
+    docs_texts = []
+    discovered_urls = []
+    example_urls = []
+    direct_media_urls = []
+    html_text = ""
+    plain_text = ""
+
+    # الطبقة 1 و 2: فحص HTTP السريع (ملف مباشر أو HTML)
+    try:
+        with requests.get(clean_u, headers={"User-Agent": BROWSER_UA}, stream=True, allow_redirects=True, timeout=22) as r:
+            ctype = (r.headers.get("content-type") or "").lower()
+            is_binary_or_file = (
+                r.status_code == 200
+                and "text/html" not in ctype
+                and any(
+                    t in ctype
+                    for t in (
+                        "video/", "audio/", "image/", "application/pdf", "application/zip",
+                        "application/octet-stream", "application/vnd.openxmlformats", "text/csv", "text/plain",
+                    )
+                )
+            )
+            if is_binary_or_file:
+                fn = unquote(os.path.basename(urlparse(r.url).path)) or f"web_asset_{int(time.time())}"
+                safe_fn = re.sub(r"[^a-zA-Z0-9._-]", "_", fn)
+                out_p = os.path.join(work_dir, f"gen_{safe_fn}")
+                total = 0
+                cap_bytes = 350 * 1024 * 1024
+                with open(out_p, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1048576):
+                        if chunk:
+                            f.write(chunk)
+                            total += len(chunk)
+                            if total > cap_bytes:
+                                break
+                if os.path.exists(out_p) and os.path.getsize(out_p) > 25:
+                    kind = _route_local_asset_file(
+                        out_p, fn, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="WebDirect"
+                    )
+                    print(f"   ✅ Direct file harvested from URL ({kind}): '{fn}'")
+                    return docs_texts, list(dict.fromkeys(discovered_urls)), example_urls, f"downloaded_{kind}"
+
+            if r.status_code == 200 and "text/html" in ctype:
+                raw_chunks = []
+                read_len = 0
+                for chunk in r.iter_content(chunk_size=65536):
+                    if chunk:
+                        raw_chunks.append(chunk)
+                        read_len += len(chunk)
+                        if read_len >= 1024 * 1024:
+                            break
+                html_text = b"".join(raw_chunks).decode(r.encoding or "utf-8", errors="ignore")
+    except Exception as exc:
+        print(f"   -> HTTP inspect note ({origin_host}): {exc}")
+
+    if html_text:
+        for raw_attr in re.findall(r'(?:href|src)=["\']([^"\']+)["\']', html_text, flags=re.IGNORECASE):
+            abs_u = unwrap_google_redirect(urljoin(clean_u, raw_attr.strip()))
+            if not abs_u or abs_u == clean_u:
+                continue
+            p_abs = (urlparse(abs_u).path or "").lower()
+            if AUDIO_EXT_RE.search(p_abs) or VIDEO_EXT_RE.search(p_abs):
+                if abs_u not in direct_media_urls:
+                    direct_media_urls.append(abs_u)
+            elif _is_high_signal_discovered_link(abs_u, origin_host) and abs_u not in discovered_urls:
+                discovered_urls.append(abs_u)
+
+        cleaned_html = re.sub(r"<(?:script|style|noscript)[^>]*>.*?</(?:script|style|noscript)>", " ", html_text, flags=re.IGNORECASE | re.DOTALL)
+        plain_text = re.sub(r"<[^>]+>", "\n", cleaned_html)
+        plain_text = re.sub(r"[ \t]+", " ", html_lib.unescape(plain_text))
+        plain_text = re.sub(r"\n{3,}", "\n\n", plain_text).strip()
+
+    # الطبقة 3: إذا كانت الصفحة تفاعلية (JS/SPA مثل Artist Influence) أو نصها قصير، نفتحها بـ Playwright
+    needs_browser = (len(plain_text) < 450) or (not discovered_urls and not direct_media_urls)
+    if needs_browser:
+        try:
+            with sync_playwright() as p:
+                browser = p.chromium.launch(headless=True)
+                context = browser.new_context(
+                    locale="en-US",
+                    viewport={"width": 1366, "height": 900},
+                    user_agent=BROWSER_UA,
+                )
+                page = context.new_page()
+
+                def _on_media_resp(resp):
+                    try:
+                        ru = clean_and_normalize_url(resp.url)
+                        ct = (resp.headers.get("content-type") or "").lower()
+                        rp = (urlparse(ru).path or "").lower()
+                        if resp.status in (200, 206) and (
+                            any(ct.startswith(pref) for pref in ("audio/", "video/"))
+                            or AUDIO_EXT_RE.search(rp)
+                            or VIDEO_EXT_RE.search(rp)
+                        ):
+                            if ru not in direct_media_urls:
+                                direct_media_urls.append(ru)
+                    except Exception:
+                        pass
+
+                page.on("response", _on_media_resp)
+                page.goto(clean_u, timeout=28000, wait_until="domcontentloaded")
+
+                for _ in range(12):
+                    page.wait_for_timeout(450)
+                    cur_len = page.evaluate("() => document.body ? document.body.innerText.trim().length : 0")
+                    if cur_len and cur_len > 200:
+                        break
+
+                for _ in range(3):
+                    page.mouse.wheel(0, 1500)
+                    page.wait_for_timeout(450)
+
+                data = page.evaluate("""() => {
+                    const txt = document.body ? document.body.innerText : '';
+                    const hrefs = [];
+                    const media = [];
+                    document.querySelectorAll('a[href]').forEach(a => {
+                        if (a.href && a.href.startsWith('http')) hrefs.push(a.href);
+                    });
+                    document.querySelectorAll('video[src], audio[src], source[src], iframe[src]').forEach(el => {
+                        const s = el.src || el.getAttribute('src') || '';
+                        if (s && s.startsWith('http')) media.push(s);
+                    });
+                    return {text: txt, hrefs: hrefs, media: media};
+                }""")
+                browser.close()
+
+                pw_txt = (data.get("text") or "").strip()
+                if len(pw_txt) > len(plain_text):
+                    plain_text = pw_txt
+
+                for mu in data.get("media") or []:
+                    cu = unwrap_google_redirect(mu)
+                    if cu and cu != clean_u:
+                        mp = (urlparse(cu).path or "").lower()
+                        if AUDIO_EXT_RE.search(mp) or VIDEO_EXT_RE.search(mp):
+                            if cu not in direct_media_urls:
+                                direct_media_urls.append(cu)
+                        elif _is_high_signal_discovered_link(cu, origin_host) and cu not in discovered_urls:
+                            discovered_urls.append(cu)
+
+                for ru in data.get("hrefs") or []:
+                    cu = unwrap_google_redirect(ru)
+                    if cu and cu != clean_u:
+                        rp = (urlparse(cu).path or "").lower()
+                        if AUDIO_EXT_RE.search(rp) or VIDEO_EXT_RE.search(rp):
+                            if cu not in direct_media_urls:
+                                direct_media_urls.append(cu)
+                        elif _is_high_signal_discovered_link(cu, origin_host) and cu not in discovered_urls:
+                            discovered_urls.append(cu)
+        except Exception as exc:
+            print(f"   -> Browser inspect note ({origin_host}): {exc}")
+
+    if plain_text:
+        src_u, ex_u = extract_source_vs_example_urls(plain_text)
+        example_urls.extend(ex_u)
+        for su in src_u:
+            if su != clean_u and _is_high_signal_discovered_link(su, origin_host) and su not in discovered_urls:
+                discovered_urls.append(su)
+        docs_texts.append(f"[Web Brief Page: {clean_u}]\n{plain_text[:9000]}")
+
+    # تحميل أي ملفات صوت/فيديو مباشرة اكتُشفت داخل الصفحة (مثل ملفات WAV/MP3 أو مقاطع MP4)
+    for m_idx, mu in enumerate(direct_media_urls[:4]):
+        mp = (urlparse(mu).path or "").lower()
+        fn = unquote(os.path.basename(mp)) or f"embedded_media_{m_idx}"
+        if AUDIO_EXT_RE.search(mp):
+            out_a = os.path.join(work_dir, f"web_audio_{m_idx}_{re.sub(r'[^a-zA-Z0-9._-]', '_', fn)}")
+            p_dl = _download_http_stream_file(mu, out_a, max_mb=80)
+            if p_dl:
+                _route_local_asset_file(p_dl, fn, docs_texts, discovered_urls, local_video_queue, asset_bundle, work_dir, source_tag="WebAudio")
+        elif VIDEO_EXT_RE.search(mp):
+            if mu not in discovered_urls:
+                discovered_urls.append(mu)
+
+    status = "parsed_page" if (plain_text or discovered_urls or direct_media_urls) else "empty_or_blocked"
+    print(
+        f"   ✅ [Universal Inspector] {origin_host}: {len(plain_text)} chars | "
+        f"{len(discovered_urls)} discovered link(s) | {len(direct_media_urls)} embedded media URL(s)"
+    )
+    return docs_texts, list(dict.fromkeys(discovered_urls)), list(dict.fromkeys(example_urls)), status
 
 
 def parse_xlsx_links(xlsx_path):
@@ -2934,12 +3202,14 @@ def normalize_to_pool_clip(raw_path, dest_path, max_len=56.0, mute_audio=False):
     return get_duration(dest_path) >= 7.0
 
 
-def write_compliance_step_summary(c_name, compliance_flags, saved_banners, saved_logos, saved_anim, saved_audio, saved_vids):
+def write_compliance_step_summary(c_name, compliance_flags, saved_banners, saved_logos, saved_anim, saved_audio, saved_vids, link_audit=None):
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
     lines = [
         f"## 🎯 Stage 2 Harvest Summary — {c_name}",
         f"- **Primary Videos:** `{len(saved_vids)}` | **Banners:** `{len(saved_banners)}` | **Logos:** `{len(saved_logos)}` | **Animated Overlays:** `{len(saved_anim)}` | **Campaign Audio:** `{len(saved_audio)}`",
     ]
+    if link_audit:
+        lines.append(f"- 🔗 **Inspected Campaign Links:** `{len(link_audit)}`")
     if compliance_flags.get("min_upload_date"):
         lines.append(f"- 📅 **Freshness Cutoff Enforced:** `{compliance_flags['min_upload_date']}`+")
     if compliance_flags.get("requires_banner_overlay"):
@@ -2975,10 +3245,12 @@ def harvest_single_brief(b_meta):
     all_docs = [b_meta["full_brief_raw"]]
     expanded_urls = list(b_meta["asset_urls"])
     collected_example_urls = list(b_meta.get("example_urls") or [])
+    link_audit = {}
 
     visited_docs = set()
     visited_gdrive_folders = set()
     visited_dropbox = set()
+    generic_pages_inspected = 0
 
     gdrive_video_queue = []
     dropbox_video_queue = []
@@ -2992,19 +3264,22 @@ def harvest_single_brief(b_meta):
         "campaign_audio": [],
     }
 
-    print("📚 [Phase 1] Reading all rules, Docs, Sheets, Notion, Link Hubs & Cloud Asset folders...")
+    print("📚 [Phase 1] Inspecting ALL campaign URLs (Docs, Sheets, Notion, Cloud, & Universal Web Pages)...")
     idx_u = 0
-    while idx_u < len(expanded_urls) and idx_u < 35:
+    while idx_u < len(expanded_urls) and idx_u < 45:
         u = expanded_urls[idx_u]
         idx_u += 1
         if u in visited_docs:
             continue
         ul = u.lower()
-        host = (urlparse(u).netloc or "").lower().split(":")[0]
+        parsed_u = urlparse(u)
+        host = (parsed_u.netloc or "").lower().split(":")[0]
+        path_low = (parsed_u.path or "").lower()
 
         if "docs.google.com/document" in ul:
             visited_docs.add(u)
             txt, hidden_links, ex_links = fetch_google_doc_text_and_links(u)
+            link_audit[u] = "google_doc"
             collected_example_urls.extend(ex_links)
             if txt:
                 all_docs.append(txt)
@@ -3014,6 +3289,7 @@ def harvest_single_brief(b_meta):
         elif "docs.google.com/spreadsheets" in ul:
             visited_docs.add(u)
             sh = fetch_google_sheet_text(u)
+            link_audit[u] = "google_sheet"
             if sh:
                 all_docs.append(sh[:5000])
                 for cu in extract_all_clean_urls(sh):
@@ -3022,6 +3298,7 @@ def harvest_single_brief(b_meta):
         elif is_notion_url(u):
             visited_docs.add(u)
             nt_txt, nt_links, ex_links = fetch_notion_page_text_and_links(u)
+            link_audit[u] = "notion_page"
             collected_example_urls.extend(ex_links)
             if nt_txt:
                 all_docs.append(f"[Notion Rules]\n{nt_txt}")
@@ -3031,6 +3308,7 @@ def harvest_single_brief(b_meta):
         elif is_link_hub_url(u):
             visited_docs.add(u)
             hub_txt, hub_links = fetch_link_hub_text_and_links(u)
+            link_audit[u] = "link_hub"
             if hub_txt:
                 all_docs.append(f"[Link Hub]\n{hub_txt}")
             for cu in hub_links:
@@ -3041,6 +3319,7 @@ def harvest_single_brief(b_meta):
             d_docs, d_urls, d_ex, d_vids = inventory_gdrive_folder(
                 u, TEMP_DL, asset_bundle, local_video_queue, depth=0, visited_folders=visited_gdrive_folders
             )
+            link_audit[u] = f"gdrive_folder({len(d_vids)}_vids)"
             all_docs.extend(d_docs)
             collected_example_urls.extend(d_ex)
             for du in d_urls:
@@ -3054,6 +3333,7 @@ def harvest_single_brief(b_meta):
             x_docs, x_urls, x_vids = inventory_dropbox_url(
                 u, TEMP_DL, asset_bundle, local_video_queue, depth=0, visited_dbx=visited_dropbox
             )
+            link_audit[u] = f"dropbox({len(x_vids)}_vids)"
             all_docs.extend(x_docs)
             for xu in x_urls:
                 if is_real_asset_url(xu) and xu not in expanded_urls:
@@ -3064,23 +3344,47 @@ def harvest_single_brief(b_meta):
                 elif vc["url"] not in [x["url"] for x in dropbox_video_queue]:
                     dropbox_video_queue.append(vc)
         elif _host_matches(host, ("onedrive.live.com", "1drv.ms", "sharepoint.com", "mediafire.com", "gofile.io", "pixeldrain.com")) or (
-            is_direct_downloadable_file_url(u) and not VIDEO_EXT_RE.search(urlparse(u).path or "")
+            is_direct_downloadable_file_url(u) and not VIDEO_EXT_RE.search(path_low)
         ):
             visited_docs.add(u)
             o_docs, o_urls = inventory_other_cloud_or_direct_url(u, TEMP_DL, asset_bundle, local_video_queue)
+            link_audit[u] = "cloud_or_direct_file"
             all_docs.extend(o_docs)
             for ou in o_urls:
                 if is_real_asset_url(ou) and ou not in expanded_urls:
                     expanded_urls.append(ou)
+        elif (
+            "drive.google.com/file/d/" in ul
+            or "drive.google.com/open?id=" in ul
+            or is_known_video_or_social_media_url(u)
+            or VIDEO_EXT_RE.search(path_low)
+        ):
+            link_audit[u] = "queued_media_phase2"
+            continue
+        elif generic_pages_inspected < MAX_GENERIC_PAGES:
+            visited_docs.add(u)
+            generic_pages_inspected += 1
+            g_docs, g_urls, g_ex, g_status = fetch_generic_campaign_page(
+                u, TEMP_DL, asset_bundle, local_video_queue
+            )
+            link_audit[u] = f"generic_web:{g_status}"
+            all_docs.extend(g_docs)
+            collected_example_urls.extend(g_ex)
+            for gu in g_urls:
+                if is_real_asset_url(gu) and gu not in expanded_urls:
+                    expanded_urls.append(gu)
+        else:
+            link_audit[u] = "skipped_generic_page_limit"
 
     combined_rules_text = "\n\n".join(doc for doc in all_docs if doc and doc.strip())
     compliance_flags = extract_compliance_flags(combined_rules_text, asset_bundle)
     min_upload_date = compliance_flags.get("min_upload_date", "")
 
     print(
-        f"🧠 [Phase 1 Complete] Context={len(combined_rules_text)} chars | DriveVids={len(gdrive_video_queue)} | "
-        f"DropboxVids={len(dropbox_video_queue)} | Banners={len(asset_bundle['banner_overlays'])} | "
-        f"Logos={len(asset_bundle['logo_overlays'])} | Audio={len(asset_bundle['campaign_audio'])}"
+        f"🧠 [Phase 1 Complete] Context={len(combined_rules_text)} chars | InspectedLinks={len(link_audit)} | "
+        f"DriveVids={len(gdrive_video_queue)} | DropboxVids={len(dropbox_video_queue)} | "
+        f"Banners={len(asset_bundle['banner_overlays'])} | Logos={len(asset_bundle['logo_overlays'])} | "
+        f"Audio={len(asset_bundle['campaign_audio'])}"
     )
 
     m_url = re.search(r"https?://[^\s]+", b_meta.get("full_brief_raw", ""))
@@ -3374,6 +3678,7 @@ def harvest_single_brief(b_meta):
         "broll_images": saved_broll_imgs,
         "campaign_audio": saved_audio,
         "compliance_flags": compliance_flags,
+        "link_audit": link_audit,
         "production_blueprint": rules["production_blueprint"],
         "rules_schema": rules,
         "full_instructions": combined_rules_text[:18000],
@@ -3381,7 +3686,7 @@ def harvest_single_brief(b_meta):
     with open(os.path.join(POOL_DIR, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=2)
 
-    write_compliance_step_summary(c_name, compliance_flags, saved_banners, saved_logos, saved_anim, saved_audio, saved_files)
+    write_compliance_step_summary(c_name, compliance_flags, saved_banners, saved_logos, saved_anim, saved_audio, saved_files, link_audit=link_audit)
     mark_campaign_completed_today(c_name)
     return True
 

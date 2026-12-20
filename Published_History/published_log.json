@@ -195,5 +195,41 @@
     "external_promo_allowed": true,
     "transcript_summary": "And so after 15 is a lot harder. And so they started actually optimizing to addict younger and younger users of the platform. And you know, I remember when the social dilemma came out years ago by Tristan Harris and others working in that area at the time. And it's showing a China really bright light on kind of some of these issues around the the really dark side of social media and the Negative impact it's having I'm curious from your perspective Why do you feel like these companies have not sh",
     "owner_rules": "Standard compliance"
+  },
+  {
+    "uploaded_at_utc": "2026-12-20T00:48:44.141000+00:00",
+    "video_file": "Ready_20_000_social_media_justice__20261220_0045.mp4",
+    "campaign_name": "$20,000+ Social Media Justice Clipping Campaign",
+    "creator_brand": "$20,000+ Social Media Justice Clipp",
+    "payout_rate": "$3.00 / 1K Views",
+    "archetype": "COMEDY_CLIPS_REACTION",
+    "framing_angle_mode": "ADAPTIVE_CENTER_FACE_SAFE",
+    "active_mode": "comedy_clips",
+    "duration_sec": 47.22,
+    "allowed_platforms": [
+      "tiktok",
+      "youtube"
+    ],
+    "staging_provider": "GitHub Release Bridge (Durable)",
+    "staged_media_url": "https://github.com/elhadjmenouar-art/media-bridge/releases/download/vid-20261220-004837-2028/Ready_20_000_social_media_justice__20261220_0045.mp4",
+    "applied_overlays": [],
+    "compliance_flags": {},
+    "buffer_youtube": {
+      "post_id": "6b2725eb544619e160d1dbdf",
+      "channel_id": "6b0b76b58541f09ecbdcb282",
+      "status": "draft"
+    },
+    "buffer_tiktok": {
+      "post_id": "6b2725ecba690c34a10e03cc",
+      "channel_id": "6b0b77358541f09ecbdcb582",
+      "status": "draft"
+    },
+    "buffer_discovery_promo": {},
+    "youtube_title": "Social Media Justice — Why Companies Haven'T Shifted Their #SocialMediaJustice #shorts",
+    "tiktok_caption": "Social Media Justice: Why Companies Haven'T Shifted Their Behavior @dominatingmotivation2 #SocialMediaJustice #fyp",
+    "auto_engagement_prompt": "Did you expect that ending? Rate it 1–10 😂👇",
+    "external_promo_allowed": true,
+    "transcript_summary": "And so after 15 is a lot harder. And so they started actually optimizing to addict younger and younger users of the platform. And you know, I remember when the social dilemma came out years ago by Tristan Harris and others working in that area at the time. And it's showing a China really bright light on kind of some of these issues around the the really dark side of social media and the Negative impact it's having I'm curious from your perspective Why do you feel like these companies have not sh",
+    "owner_rules": "Standard compliance"
   }
 ]

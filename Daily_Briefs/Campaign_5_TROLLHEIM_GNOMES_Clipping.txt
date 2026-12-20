@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: $10,000 TapCaps Clipping Campaign
-CREATOR_BRAND: TapCaps
+CAMPAIGN_NAME: TROLLHEIM: GNOMES Clipping
+CREATOR_BRAND: TROLLHEIM: GNOMES
 STATUS: ACTIVE
 NICHE: gaming
-AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
+AUDIENCE_RULE: T1 REQUIRED (US/UK/CA/AUS) -> USE YOUTUBE SHORTS
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $6,141 left / $10,000 (61% remaining)
+REMAINING_BUDGET: $1,624 left / $6,000 (27% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Casino promotion campaign.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/938147e3-328b-4700-b53c-a2b327556c0b
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/da1b48e8-d67c-43ad-8518-93ac6fa936f4
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,9 +25,9 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Reach pays creators $0.70 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $6,140.57 of $10,000.00 budget left. Status: Accepting clips.
-- $10,000 TapCaps Clipping Campaign
-- $10,000 Girlies Cup Clipping Campaign
-- $6,000 Turok Originals Clipping Campaign
+- TROLLHEIM: GNOMES Clipping
+- Creator requirements
+- Content requirements
+- Join to unlock 1 rule, 1 requirement, and 1 file
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

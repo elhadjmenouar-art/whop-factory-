@@ -41,6 +41,14 @@ MIN_ACCEPTABLE_HEIGHT = 360
 MIN_ACCEPTABLE_SHARPNESS = 16.0
 MAX_GENERIC_PAGES = 12
 
+YT_VIDEO_FORMAT_SELECTOR = (
+    "bv*[vcodec!=none][height<=1080][ext=mp4]+ba[ext=m4a]/"
+    "bv*[vcodec!=none][height<=1080]+ba/"
+    "b[vcodec!=none][height<=1080][ext=mp4]/"
+    "b[vcodec!=none][height<=1080]/"
+    "b[vcodec!=none]"
+)
+
 BROWSER_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
@@ -441,8 +449,7 @@ def is_social_direct_media_post(u):
 def is_real_asset_url(u):
     """
     قاعدة القائمة السوداء (Inspect First, Filter Later):
-    تقبل أي رابط http/https عام يضعه صاحب الحملة (مثل مواقع البريف الخاصة أو صفحات التحميل)
-    وتستبعد فقط الروابط التقنية الفارغة وروابط المجتمعات/السوشيال غير المباشرة.
+    تقبل أي رابط http/https عام يضعه صاحب الحملة وتستبعد فقط الروابط التقنية الفارغة وروابط المجتمعات/السوشيال غير المباشرة.
     """
     try:
         parsed = urlparse(u.strip())
@@ -1422,7 +1429,6 @@ def fetch_notion_page_text_and_links(notion_url):
 
 
 def _is_high_signal_discovered_link(u, origin_host):
-    """يسمح بتوسيع الروابط المكتشفة داخل صفحة عامة إذا كانت خامات أو مستندات أو منصات معروفة، لمنع التشتت."""
     try:
         parsed = urlparse(u)
         h = (parsed.netloc or "").lower().split(":")[0]
@@ -1441,12 +1447,6 @@ def _is_high_signal_discovered_link(u, origin_host):
 
 
 def fetch_generic_campaign_page(page_url, work_dir, asset_bundle, local_video_queue):
-    """
-    مستكشف عام ذكي لأي رابط يضعه صاحب الحملة (مثل creatorbrief.artistinfluence.com أو أي موقع بريف/تحميل):
-    1) يفحص إن كان الرابط ملفاً مباشراً (صوت/فيديو/مستند/أرشيف) ويحمّله فوراً.
-    2) يقرأ الصفحة بسرعة عبر HTTP.
-    3) إذا كانت تعتمد على JavaScript أو نصها قصير، يفتحها بـ Playwright ويلتقط النص والوسائط والروابط المخفية.
-    """
     clean_u = clean_and_normalize_url(page_url)
     parsed_u = urlparse(clean_u)
     origin_host = (parsed_u.netloc or "").lower().split(":")[0]
@@ -1459,7 +1459,6 @@ def fetch_generic_campaign_page(page_url, work_dir, asset_bundle, local_video_qu
     html_text = ""
     plain_text = ""
 
-    # الطبقة 1 و 2: فحص HTTP السريع (ملف مباشر أو HTML)
     try:
         with requests.get(clean_u, headers={"User-Agent": BROWSER_UA}, stream=True, allow_redirects=True, timeout=22) as r:
             ctype = (r.headers.get("content-type") or "").lower()
@@ -1524,7 +1523,6 @@ def fetch_generic_campaign_page(page_url, work_dir, asset_bundle, local_video_qu
         plain_text = re.sub(r"[ \t]+", " ", html_lib.unescape(plain_text))
         plain_text = re.sub(r"\n{3,}", "\n\n", plain_text).strip()
 
-    # الطبقة 3: إذا كانت الصفحة تفاعلية (JS/SPA مثل Artist Influence) أو نصها قصير، نفتحها بـ Playwright
     needs_browser = (len(plain_text) < 450) or (not discovered_urls and not direct_media_urls)
     if needs_browser:
         try:
@@ -1614,7 +1612,6 @@ def fetch_generic_campaign_page(page_url, work_dir, asset_bundle, local_video_qu
                 discovered_urls.append(su)
         docs_texts.append(f"[Web Brief Page: {clean_u}]\n{plain_text[:9000]}")
 
-    # تحميل أي ملفات صوت/فيديو مباشرة اكتُشفت داخل الصفحة (مثل ملفات WAV/MP3 أو مقاطع MP4)
     for m_idx, mu in enumerate(direct_media_urls[:4]):
         mp = (urlparse(mu).path or "").lower()
         fn = unquote(os.path.basename(mp)) or f"embedded_media_{m_idx}"
@@ -2491,16 +2488,26 @@ def _short_err(stderr_text):
     return tail[-1][:220] if tail else "unknown error"
 
 
-def _find_downloaded_file(prefix_base):
+def _find_downloaded_file(prefix_base, require_video_stream=True):
     for cand in sorted(glob.glob(f"{prefix_base}.*")):
         if cand.endswith((".part", ".ytdl", ".tmp")):
             continue
-        if get_duration(cand) >= 8.0:
-            return cand
+        if get_duration(cand) < 8.0:
+            continue
+        if require_video_stream:
+            w, h = get_video_dimensions(cand)
+            if w < 320 or h < 240:
+                print(f"   ⚠️ Rejecting audio-only or corrupted download '{os.path.basename(cand)}' ({w}x{h}).")
+                try:
+                    os.remove(cand)
+                except Exception:
+                    pass
+                continue
+        return cand
     return None
 
 
-def search_youtube_candidates(query, max_results=5, min_upload_date=""):
+def search_youtube_candidates(query, max_results=6, min_upload_date=""):
     """يبحث في يوتيوب عن بيانات أول N نتائج فقط (دون تحميل) لاختيار الفيديو الرسمي الصحيح."""
     clean_q = re.sub(r"\s+", " ", str(query or "")).strip()
     if not clean_q:
@@ -2553,11 +2560,11 @@ def search_youtube_candidates(query, max_results=5, min_upload_date=""):
     return candidates
 
 
-def auto_discover_official_youtube_video(c_name, combined_rules_text, rules, min_upload_date=""):
+def auto_discover_official_youtube_videos(c_name, combined_rules_text, rules, min_upload_date="", max_candidates=5):
     """
     يستشير العقل (ai_brain) عندما لا يضع المعلن رابط فيديو:
     - إذا كانت الحملة تتطلب خامات خاصة/تصوير شخصي -> يرجع PRIVATE_REQUIRED.
-    - إذا كانت الخامات عامة على يوتيوب -> يبحث ويدقق ويختار الفيديو الرسمي الأعلى ثقة.
+    - إذا كانت الخامات عامة على يوتيوب -> يرجع قائمة مرتّبة بأفضل 5 فيديوهات رسمية لتجربتها بالتتابع.
     """
     print("🧠 [AI Auto-Discovery] No direct video links provided. Consulting AI Brain on full campaign context...")
     plan = ai_brain.plan_missing_source_video_search(
@@ -2566,9 +2573,9 @@ def auto_discover_official_youtube_video(c_name, combined_rules_text, rules, min
         required_mentions=rules.get("required_mentions", []),
     )
     print(
-        f"🧠 [AI Discovery Plan] Type={plan.get('source_type')} | CanSearchYT={plan.get('can_search_youtube')} "
-        f"| Queries={plan.get('search_queries')} | PrefChannels={plan.get('preferred_channels')} "
-        f"| Reason='{plan.get('reason')}'"
+        f"🧠 [AI Discovery Plan] Type={plan.get('source_type')} | Subject='{plan.get('visual_subject')}' "
+        f"| CanSearchYT={plan.get('can_search_youtube')} | Queries={plan.get('search_queries')} "
+        f"| PrefChannels={plan.get('preferred_channels')} | Reason='{plan.get('reason')}'"
     )
 
     if not plan.get("can_search_youtube"):
@@ -2577,25 +2584,32 @@ def auto_discover_official_youtube_video(c_name, combined_rules_text, rules, min
     all_cands = []
     seen_ids = set()
     for q in (plan.get("search_queries") or [])[:3]:
-        for cand in search_youtube_candidates(q, max_results=5, min_upload_date=min_upload_date):
+        for cand in search_youtube_candidates(q, max_results=6, min_upload_date=min_upload_date):
             if cand["id"] not in seen_ids:
                 seen_ids.add(cand["id"])
                 all_cands.append(cand)
-        if len(all_cands) >= 8:
+        if len(all_cands) >= 12:
             break
 
     if not all_cands:
         return "NOT_FOUND", "YouTube search returned no candidate videos."
 
-    best = ai_brain.select_best_youtube_candidate(c_name, all_cands, plan)
-    if not best:
+    if hasattr(ai_brain, "rank_youtube_candidates"):
+        ranked = ai_brain.rank_youtube_candidates(c_name, all_cands, plan, max_items=max_candidates)
+    else:
+        one = ai_brain.select_best_youtube_candidate(c_name, all_cands, plan)
+        ranked = [one] if one else []
+
+    if not ranked:
         return "NOT_FOUND", "No YouTube search result passed official-source confidence checks."
 
-    print(
-        f"🎯 [AI Verified Official Video] Selected '{best['title'][:65]}' "
-        f"| Channel='{best['channel']}' | Score={best.get('confidence_score')} | URL={best['url']}"
-    )
-    return "FOUND", best
+    print(f"🎯 [AI Verified Official Candidates] Found {len(ranked)} ranked visual video(s):")
+    for idx_r, cand in enumerate(ranked, start=1):
+        print(
+            f"   #{idx_r} '{cand['title'][:60]}' | Channel='{cand['channel']}' "
+            f"| Score={cand.get('confidence_score')} | URL={cand['url']}"
+        )
+    return "FOUND", ranked
 
 
 def resolve_youtube_channel_to_videos(channel_url, min_upload_date=""):
@@ -2766,7 +2780,7 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3, min_upload_da
                     "yt-dlp", "--no-playlist", "--no-check-certificates", "--force-ipv4",
                     "--socket-timeout", "20", "--retries", "2",
                     "--download-sections", section_arg,
-                    "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/b",
+                    "-f", YT_VIDEO_FORMAT_SELECTOR,
                     "--merge-output-format", "mp4",
                     "-o", f"{out_base}.%(ext)s",
                 ]
@@ -2776,7 +2790,7 @@ def download_youtube_smart_slices(video_url, dl_dir, max_slices=3, min_upload_da
                 + [canonical_url]
             )
             res = run_cmd(_wrap_net_cmd(base_cmd, use_warp=use_warp), timeout=150)
-            dl_file = _find_downloaded_file(out_base)
+            dl_file = _find_downloaded_file(out_base, require_video_stream=True)
             if dl_file:
                 if not is_black_screen_cta_overlay(dl_file):
                     print(f"   ✅ Sliced clip #{idx} via {pname} ({section_arg}, {get_duration(dl_file):.1f}s | {get_video_resolution(dl_file)})!")
@@ -2895,7 +2909,7 @@ def download_universal_video_smart(url, dl_dir, idx_tag=0, max_slices=3, min_upl
                     ]
                     + section_args
                     + [
-                        "-f", "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080][ext=mp4]/b[height<=1080]/b",
+                        "-f", YT_VIDEO_FORMAT_SELECTOR,
                         "--merge-output-format", "mp4",
                         "-o", f"{out_base}.%(ext)s",
                         vu,
@@ -2903,13 +2917,13 @@ def download_universal_video_smart(url, dl_dir, idx_tag=0, max_slices=3, min_upl
                     use_warp=use_warp,
                 )
                 run_cmd(cmd, timeout=160)
-                dl_f = _find_downloaded_file(out_base)
+                dl_f = _find_downloaded_file(out_base, require_video_stream=True)
                 if dl_f:
                     got_file = dl_f
                     break
 
             if not got_file and need_slice:
-                r_g = run_cmd(["yt-dlp", "--no-playlist", "-f", "b[height<=1080]/b", "-g", vu], timeout=35)
+                r_g = run_cmd(["yt-dlp", "--no-playlist", "-f", "b[vcodec!=none][height<=1080]/b[vcodec!=none]", "-g", vu], timeout=35)
                 stream_u = (r_g.stdout or "").strip().splitlines()[0].strip() if (r_g.stdout or "").strip() else ""
                 if stream_u.startswith("http"):
                     out_ff = f"{out_base}.mp4"
@@ -2917,7 +2931,7 @@ def download_universal_video_smart(url, dl_dir, idx_tag=0, max_slices=3, min_upl
                         ["ffmpeg", "-y", "-ss", str(int(st)), "-i", stream_u, "-t", "58", "-c", "copy", out_ff],
                         timeout=120,
                     )
-                    if get_duration(out_ff) >= 10.0:
+                    if get_duration(out_ff) >= 10.0 and get_video_dimensions(out_ff)[0] >= 320:
                         got_file = out_ff
 
             if got_file:
@@ -3536,8 +3550,8 @@ def harvest_single_brief(b_meta):
                 )
 
     if not real_raw_videos and not fallback_videos:
-        disc_status, disc_payload = auto_discover_official_youtube_video(
-            c_name, combined_rules_text, rules, min_upload_date=min_upload_date
+        disc_status, disc_payload = auto_discover_official_youtube_videos(
+            c_name, combined_rules_text, rules, min_upload_date=min_upload_date, max_candidates=5
         )
         if disc_status == "PRIVATE_REQUIRED":
             write_early_rejection_file(
@@ -3548,14 +3562,23 @@ def harvest_single_brief(b_meta):
                 reason_title="Private or original user-recorded footage required (no public YouTube source)",
             )
             return "EARLY_REJECTED"
-        if disc_status == "FOUND" and isinstance(disc_payload, dict) and disc_payload.get("url"):
-            auto_u = disc_payload["url"]
-            clips = download_youtube_smart_slices(auto_u, TEMP_DL, max_slices=3, min_upload_date=min_upload_date)
-            for cp, cp_label in clips:
-                classify_video_candidate(
-                    cp, cp_label, real_raw_videos, fallback_videos,
-                    cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=f"yt_auto:{auto_u}", source_url=auto_u, blacklist=blacklist,
-                )
+        if disc_status == "FOUND" and isinstance(disc_payload, list):
+            for cand in disc_payload:
+                if len(real_raw_videos) >= 3:
+                    break
+                auto_u = cand.get("url") or ""
+                if not auto_u:
+                    continue
+                src_key = f"yt_auto:{auto_u}"
+                if src_key in blacklist:
+                    continue
+                needed = max(1, 3 - len(real_raw_videos))
+                clips = download_youtube_smart_slices(auto_u, TEMP_DL, max_slices=needed, min_upload_date=min_upload_date)
+                for cp, cp_label in clips:
+                    classify_video_candidate(
+                        cp, cp_label, real_raw_videos, fallback_videos,
+                        cta_overlays, clean_bg_videos, asset_bundle, rules, source_key=src_key, source_url=auto_u, blacklist=blacklist,
+                    )
 
     real_raw_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)
     fallback_videos.sort(key=lambda x: (x["profile"]["sharpness_score"], x["profile"]["width"]), reverse=True)

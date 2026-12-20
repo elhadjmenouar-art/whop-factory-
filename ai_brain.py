@@ -7,9 +7,10 @@ OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://" + "127.0.0.1:11434").rstri
 PREFERRED_MODELS = ["qwen2.5:1.5b", "qwen2.5:3b"]
 
 SYSTEM_ROLE = (
-    "You are a fast, precise JSON decision engine for a short-form video clipping workflow "
-    "(TikTok, Instagram Reels, YouTube Shorts). Never echo placeholder instructions; "
-    "always return real, ready-to-use values in strictly valid JSON only."
+    "You are a fast, precise JSON decision engine for an automated short-form video clipping pipeline "
+    "(TikTok, Instagram Reels, YouTube Shorts). Your job is to find clean, high-resolution VISUAL video "
+    "footage (official trailers, gameplay, podcasts, streams) and extract exact campaign rules. "
+    "Never echo placeholder instructions; always return real, ready-to-use values in strictly valid JSON only."
 )
 
 EXPLICIT_BANNED_SPONSORS = [
@@ -34,21 +35,36 @@ BANNED_META_PHRASES = [
 ]
 
 TRUSTED_OFFICIAL_GAMING_CHANNELS = (
-    "ign", "playstation", "xbox", "nintendo", "gamespot", "the game awards",
-    "summer game fest", "gametrailers", "activision", "ubisoft", "ea",
-    "rockstar games", "bethesda", "capcom", "bandai namco", "square enix",
-    "epic games", "steam", "pc gamer", "game informer", "official",
+    "rockstar games", "ign", "playstation", "xbox", "nintendo", "gamespot",
+    "the game awards", "summer game fest", "gametrailers", "activision",
+    "ubisoft", "ea", "electronic arts", "bethesda", "capcom", "bandai namco",
+    "square enix", "epic games", "steam", "pc gamer", "game informer",
+    "spyrothedragon", "spyro", "2k", "warner bros", "sega", "konami",
 )
 
 HARD_FAKE_TITLE_TERMS = (
     "fan made", "fan-made", "concept trailer", "concept", "ai trailer",
     "fake trailer", "parody", "spoof", "leaked fake", "rumor", "rumour",
+    "unreal engine 5 concept", "fan concept",
+)
+
+AUDIO_ONLY_OR_SONG_TERMS = (
+    "official audio", "lyric video", "lyrics", "audio only", "full song",
+    "type beat", "instrumental", "sped up", "slowed", "nightcore", "karaoke",
+    "song)", "(song", "remix", "visualizer", "prod.", "music video",
 )
 
 DEFAULT_AVOID_TITLE_TERMS = (
     "reaction", "reacts", "reacting", "review", "breakdown", "explained",
     "analysis", "discussion", "podcast", "tier list", "ranking", "unboxing",
 )
+
+GENERIC_BAD_CHANNEL_NAMES = {
+    "start", "here", "everyone", "channel", "official", "tiktok", "instagram",
+    "youtube", "reels", "shorts", "bio", "link", "music", "sound", "clip",
+    "clips", "video", "videos", "game", "gaming", "creator", "brand", "none",
+    "null", "unknown", "admin", "support", "officialchannelname",
+}
 
 PRIVATE_ONLY_SOURCE_PATTERNS = [
     r"\brecord\s+your\s+own\s+(?:gameplay|footage|screen|video)\b",
@@ -242,70 +258,111 @@ Return JSON ONLY:
     return ask_ollama_json(instruction, payload, timeout_sec=80, max_chars=4500, num_ctx=4096, num_predict=320)
 
 
-def _clean_campaign_core_subject(campaign_name):
+def _clean_campaign_core_subject(campaign_name, full_text=""):
+    """يستخرج اسم اللعبة أو الموضوع البصري النظيف فقط بدون أسماء المسارات أو المغنين أو الفواصل."""
     s = str(campaign_name or "")
+    s = s.split("|")[0].split(",")[0]
     s = re.sub(r"\[\s*gaming\s*\]", " ", s, flags=re.IGNORECASE)
     s = re.sub(r"[$€£]\s*\d[\d,\.]*\s*[kKmM]?\+?", " ", s)
     s = re.sub(
-        r"\b(?:clipping|clippers?|campaign|bounty|reveal\s+clipping|trailer\s+reaction|clip\s+campaign)\b",
+        r"\b(?:clipping|clippers?|campaign|bounty|reveal\s+clipping|trailer\s+reaction|"
+        r"clip\s+campaign|game\s+clips?|real[\s-]?life|flex|montages?|edits?|official\s+sound)\b",
         " ",
         s,
         flags=re.IGNORECASE,
     )
+    low_all = f"{campaign_name}\n{full_text}".lower()
+    if "gta 6" in low_all or "gta vi" in low_all or "grand theft auto vi" in low_all or "grand theft auto 6" in low_all:
+        return "GTA 6"
+
+    # إذا كان العنوان بصيغة "ARTIST - SUBJECT" في حملة صوت/أغنية، نأخذ الموضوع البصري بعد الشرطة
+    is_song_promo = any(k in low_all for k in ("official sound", "tiktok sound", "song", "wav", "artistinfluence"))
+    if is_song_promo and " - " in s:
+        parts = [p.strip() for p in s.split(" - ") if p.strip()]
+        if len(parts) >= 2 and len(parts[1]) >= 3:
+            s = parts[1]
+
     s = re.sub(r"[-:|/]+", " ", s)
     s = re.sub(r"\s{2,}", " ", s).strip()
     return s or str(campaign_name or "").strip()
 
 
+def _sanitize_search_query(q):
+    s = re.sub(r"[\|\[\]\"']", " ", str(q or "")).strip()
+    s = re.sub(r"\s{2,}", " ", s)
+    if len(s) < 5 or len(s) > 70 or "," in s:
+        return ""
+    low = s.lower()
+    if any(bad in low for bad in ("game clips", "real life", "flex", "exact game name", "song", "audio only")):
+        return ""
+    return s
+
+
+def _sanitize_channel_list(channels):
+    clean = []
+    for ch in channels or []:
+        c = str(ch).lstrip("@").strip()
+        c_low = c.lower()
+        if len(c) < 3 or c_low in GENERIC_BAD_CHANNEL_NAMES:
+            continue
+        if c_low not in [x.lower() for x in clean]:
+            clean.append(c)
+    return clean[:6]
+
+
 def plan_missing_source_video_search(campaign_name, full_text, required_mentions=None):
     """
-    يحلل كامل السياق المجمّع (الملف + كل المستندات) عندما لا يضع المعلن رابط فيديو مباشر،
-    ويقرر هل يمكن إيجاد الفيديو الرسمي على يوتيوب أم أن الحملة تتطلب خامات خاصة/تصوير شخصي.
+    يحلل كامل السياق المجمّع عندما لا يضع المعلن رابط فيديو مباشر،
+    ويحدد الموضوع البصري الدقيق وعبارات البحث النظيفة لجلب فيديو بصري حقيقي (وليس أغنية أو صوتاً فقط).
     """
-    mentions = [str(m).lstrip("@").strip() for m in (required_mentions or []) if str(m).strip()]
+    mentions = _sanitize_channel_list(required_mentions)
     low = f"{campaign_name}\n{full_text}".lower()
-    core_subject = _clean_campaign_core_subject(campaign_name)
+    core_subject = _clean_campaign_core_subject(campaign_name, full_text)
+    is_song_promo = any(k in low for k in ("official sound", "tiktok sound", "song", "wav", "artistinfluence"))
 
     for pat in PRIVATE_ONLY_SOURCE_PATTERNS:
         m = re.search(pat, low, flags=re.IGNORECASE)
-        if m and not any(k in low for k in ("official trailer", "reveal trailer", "reveal footage", "official footage")):
+        if m and not any(k in low for k in ("official trailer", "reveal trailer", "reveal footage", "official footage", "rockstar trailer")):
             return {
                 "can_search_youtube": False,
                 "source_type": "private_or_original_required",
+                "visual_subject": core_subject,
                 "search_queries": [],
                 "preferred_channels": mentions,
-                "avoid_keywords": list(HARD_FAKE_TITLE_TERMS) + list(DEFAULT_AVOID_TITLE_TERMS),
+                "avoid_keywords": list(HARD_FAKE_TITLE_TERMS) + list(AUDIO_ONLY_OR_SONG_TERMS) + list(DEFAULT_AVOID_TITLE_TERMS),
                 "reason": f"Campaign rules require private/original footage ('{m.group(0)}').",
             }
 
     instruction = """
-The campaign owner did NOT provide a direct video download link. Read ALL the campaign rules/docs carefully and decide how to obtain the exact required footage:
+The campaign owner did NOT provide a direct video download link. Read ALL campaign rules carefully and decide what VISUAL VIDEO FOOTAGE to search on YouTube.
 
-1. If the footage is publicly available on YouTube (e.g., an official game reveal trailer, official gameplay trailer, official creator channel, esports tournament VOD, or public stream), set:
-   "can_search_youtube": true,
-   "source_type": "public_youtube_searchable"
-   and write 2 precise YouTube search queries to find the EXACT official video (not fan-made, not old games, not reactions).
-2. If the campaign strictly requires private assets only inside a private Discord, or requires filming/recording your own original gameplay/face, set:
-   "can_search_youtube": false,
-   "source_type": "private_or_original_required".
+CRITICAL RULES:
+- We need HIGH-RESOLUTION VISUAL VIDEO FOOTAGE (official game trailer, gameplay, reveal trailer, or creator video) to cut into vertical Shorts/Reels.
+- NEVER search for a song, lyric video, official audio, or a music artist's song upload!
+- If this is a music/sound promo campaign (e.g., an artist promoting a song using "official GTA 6 Rockstar trailers/gameplay"), set "visual_subject" to the GAME/VISUAL TOPIC ("GTA 6") and write short 3-6 word search queries for the OFFICIAL GAME TRAILER/GAMEPLAY (e.g., "GTA 6 official trailer Rockstar Games"), NOT the music artist's name.
+- Set "can_search_youtube": false ONLY if the rules forbid all public trailers/footage and strictly require private Discord files or filming your own face/street ONLY (with no public trailer lane).
+- Keep every search query short (3 to 6 words), clean, with NO commas or campaign lane descriptions.
 
 Return JSON ONLY:
 {
   "can_search_youtube": true,
   "source_type": "public_youtube_searchable",
-  "search_queries": ["Exact Game Name official reveal trailer", "Exact Game Name official gameplay"],
-  "preferred_channels": ["OfficialChannelName"],
-  "avoid_keywords": ["reaction", "review", "fan made", "concept"],
-  "reason": "Rules ask to clip the official public reveal trailer."
+  "visual_subject": "GTA 6",
+  "search_queries": ["GTA 6 official trailer Rockstar Games", "Grand Theft Auto VI official trailer"],
+  "preferred_channels": ["Rockstar Games", "IGN", "PlayStation"],
+  "avoid_keywords": ["song", "lyrics", "reaction", "review", "fan made", "concept"],
+  "reason": "Rules allow official Rockstar GTA 6 trailers and gameplay."
 }
 """.strip()
 
     payload = (
         f"Campaign Name: {campaign_name}\n"
-        f"Known Mentions/Handles: {json.dumps(mentions)}\n"
+        f"Detected Core Visual Subject: {core_subject}\n"
+        f"Is Music/Sound Promo: {is_song_promo}\n"
+        f"Known Mentions: {json.dumps(mentions)}\n"
         f"Full Combined Rules & Docs:\n{full_text[:4000]}"
     )
-    res = ask_ollama_json(instruction, payload, timeout_sec=75, max_chars=4500, num_ctx=4096, num_predict=280)
+    res = ask_ollama_json(instruction, payload, timeout_sec=75, max_chars=4500, num_ctx=4096, num_predict=300)
 
     can_search = bool(res.get("can_search_youtube", True)) if res else True
     src_type = str(res.get("source_type") or ("public_youtube_searchable" if can_search else "private_or_original_required")).strip()
@@ -313,54 +370,81 @@ Return JSON ONLY:
         src_type = "public_youtube_searchable" if can_search else "private_or_original_required"
     can_search = src_type == "public_youtube_searchable"
 
-    ai_queries = [str(q).strip() for q in (res.get("search_queries") or []) if isinstance(q, str) and len(q.strip()) >= 5]
-    fallback_queries = []
-    if any(k in low for k in ("reveal", "trailer", "teaser", "announcement")):
-        fallback_queries.append(f"{core_subject} official reveal trailer")
-        fallback_queries.append(f"{core_subject} official trailer")
+    ai_subject = str(res.get("visual_subject") or "").strip()
+    if not ai_subject or len(ai_subject) > 45 or "," in ai_subject or "exact game" in ai_subject.lower():
+        visual_subject = core_subject
     else:
-        fallback_queries.append(f"{core_subject} official gameplay")
-        fallback_queries.append(f"{core_subject} official trailer")
+        visual_subject = ai_subject
+
+    ai_queries = []
+    for raw_q in (res.get("search_queries") or []):
+        cq = _sanitize_search_query(raw_q)
+        if cq:
+            ai_queries.append(cq)
+
+    fallback_queries = []
+    if visual_subject.lower() in ("gta 6", "gta vi", "grand theft auto 6", "grand theft auto vi"):
+        fallback_queries.extend([
+            "Grand Theft Auto VI Trailer 1 Rockstar Games",
+            "GTA 6 official trailer Rockstar Games",
+            "GTA 6 official gameplay trailer",
+        ])
+    elif any(k in low for k in ("reveal", "trailer", "teaser", "announcement")):
+        fallback_queries.append(f"{visual_subject} official reveal trailer")
+        fallback_queries.append(f"{visual_subject} official trailer")
+        fallback_queries.append(f"{visual_subject} official gameplay")
+    else:
+        fallback_queries.append(f"{visual_subject} official gameplay")
+        fallback_queries.append(f"{visual_subject} official trailer")
 
     queries = []
     for q in ai_queries + fallback_queries:
         if q.lower() not in [x.lower() for x in queries]:
             queries.append(q)
 
-    pref_channels = []
-    for ch in list(res.get("preferred_channels") or []) + mentions:
-        c_clean = str(ch).lstrip("@").strip()
-        if c_clean and c_clean.lower() not in [x.lower() for x in pref_channels]:
-            pref_channels.append(c_clean)
+    extra_channels = []
+    if "rockstar" in low or visual_subject.lower().startswith("gta"):
+        extra_channels.append("Rockstar Games")
+    pref_channels = _sanitize_channel_list(list(res.get("preferred_channels") or []) + extra_channels + ([] if is_song_promo else mentions))
 
-    avoid_kw = list(HARD_FAKE_TITLE_TERMS)
+    avoid_kw = list(HARD_FAKE_TITLE_TERMS) + list(AUDIO_ONLY_OR_SONG_TERMS)
     wants_reaction = "reaction" in (campaign_name or "").lower()
     if not wants_reaction:
         avoid_kw.extend(DEFAULT_AVOID_TITLE_TERMS)
     for ak in (res.get("avoid_keywords") or []):
         ak_s = str(ak).strip().lower()
-        if ak_s and ak_s not in avoid_kw:
+        if ak_s and len(ak_s) >= 3 and ak_s not in avoid_kw:
             avoid_kw.append(ak_s)
 
     return {
         "can_search_youtube": can_search,
         "source_type": src_type,
+        "visual_subject": visual_subject,
         "search_queries": queries[:3] if can_search else [],
-        "preferred_channels": pref_channels[:6],
+        "preferred_channels": pref_channels,
         "avoid_keywords": avoid_kw,
-        "reason": str(res.get("reason") or "Public official gaming footage searchable on YouTube.").strip()[:240],
+        "reason": str(res.get("reason") or "Public official visual footage searchable on YouTube.").strip()[:240],
     }
 
 
-def select_best_youtube_candidate(campaign_name, candidates, search_plan):
+def rank_youtube_candidates(campaign_name, candidates, search_plan, max_items=5):
     """
-    يدقق في نتائج بحث يوتيوب ويختار الفيديو الرسمي الأعلى ثقة مع استبعاد الفيديوهات المزيفة والردود.
+    يدقق في جميع نتائج يوتيوب ويستبعد الأغاني/الصوت فقط والفيديوهات المزيفة،
+    ثم يرجع قائمة مرتّبة بأفضل الفيديوهات الرسمية لتجربتها بالتتابع في harvester.py.
     """
     if not candidates:
-        return None
+        return []
 
-    core_subject = _clean_campaign_core_subject(campaign_name).lower()
-    subject_tokens = [t for t in re.findall(r"[a-z0-9]{3,}", core_subject) if t not in ("the", "and", "for", "new", "game", "gaming")]
+    visual_subject = str((search_plan or {}).get("visual_subject") or _clean_campaign_core_subject(campaign_name)).lower()
+    subject_tokens = [
+        t for t in re.findall(r"[a-z0-9]{2,}", visual_subject)
+        if t not in ("the", "and", "for", "new", "game", "gaming", "official", "trailer")
+    ]
+    if "gta" in subject_tokens and "vi" not in subject_tokens and "6" in subject_tokens:
+        alt_subject_groups = [subject_tokens, ["grand", "theft", "auto", "vi"], ["grand", "theft", "auto", "6"], ["gta", "vi"]]
+    else:
+        alt_subject_groups = [subject_tokens] if subject_tokens else []
+
     pref_channels = [c.lower() for c in (search_plan.get("preferred_channels") or []) if c]
     avoid_kw = [k.lower() for k in (search_plan.get("avoid_keywords") or []) if k]
 
@@ -375,47 +459,57 @@ def select_best_youtube_candidate(campaign_name, candidates, search_plan):
 
         if not title or (dur > 0 and dur < 20.0) or dur > 7200.0:
             continue
+        if "- topic" in ch_low or ch_low.endswith(" topic"):
+            continue
         if any(bad in title_low for bad in HARD_FAKE_TITLE_TERMS):
+            continue
+        if any(bad in title_low for bad in AUDIO_ONLY_OR_SONG_TERMS):
             continue
         if any(bad in title_low for bad in avoid_kw):
             continue
 
         score = 0.0
-        matched_tokens = sum(1 for tk in subject_tokens if tk in title_low or tk in ch_low)
-        if subject_tokens:
-            token_ratio = matched_tokens / len(subject_tokens)
-            if token_ratio < 0.4:
+        if alt_subject_groups:
+            best_ratio = 0.0
+            for grp in alt_subject_groups:
+                if not grp:
+                    continue
+                matched = sum(1 for tk in grp if tk in title_low or tk in ch_low)
+                best_ratio = max(best_ratio, matched / len(grp))
+            if best_ratio < 0.5:
                 continue
-            score += token_ratio * 35.0
+            score += best_ratio * 35.0
 
         if any(pc in ch_low or ch_low in pc for pc in pref_channels if len(pc) >= 3):
             score += 45.0
         elif any(tc in ch_low for tc in TRUSTED_OFFICIAL_GAMING_CHANNELS):
-            score += 28.0
+            score += 32.0
 
         if "official" in title_low:
             score += 18.0
         if any(w in title_low for w in ("reveal", "trailer", "gameplay", "teaser")):
-            score += 14.0
+            score += 18.0
         if 35.0 <= dur <= 900.0:
             score += 8.0
-        if views >= 50000:
-            score += 10.0
-        elif views >= 5000:
-            score += 5.0
+        if views >= 1000000:
+            score += 18.0
+        elif views >= 100000:
+            score += 12.0
+        elif views >= 10000:
+            score += 6.0
 
-        scored.append((round(score, 2), cand))
-
-    if not scored:
-        return None
+        if score >= 35.0:
+            item = dict(cand)
+            item["confidence_score"] = round(score, 2)
+            scored.append((item["confidence_score"], item))
 
     scored.sort(key=lambda x: x[0], reverse=True)
-    best_score, best_cand = scored[0]
-    if best_score < 32.0:
-        return None
-    best_cand = dict(best_cand)
-    best_cand["confidence_score"] = best_score
-    return best_cand
+    return [it for _, it in scored[:max_items]]
+
+
+def select_best_youtube_candidate(campaign_name, candidates, search_plan):
+    ranked = rank_youtube_candidates(campaign_name, candidates, search_plan, max_items=1)
+    return ranked[0] if ranked else None
 
 
 def generate_packaging_stage3(manifest, transcript_text, active_mode):

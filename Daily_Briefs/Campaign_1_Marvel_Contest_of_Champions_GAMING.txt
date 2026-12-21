@@ -6,7 +6,7 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $2,328 left / $6,000 (39% remaining)
+REMAINING_BUDGET: $1,993 left / $6,000 (33% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a6a8334d-0430-4f01-bf53-cc6abef7068d
@@ -25,10 +25,10 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- BloxClips pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $2,327.49 of $6,000.00 budget left. Status: Accepting clips.
+- BloxClips pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $1,992.39 of $6,000.00 budget left. Status: Accepting clips.
 - Creator requirements
 - Join to unlock 10 requirements and 1 file
+- Clip Volleyball Legends!
 - Call of Duty - MW4 DMZ Action Extraction Clipping
-- $6,000 Turok Originals Clipping Campaign
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

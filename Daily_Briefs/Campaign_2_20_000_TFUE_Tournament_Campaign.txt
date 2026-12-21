@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: GTA Clips
-CREATOR_BRAND: GTA Clips
+CAMPAIGN_NAME: $20,000 TFUE Tournament Campaign
+CREATOR_BRAND: TFUE Tournament
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $4,261 left / $5,000 (85% remaining)
-ALLOWED_PLATFORMS: tiktok
-AI_SCOUT_NOTE: Gaming creator campaign with strong payout and ethical content.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/6e9ca548-f36c-42c2-abc0-61f89b4b53ba
+PAYOUT_RATE: $1.00 / 1K Views
+REMAINING_BUDGET: $14,201 left / $20,000 (71% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/cf35a4d1-bc1b-4806-9ea3-4562328254a4
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,11 +25,6 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- ArthurTV pays creators $1.50 per 1,000 views. Platforms: TikTok. $4,260.57 of $5,000.00 budget left. Status: Accepting clips.
-- Create clips from my GTA gameplay available on https://www.youtube.com/playlist?list=PLV__4Y8TzIQ8
-- Creator requirements
-- Join to unlock 1 requirement and 1 file
-DETECTED_ASSET_LINKS:
-- https://www.youtube.com/playlist?list=PLV__4Y8TzIQ8
+- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $14,197.16 of $20,000.00 budget left. Status: Accepting clips.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

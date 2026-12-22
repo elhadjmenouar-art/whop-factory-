@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Marvel Contest of Champions [GAMING]
-CREATOR_BRAND: Marvel Contest of Champions [GAMING
+CAMPAIGN_NAME: $20,000 TFUE Tournament Campaign
+CREATOR_BRAND: TFUE Tournament
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $1,993 left / $6,000 (33% remaining)
+PAYOUT_RATE: $1.00 / 1K Views
+REMAINING_BUDGET: $7,394 left / $20,000 (37% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a6a8334d-0430-4f01-bf53-cc6abef7068d
+AI_SCOUT_NOTE: Casino promotion campaign.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/cf35a4d1-bc1b-4806-9ea3-4562328254a4
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,10 +25,6 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- BloxClips pays creators $2.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $1,992.39 of $6,000.00 budget left. Status: Accepting clips.
-- Creator requirements
-- Join to unlock 10 requirements and 1 file
-- Clip Volleyball Legends!
-- Call of Duty - MW4 DMZ Action Extraction Clipping
+- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $7,385.99 of $20,000.00 budget left. Status: Accepting clips.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

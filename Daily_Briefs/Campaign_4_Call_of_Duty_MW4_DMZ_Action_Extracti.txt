@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Plotsy - The Life & Adventures of Santa Claus
-CREATOR_BRAND: Plotsy
+CAMPAIGN_NAME: Call of Duty - MW4 DMZ Action Extraction Clipping
+CREATOR_BRAND: Call of Duty
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $5.00 / 1K Views
-REMAINING_BUDGET: $6,601 left / $10,500 (63% remaining)
-ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Clipping campaign for a gaming-related video with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/b5cedc66-d4ad-489e-8bc7-75d768314044
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $8,666 left / $17,000 (51% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram
+AI_SCOUT_NOTE: Clipping campaign for Call of Duty - Modern Warfare 4 DMZ with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a3402d4f-c615-4805-b5b4-b00fa3572d99
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -19,17 +19,15 @@ MAX_SAFE_ZOOM: 1.15x
 SPLIT_SCREEN_POLICY: FORBIDDEN
 AUDIO_POLICY: PRIMARY_ONLY_MUTE_BG
 SUBTITLE_POLICY: CLEAN_AUTO_CAPTIONS_AVOID_EXISTING_SUBS
-TARGET_DURATION_RANGE: 15-45s
+TARGET_DURATION_RANGE: 18-52s
 CAMERA_FRAMING_NOTE: Preserve streamer facecam and gameplay HUD; never stack a second gameplay clip underneath.
 SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES | VERIFY_NO_EDGE_OR_FACE_CUTOFF
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
-- Content requirements
-- SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
-- SEGA - Catalog Steam Winter Sale Clipping
+- Clipping Culture pays creators Up to $2.00 per 1,000 views; varies by audience country. Platforms: TikTok, Instagram. $8,665.49 of $17,000.00 budget left. Status: Accepting clips.
 - Call of Duty - MW4 DMZ Action Extraction Clipping
-- SEGA - Persona 4 Revival TGA Orchestra Clipping
+- Clip official Modern Warfare 4 DMZ footage into short videos. Post on TikTok or Instagram only.
+- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

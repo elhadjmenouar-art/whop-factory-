@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: $20,000 TFUE Tournament Campaign
-CREATOR_BRAND: TFUE Tournament
+CAMPAIGN_NAME: $10,000 TimTheTatMan Gaming Campaign
+CREATOR_BRAND: TimTheTatMan Gaming
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $1.00 / 1K Views
-REMAINING_BUDGET: $7,394 left / $20,000 (37% remaining)
+REMAINING_BUDGET: $7,888 left / $10,000 (79% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Casino promotion campaign.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/cf35a4d1-bc1b-4806-9ea3-4562328254a4
+AI_SCOUT_NOTE: A gaming campaign with a strong payout, but it promotes a real online casino, which is not allowed.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/4e8f7d3a-4582-4323-a4e9-56b8a5403ab5
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,6 +25,6 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $7,385.99 of $20,000.00 budget left. Status: Accepting clips.
+- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $7,887.31 of $10,000.00 budget left. Status: Accepting clips.
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

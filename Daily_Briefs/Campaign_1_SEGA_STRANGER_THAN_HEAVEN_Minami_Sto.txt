@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: $10,000 TimTheTatMan Gaming Campaign
-CREATOR_BRAND: TimTheTatMan Gaming
+CAMPAIGN_NAME: SEGA - STRANGER THAN HEAVEN Minami Story Trailer
+CREATOR_BRAND: SEGA
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.00 / 1K Views
-REMAINING_BUDGET: $7,888 left / $10,000 (79% remaining)
+PAYOUT_RATE: $2.40 / 1K Views
+REMAINING_BUDGET: $15,264 left / $24,000 (64% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: A gaming campaign with a strong payout, but it promotes a real online casino, which is not allowed.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/4e8f7d3a-4582-4323-a4e9-56b8a5403ab5
+AI_SCOUT_NOTE: The campaign is not ethically safe due to promoting a real online casino.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/aa0b3e29-0080-42c8-9e0d-a1cce1d3a738
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,6 +25,11 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $7,887.31 of $10,000.00 budget left. Status: Accepting clips.
+- Clip the best moments from the new Minami Story Trailer. Post to TikTok, Instagram, and YouTube Shorts.
+- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
+- Content requirements
+- SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
+- Dr. Guillaume Dulude - Psychology Clipping
+- Rascals Diapers - Real Parenting Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

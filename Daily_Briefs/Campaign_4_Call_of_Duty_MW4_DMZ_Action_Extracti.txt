@@ -6,9 +6,9 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $8,666 left / $17,000 (51% remaining)
+REMAINING_BUDGET: $7,384 left / $17,000 (43% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram
-AI_SCOUT_NOTE: Clipping campaign for Call of Duty - Modern Warfare 4 DMZ with strong payout.
+AI_SCOUT_NOTE: Clipping campaign for Call of Duty Modern Warfare 4 DMZ footage with strong payout and ethical considerations.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a3402d4f-c615-4805-b5b4-b00fa3572d99
 
 === SMART_PRODUCTION_BLUEPRINT ===
@@ -25,7 +25,7 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Clipping Culture pays creators Up to $2.00 per 1,000 views; varies by audience country. Platforms: TikTok, Instagram. $8,665.49 of $17,000.00 budget left. Status: Accepting clips.
+- Clipping Culture pays creators Up to $2.00 per 1,000 views; varies by audience country. Platforms: TikTok, Instagram. $7,383.84 of $17,000.00 budget left. Status: Accepting clips.
 - Call of Duty - MW4 DMZ Action Extraction Clipping
 - Clip official Modern Warfare 4 DMZ footage into short videos. Post on TikTok or Instagram only.
 - Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.

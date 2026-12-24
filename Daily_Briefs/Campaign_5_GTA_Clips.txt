@@ -8,7 +8,7 @@ ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $1.50 / 1K Views
 REMAINING_BUDGET: $4,261 left / $5,000 (85% remaining)
 ALLOWED_PLATFORMS: tiktok
-AI_SCOUT_NOTE: Gaming creator campaign with strong payout and ethical considerations.
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/6e9ca548-f36c-42c2-abc0-61f89b4b53ba
 
 === SMART_PRODUCTION_BLUEPRINT ===
@@ -25,7 +25,7 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- ArthurTV pays creators $1.50 per 1,000 views. Platforms: TikTok. $4,260.18 of $5,000.00 budget left. Status: Accepting clips.
+- ArthurTV pays creators $1.50 per 1,000 views. Platforms: TikTok. $4,260.17 of $5,000.00 budget left. Status: Accepting clips.
 - Create clips from my GTA gameplay available on https://www.youtube.com/playlist?list=PLV__4Y8TzIQ8
 - Creator requirements
 - Join to unlock 1 requirement and 1 file

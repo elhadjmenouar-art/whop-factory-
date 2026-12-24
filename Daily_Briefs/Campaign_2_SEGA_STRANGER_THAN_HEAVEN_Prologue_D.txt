@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: $30,000 CORE Pool Campaign
-CREATOR_BRAND: CORE Pool
+CAMPAIGN_NAME: SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
+CREATOR_BRAND: SEGA
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: Active (Verified Open)
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $20,287 left / $22,000 (92% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Gambling-related campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/f61f31ed-09bf-4394-8309-4533cbebcabe
+AI_SCOUT_NOTE: Clipping campaign for SEGA's STRANGER THAN HEAVEN demo, with strong payout and ethical considerations.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a41d2260-f9c7-4af3-9c69-a6cc9b13ce91
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -23,12 +23,13 @@ TARGET_DURATION_RANGE: 18-52s
 CAMERA_FRAMING_NOTE: Preserve streamer facecam and gameplay HUD; never stack a second gameplay clip underneath.
 SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | PREVENT_DOUBLE_SUBTITLES | VERIFY_NO_EDGE_OR_FACE_CUTOFF
 REQUIRED_HASHTAGS: NONE
-REQUIRED_MENTIONS: @core @createownruneverything
+REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Reach pays creators $30,000.00 prize pool, split by views and paid when the pool ends. Platforms: TikTok, Instagram, X, YouTube. Status: Accepting clips.
-DETECTED_ASSET_LINKS:
-- https://www.instagram.com/createownruneverything
-- https://www.tiktok.com/@core
-- https://www.youtube.com/@createownruneverything
+- SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
+- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
+- Content requirements
+- Dr. Guillaume Dulude - Psychology Clipping
+- Rascals Diapers - Real Parenting Clipping
+- Millie Moon - Luxury Diaper Cake Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

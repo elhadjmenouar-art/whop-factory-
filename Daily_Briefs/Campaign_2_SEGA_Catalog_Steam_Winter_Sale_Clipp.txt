@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
+CAMPAIGN_NAME: SEGA - Catalog Steam Winter Sale Clipping
 CREATOR_BRAND: SEGA
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $20,287 left / $22,000 (92% remaining)
+PAYOUT_RATE: $5.00 / 1K Views
+REMAINING_BUDGET: $1,998 left / $4,800 (42% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Clipping campaign for SEGA's STRANGER THAN HEAVEN demo, with strong payout and ethical considerations.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/a41d2260-f9c7-4af3-9c69-a6cc9b13ce91
+AI_SCOUT_NOTE: Clipping campaign for SEGA games with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/0d274804-efd2-4def-a177-ea631cc2ab61
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,11 +25,11 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
+- SEGA - Catalog Steam Winter Sale Clipping
 - Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
 - Content requirements
+- SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
+- SEGA - Persona 4 Revival TGA Orchestra Clipping
 - Dr. Guillaume Dulude - Psychology Clipping
-- Rascals Diapers - Real Parenting Clipping
-- Millie Moon - Luxury Diaper Cake Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

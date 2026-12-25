@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: SEGA - STRANGER THAN HEAVEN Minami Story Trailer
-CREATOR_BRAND: SEGA
+CAMPAIGN_NAME: COINBASE x LEAGUE OF LEGENDS - Mundo Dodgeball
+CREATOR_BRAND: COINBASE
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $2.40 / 1K Views
-REMAINING_BUDGET: $15,264 left / $24,000 (64% remaining)
+PAYOUT_RATE: $1.50 / 1K Views
+REMAINING_BUDGET: $10,000 left / $10,000 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: The campaign is not ethically safe due to promoting a real online casino.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/aa0b3e29-0080-42c8-9e0d-a1cce1d3a738
+AI_SCOUT_NOTE: Creator campaign with strong gaming content.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/736e22e1-bc63-4ff7-b6d2-679db5414744
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,11 +25,11 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Clip the best moments from the new Minami Story Trailer. Post to TikTok, Instagram, and YouTube Shorts.
-- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
+- ClipHaus pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $10,000.00 of $10,000.00 budget left. Status: Accepting clips.
 - Content requirements
-- SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
-- Dr. Guillaume Dulude - Psychology Clipping
-- Rascals Diapers - Real Parenting Clipping
+- JORDAN WELCH CLIPPING
+- TUCKER CARLSON CLIPPING
+- GIRLS PODCAST CLIPPING
+- Clipping Hall of Fame
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

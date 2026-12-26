@@ -5,10 +5,10 @@ NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $2.00 / 1K Views
+PAYOUT_RATE: $1.50 / 1K Views
 REMAINING_BUDGET: $2,437 left / $2,437 (100% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+AI_SCOUT_NOTE: Clipping Hall of Fame campaign promoting a real online casino, which is not allowed in this campaign.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/f7ccafae-9229-4271-a843-e1356139c066
 
 === SMART_PRODUCTION_BLUEPRINT ===
@@ -28,8 +28,5 @@ EXTRACTED_CAMPAIGN_RULES:
 - Clipping Hall of Fame pays creators $1.50 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $2,437.10 of $2,437.10 budget left. Status: Accepting clips.
 - Clipping Hall of Fame
 - Clip any Caylus GTA 6 video and get paid!
-- Skin.Club CS2 Clipping
-- $6,000 Turok Originals Clipping Campaign
-- Office Chaos Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

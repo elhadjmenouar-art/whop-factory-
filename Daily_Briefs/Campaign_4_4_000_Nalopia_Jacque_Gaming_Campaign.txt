@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: SEGA - Catalog Steam Winter Sale Clipping
-CREATOR_BRAND: SEGA
+CAMPAIGN_NAME: $4,000 Nalopia & Jacque Gaming Campaign
+CREATOR_BRAND: Nalopia & Jacque Gaming
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $5.00 / 1K Views
-REMAINING_BUDGET: $1,998 left / $4,800 (42% remaining)
+PAYOUT_RATE: $1.00 / 1K Views
+REMAINING_BUDGET: $3,549 left / $4,000 (89% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Clipping campaign for SEGA games with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/0d274804-efd2-4def-a177-ea631cc2ab61
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/97924902-e644-4a71-9215-2b6ac8505e3d
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,11 +25,8 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- SEGA - Catalog Steam Winter Sale Clipping
-- Instagram pays on where your account's followers are, not on who watches each clip. Under 100 followers, every view earns the lowest rate.
-- Content requirements
-- SEGA - STRANGER THAN HEAVEN Prologue Demo Clipping
-- SEGA - Persona 4 Revival TGA Orchestra Clipping
-- Dr. Guillaume Dulude - Psychology Clipping
+- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $3,548.36 of $4,000.00 budget left. Status: Accepting clips.
+- $15,000 ThreadGuy Clipping Campaign
+- $10,000 Girlies Cup Clipping Campaign
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

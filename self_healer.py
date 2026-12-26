@@ -18,6 +18,8 @@ PACKAGE_IMPORT_MAP = {
     "requests": "requests[socks]",
     "pypdf": "pypdf",
     "imagehash": "imagehash",
+    "librosa": "librosa",
+    "soundfile": "soundfile",
 }
 
 

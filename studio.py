@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 import gc
 import glob
-import html
 import json
 import os
 import re
@@ -14,7 +13,7 @@ import wave
 import cv2
 from faster_whisper import WhisperModel
 import numpy as np
-from playwright.sync_api import sync_playwright
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import ai_brain
 import qa_utils
@@ -1579,22 +1578,152 @@ def prepend_visual_hook_teaser(clip_path, words_timed, max_allowed_dur, prod_kws
     return out_hooked, shifted_words
 
 
-def find_excitement_window(video_path, target_len=45.0):
-    total_dur = get_duration(video_path)
-    if total_dur <= target_len + 2.0:
-        return 0.0, 5.0
+def _normalize_sec_scores(sec_dict, total_secs):
+    arr = np.array([float(sec_dict.get(i, 0.0)) for i in range(max(1, total_secs))], dtype=np.float32)
+    if arr.size == 0 or float(np.max(arr)) <= 1e-6:
+        return {i: 0.0 for i in range(max(1, total_secs))}
+    denom = float(np.percentile(arr, 95))
+    if denom <= 1e-6:
+        denom = float(np.max(arr))
+    return {i: float(np.clip(arr[i] / denom, 0.0, 1.0)) for i in range(arr.size)}
 
-    sec_energy = {}
-    tmp_wav = os.path.join(WORK_DIR, f"energy_{os.path.basename(video_path)}.wav")
+
+def _extract_audio_action_signals(samples, sr=16000, n_secs=1):
+    """Extract per-second onset strength, spectral flux, bass-drop energy, and VAD-like burst ratio."""
+    sec_energy, sec_burst, sec_onset, sec_flux, sec_bass = {}, {}, {}, {}, {}
+    hop = 512
+    frame_len = max(1, int(sr * 0.05))
+    rms_frames = []
+    for i in range(0, max(1, len(samples) - frame_len + 1), frame_len):
+        seg = samples[i : i + frame_len]
+        rms_frames.append(float(np.sqrt(np.mean(seg * seg))))
+    rms_arr = np.array(rms_frames, dtype=np.float32) if rms_frames else np.zeros(1, dtype=np.float32)
+    vad_thresh = max(0.015, float(np.median(rms_arr) + 1.15 * np.std(rms_arr)))
+
+    for s_i in range(n_secs):
+        seg = samples[s_i * sr : (s_i + 1) * sr]
+        if seg.size == 0:
+            continue
+        sec_energy[s_i] = float(np.sqrt(np.mean(seg * seg)))
+        f0 = s_i * 20
+        f1 = min(len(rms_arr), f0 + 20)
+        if f1 > f0:
+            sec_burst[s_i] = float(np.mean(rms_arr[f0:f1] > vad_thresh))
+
+    try:
+        import librosa
+
+        y = np.asarray(samples, dtype=np.float32)
+        if y.size >= sr:
+            onset_env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=hop)
+            stft_mag = np.abs(librosa.stft(y, n_fft=1024, hop_length=hop))
+            freqs = librosa.fft_frequencies(sr=sr, n_fft=1024)
+            bass_mask = freqs <= 200.0
+            bass_env = np.mean(stft_mag[bass_mask, :], axis=0) if np.any(bass_mask) else np.zeros(stft_mag.shape[1])
+            spec_diff = np.diff(stft_mag, axis=1, prepend=stft_mag[:, :1])
+            flux_env = np.mean(np.maximum(0.0, spec_diff), axis=0)
+
+            fps_env = sr / float(hop)
+            for s_i in range(n_secs):
+                i0 = int(s_i * fps_env)
+                i1 = max(i0 + 1, int((s_i + 1) * fps_env))
+                if i0 < onset_env.size:
+                    sec_onset[s_i] = float(np.percentile(onset_env[i0 : min(i1, onset_env.size)], 90))
+                if i0 < flux_env.size:
+                    sec_flux[s_i] = float(np.percentile(flux_env[i0 : min(i1, flux_env.size)], 90))
+                if i0 < bass_env.size:
+                    sec_bass[s_i] = float(np.percentile(bass_env[i0 : min(i1, bass_env.size)], 90))
+    except Exception:
+        # Lightweight pure-NumPy fallback when librosa is unavailable
+        for s_i in range(n_secs):
+            sec_onset[s_i] = sec_energy.get(s_i, 0.0)
+            sec_flux[s_i] = sec_burst.get(s_i, 0.0)
+            sec_bass[s_i] = sec_energy.get(s_i, 0.0)
+
+    return sec_energy, sec_burst, sec_onset, sec_flux, sec_bass
+
+
+def _detect_scene_cuts_per_second(video_path, n_secs):
+    """Count rapid scene cuts per second via PySceneDetect (CPU-fast downscaled pass)."""
+    sec_cuts = {}
+    try:
+        from scenedetect import ContentDetector, SceneManager, open_video
+
+        video = open_video(video_path)
+        scene_mgr = SceneManager()
+        scene_mgr.auto_downscale = True
+        scene_mgr.add_detector(ContentDetector(threshold=27.0, min_scene_len=12))
+        scene_mgr.detect_scenes(video=video, frame_skip=2)
+        scenes = scene_mgr.get_scene_list()
+        for start_tc, _ in scenes[1:]:
+            sec_idx = int(start_tc.get_seconds())
+            if 0 <= sec_idx < n_secs:
+                sec_cuts[sec_idx] = sec_cuts.get(sec_idx, 0.0) + 1.0
+    except Exception:
+        pass
+    return sec_cuts
+
+
+def detect_audio_action_peaks(video_path, max_dur, min_spacing_sec=4.5, max_peaks=6):
+    """Return high-confidence gaming action peak timestamps (seconds) for subtle punch-in zooms."""
+    dur = float(max(0.0, max_dur))
+    if dur < 6.0:
+        return []
+
+    raw_peaks = []
+    tmp_wav = os.path.join(WORK_DIR, f"peaks_{os.getpid()}_{os.path.basename(video_path)}.wav")
     if has_audio_stream(video_path):
-        run_cmd(["ffmpeg", "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", tmp_wav], timeout=25)
-        if os.path.exists(tmp_wav) and os.path.getsize(tmp_wav) > 16000:
+        run_cmd(
+            ["ffmpeg", "-y", "-i", video_path, "-t", f"{dur:.2f}", "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", tmp_wav],
+            timeout=25,
+        )
+        if os.path.exists(tmp_wav) and os.path.getsize(tmp_wav) > 8000:
             try:
                 samples = load_wav_as_float32(tmp_wav)
-                n_secs = len(samples) // 16000
-                for s_i in range(n_secs):
-                    seg = samples[s_i * 16000 : (s_i + 1) * 16000]
-                    sec_energy[s_i] = float(np.sqrt(np.mean(seg * seg))) * 100.0
+                sr = 16000
+                try:
+                    import librosa
+
+                    hop = 512
+                    onset = librosa.onset.onset_strength(y=samples, sr=sr, hop_length=hop)
+                    if onset.size >= 8:
+                        stft_mag = np.abs(librosa.stft(samples, n_fft=1024, hop_length=hop))
+                        freqs = librosa.fft_frequencies(sr=sr, n_fft=1024)
+                        bass_mask = freqs <= 200.0
+                        bass = np.mean(stft_mag[bass_mask, :], axis=0) if np.any(bass_mask) else np.zeros_like(onset)
+                        min_len = min(onset.size, bass.size)
+                        onset_n = onset[:min_len] / (float(np.percentile(onset[:min_len], 95)) + 1e-6)
+                        bass_n = bass[:min_len] / (float(np.percentile(bass[:min_len], 95)) + 1e-6)
+                        combined = (0.62 * onset_n) + (0.38 * bass_n)
+                        fps_env = sr / float(hop)
+                        order = np.argsort(combined)[::-1]
+                        thresh = max(0.55, float(np.percentile(combined, 80)))
+                        for idx in order:
+                            t_sec = idx / fps_env
+                            if t_sec < 2.8 or t_sec > dur - 1.5:
+                                continue
+                            if float(combined[idx]) < thresh:
+                                break
+                            if all(abs(t_sec - p) >= min_spacing_sec for p in raw_peaks):
+                                raw_peaks.append(round(float(t_sec), 2))
+                                if len(raw_peaks) >= max_peaks:
+                                    break
+                except Exception:
+                    # Pure-NumPy RMS spike fallback
+                    win = int(sr * 0.25)
+                    scores = []
+                    for i in range(0, max(1, len(samples) - win + 1), win):
+                        t_sec = i / float(sr)
+                        if t_sec < 2.8 or t_sec > dur - 1.5:
+                            continue
+                        seg = samples[i : i + win]
+                        scores.append((float(np.sqrt(np.mean(seg * seg))), t_sec))
+                    scores.sort(reverse=True)
+                    for _, t_sec in scores:
+                        if all(abs(t_sec - p) >= min_spacing_sec for p in raw_peaks):
+                            raw_peaks.append(round(float(t_sec), 2))
+                            if len(raw_peaks) >= max_peaks:
+                                break
             except Exception:
                 pass
         if os.path.exists(tmp_wav):
@@ -1602,6 +1731,71 @@ def find_excitement_window(video_path, target_len=45.0):
                 os.remove(tmp_wav)
             except Exception:
                 pass
+
+    # Fallback gentle rhythmic punch-ins every ~5s when audio is flat/silent
+    if not raw_peaks and dur >= 8.0:
+        t_cur = 3.5
+        while t_cur <= dur - 1.8 and len(raw_peaks) < max_peaks:
+            raw_peaks.append(round(t_cur, 2))
+            t_cur += 5.2
+
+    return sorted(raw_peaks)
+
+
+def build_punch_in_zoompan_filter(peak_times, out_w, out_h, max_zoom=1.08, fps=30):
+    """Build a smooth trapezoidal FFmpeg zoompan expression peaking at audio/action timestamps."""
+    z_cap = float(min(1.08, max(1.0, max_zoom)))
+    if z_cap <= 1.015 or not peak_times:
+        return ""
+    amp = z_cap - 1.0
+    ramp_in = 0.18
+    hold = 0.55
+    ramp_out = 0.35
+    t_expr = f"(on/{float(fps):.1f})"
+    terms = []
+    for p in peak_times[:6]:
+        p0 = float(p)
+        p1 = p0 + ramp_in
+        p2 = p1 + hold
+        p3 = p2 + ramp_out
+        term = (
+            f"if(between({t_expr},{p0:.2f},{p1:.2f}),{amp:.4f}*({t_expr}-{p0:.2f})/{ramp_in:.2f},"
+            f"if(between({t_expr},{p1:.2f},{p2:.2f}),{amp:.4f},"
+            f"if(between({t_expr},{p2:.2f},{p3:.2f}),{amp:.4f}*({p3:.2f}-{t_expr})/{ramp_out:.2f},0)))"
+        )
+        terms.append(term)
+    z_expr = "min(" + f"{z_cap:.4f}," + "1+" + "+".join(terms) + ")"
+    return (
+        f"zoompan=z='{z_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+        f"d=1:s={int(out_w)}x{int(out_h)}:fps={int(fps)}"
+    )
+
+
+def find_excitement_window(video_path, target_len=45.0):
+    total_dur = get_duration(video_path)
+    if total_dur <= target_len + 2.0:
+        return 0.0, 5.0
+
+    n_secs = max(1, int(np.ceil(total_dur)))
+    sec_energy, sec_burst, sec_onset, sec_flux, sec_bass = {}, {}, {}, {}, {}
+    tmp_wav = os.path.join(WORK_DIR, f"energy_{os.path.basename(video_path)}.wav")
+    if has_audio_stream(video_path):
+        run_cmd(["ffmpeg", "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", tmp_wav], timeout=25)
+        if os.path.exists(tmp_wav) and os.path.getsize(tmp_wav) > 16000:
+            try:
+                samples = load_wav_as_float32(tmp_wav)
+                sec_energy, sec_burst, sec_onset, sec_flux, sec_bass = _extract_audio_action_signals(
+                    samples, sr=16000, n_secs=n_secs
+                )
+            except Exception:
+                pass
+        if os.path.exists(tmp_wav):
+            try:
+                os.remove(tmp_wav)
+            except Exception:
+                pass
+
+    sec_cuts = _detect_scene_cuts_per_second(video_path, n_secs)
 
     sec_motion = {}
     cap = cv2.VideoCapture(video_path)
@@ -1620,19 +1814,41 @@ def find_excitement_window(video_path, target_len=45.0):
         prev_g = g
     cap.release()
 
+    n_energy = _normalize_sec_scores(sec_energy, n_secs)
+    n_burst = _normalize_sec_scores(sec_burst, n_secs)
+    n_onset = _normalize_sec_scores(sec_onset, n_secs)
+    n_flux = _normalize_sec_scores(sec_flux, n_secs)
+    n_bass = _normalize_sec_scores(sec_bass, n_secs)
+    n_motion = _normalize_sec_scores(sec_motion, n_secs)
+    n_cuts = _normalize_sec_scores(sec_cuts, n_secs)
+
+    sec_combined = {
+        s_i: (
+            0.24 * n_onset[s_i]
+            + 0.16 * n_flux[s_i]
+            + 0.18 * n_bass[s_i]
+            + 0.12 * n_burst[s_i]
+            + 0.10 * n_energy[s_i]
+            + 0.12 * n_motion[s_i]
+            + 0.08 * n_cuts[s_i]
+        )
+        for s_i in range(n_secs)
+    }
+
     max_start = int(max(0.0, total_dur - target_len))
+    win_len = max(1, int(target_len))
     best_start = 0.0
     best_score = -1.0
     for st in range(0, max_start + 1):
-        hook_energy = max([sec_energy.get(st + k, 0.0) for k in range(0, 6)] or [0.0])
-        avg_energy = float(np.mean([sec_energy.get(st + k, 0.0) for k in range(0, int(target_len))] or [0.0]))
-        avg_motion = float(np.mean([sec_motion.get(st + k, 0.0) for k in range(0, int(target_len))] or [0.0]))
-        score = (hook_energy * 2.2) + (avg_energy * 1.5) + (avg_motion * 0.7)
+        hook_peak = max([sec_combined.get(st + k, 0.0) for k in range(0, min(6, win_len))] or [0.0])
+        avg_action = float(np.mean([sec_combined.get(st + k, 0.0) for k in range(0, win_len)] or [0.0]))
+        avg_cuts = float(np.mean([n_cuts.get(st + k, 0.0) for k in range(0, win_len)] or [0.0]))
+        score = (hook_peak * 2.4 + avg_action * 1.6 + avg_cuts * 0.5) * 100.0
         if score > best_score:
             best_score = score
             best_start = float(st)
 
-    return best_start, best_score
+    return best_start, round(best_score, 2)
 
 
 def _detect_faces_in_frame(frame, mp_detector=None, haar_clf=None):
@@ -1914,13 +2130,25 @@ def plan_smart_horizontal_shots(video_path, safe_dur, scaled_w, fallback_x, prot
     return merged
 
 
-def _render_contain_blur_bg(source_clip, safe_dur, out_v, subtle_grade=True):
+def _render_contain_blur_bg(source_clip, safe_dur, out_v, subtle_grade=True, punch_zoom_peaks=None, max_punch_zoom=1.08):
     grade = ",eq=contrast=1.02:saturation=1.03" if subtle_grade else ""
+    src_w, src_h = get_video_dimensions(source_clip)
+    aspect = float(src_w) / float(max(1, src_h))
+    fg_w = 1080
+    fg_h = max(2, min(1920, round(fg_w / max(0.25, aspect)) // 2 * 2))
+    zoom_filter = build_punch_in_zoompan_filter(punch_zoom_peaks or [], fg_w, fg_h, max_zoom=max_punch_zoom, fps=30)
+    fg_chain = (
+        f"[fg]scale={fg_w}:{fg_h}:flags=lanczos,{zoom_filter},setsar=1[fgo];"
+        if zoom_filter
+        else "[fg]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fgo];"
+    )
+    if zoom_filter:
+        print(f"🔎 [Dynamic Punch-In] Foreground {fg_w}x{fg_h} zoom capped at {min(1.08, max_punch_zoom):.2f}x on peaks={punch_zoom_peaks}")
     fc = (
         "[0:v]fps=30,split=2[bg][fg];"
         "[bg]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,"
         "crop=1080:1920,gblur=sigma=24,eq=brightness=-0.14:saturation=0.82,setsar=1[bgo];"
-        "[fg]scale=1080:1920:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fgo];"
+        f"{fg_chain}"
         f"[bgo][fgo]overlay=(W-w)/2:(H-h)/2{grade},format=yuv420p[vout]"
     )
     run_cmd(
@@ -1986,19 +2214,32 @@ def build_vertical_track_with_scanner(
     clip_framing = clip_prof.get("recommended_clip_framing", "")
     clip_zoom = _parse_max_zoom(clip_prof.get("recommended_max_zoom", bp_max_zoom), default=bp_max_zoom)
     effective_max_zoom = min(bp_max_zoom, clip_zoom)
+    punch_max_zoom = min(1.08, effective_max_zoom)
+    punch_peaks = (
+        detect_audio_action_peaks(source_clip, safe_dur, min_spacing_sec=4.5, max_peaks=6)
+        if punch_max_zoom > 1.015 and active_mode == "gaming_visual"
+        else []
+    )
 
     print(
         f"📐 [Adaptive Framing Engine] Source={src_w}x{src_h} (AR={aspect:.2f}) | "
         f"Blueprint={framing_mode} | ClipHint={clip_framing or 'auto'} | "
-        f"MaxZoom={effective_max_zoom:.2f}x | SplitPolicy={split_policy}"
+        f"MaxZoom={effective_max_zoom:.2f}x | PunchZoom={punch_max_zoom:.2f}x ({len(punch_peaks)} peaks) | SplitPolicy={split_policy}"
     )
 
     layout_mode = "full_screen"
     final_dur = safe_dur
 
     if aspect <= 0.72:
-        base_vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"
-        vf = f"{base_vf},eq=contrast=1.02:saturation=1.03,fps=30,format=yuv420p" if must_edit_cut else f"{base_vf},fps=30,format=yuv420p"
+        base_vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=30"
+        zp = build_punch_in_zoompan_filter(punch_peaks, 1080, 1920, max_zoom=punch_max_zoom, fps=30)
+        parts = [base_vf]
+        if zp:
+            parts.append(zp)
+        if must_edit_cut:
+            parts.append("eq=contrast=1.02:saturation=1.03")
+        parts.append("format=yuv420p")
+        vf = ",".join(parts)
         run_cmd(
             ["ffmpeg", "-y", "-i", source_clip, "-t", f"{safe_dur:.2f}", "-an", "-vf", vf, "-c:v", "libx264", "-preset", "superfast", "-crf", "18", "-pix_fmt", "yuv420p", out_v],
             check=True,
@@ -2022,7 +2263,9 @@ def build_vertical_track_with_scanner(
         or min(src_w, src_h) < 640
     ):
         print(f"🖼️ [Full-Frame Protect] Applying zero-crop contain layout ({framing_mode}, maxZoom={effective_max_zoom:.2f}x).")
-        out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+        out_v, final_dur, layout_mode = _render_contain_blur_bg(
+            source_clip, safe_dur, out_v, punch_zoom_peaks=punch_peaks, max_punch_zoom=punch_max_zoom
+        )
 
     elif aspect >= 1.15:
         face_info = detect_facecam_box(source_clip)
@@ -2063,12 +2306,18 @@ def build_vertical_track_with_scanner(
             cam_w, cam_h, x0, y0, top_slot_h = cam_box
             bot_slot_h = 1920 - top_slot_h
             print(f"✂️ [Gaming Split-Cam] Verified HD webcam crop={cam_w}x{cam_h}@{x0},{y0} -> 1080x{top_slot_h} | Gameplay -> 1080x{bot_slot_h}")
+            game_zp = build_punch_in_zoompan_filter(punch_peaks, 1080, bot_slot_h, max_zoom=punch_max_zoom, fps=30)
+            game_chain = (
+                f"[0:v]scale=1080:{bot_slot_h}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop=1080:{bot_slot_h}:(iw-1080)/2:(ih-{bot_slot_h})/2,fps=30,"
+                + (f"{game_zp}," if game_zp else "")
+                + "setsar=1[game];"
+            )
             fc = (
                 f"[0:v]crop={cam_w}:{cam_h}:{x0}:{y0},"
                 f"scale=1080:{top_slot_h}:flags=lanczos,"
-                f"unsharp=5:5:0.65:3:3:0.20,eq=contrast=1.03:saturation=1.04,setsar=1[cam];"
-                f"[0:v]scale=1080:{bot_slot_h}:force_original_aspect_ratio=increase:flags=lanczos,"
-                f"crop=1080:{bot_slot_h}:(iw-1080)/2:(ih-{bot_slot_h})/2,setsar=1[game];"
+                f"unsharp=5:5:0.65:3:3:0.20,eq=contrast=1.03:saturation=1.04,fps=30,setsar=1[cam];"
+                f"{game_chain}"
                 f"[cam][game]vstack=inputs=2,"
                 f"drawbox=x=0:y={top_slot_h - 2}:w=1080:h=4:color=0x000000@0.9:t=fill,"
                 f"fps=30,format=yuv420p[vout]"
@@ -2082,7 +2331,9 @@ def build_vertical_track_with_scanner(
 
         elif active_mode == "gaming_visual":
             print("🎮 [Gaming Safe-Frame] No high-res corner facecam -> preserving full gameplay HUD via clean blur-fit.")
-            out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+            out_v, final_dur, layout_mode = _render_contain_blur_bg(
+                source_clip, safe_dur, out_v, punch_zoom_peaks=punch_peaks, max_punch_zoom=punch_max_zoom
+            )
 
         else:
             face_x = face_info["cx"] if face_info else float(clip_prof.get("face_center_x", 0.5))
@@ -2098,7 +2349,9 @@ def build_vertical_track_with_scanner(
             if len(shot_plans) == 1:
                 mode0, cx0 = shot_plans[0][2], shot_plans[0][3]
                 if mode0 == "ui_fit":
-                    out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+                    out_v, final_dur, layout_mode = _render_contain_blur_bg(
+                        source_clip, safe_dur, out_v, punch_zoom_peaks=punch_peaks, max_punch_zoom=punch_max_zoom
+                    )
                     res = subprocess.CompletedProcess([], 0)
                 else:
                     vf = f"scale={scaled_w}:1920:flags=lanczos,crop=1080:1920:{cx0}:0,eq=contrast=1.03:saturation=1.04,fps=30,format=yuv420p"
@@ -2137,11 +2390,15 @@ def build_vertical_track_with_scanner(
 
             if res.returncode != 0 or get_duration(out_v) < 5.0:
                 print("⚠️ [Framing Fallback] Complex shot filter note -> switching to clean full-width contain layout.")
-                out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+                out_v, final_dur, layout_mode = _render_contain_blur_bg(
+                    source_clip, safe_dur, out_v, punch_zoom_peaks=punch_peaks, max_punch_zoom=punch_max_zoom
+                )
 
     else:
         if framing_mode == "FULL_FRAME_CONTAIN_NO_CROP":
-            out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+            out_v, final_dur, layout_mode = _render_contain_blur_bg(
+                source_clip, safe_dur, out_v, punch_zoom_peaks=punch_peaks, max_punch_zoom=punch_max_zoom
+            )
         else:
             face_info = detect_facecam_box(source_clip)
             face_x = face_info["cx"] if face_info else float(clip_prof.get("face_center_x", 0.5))
@@ -2165,7 +2422,9 @@ def build_vertical_track_with_scanner(
         print(f"🔧 [Pre-Render Auto-Corrector] Caught framing defect in '{layout_mode}': {reason} | {metrics}")
         if layout_mode != "contain_blur_bg":
             print("   🔁 Auto-correcting framing to zero-crop high-clarity 'contain_blur_bg' and re-auditing...")
-            out_v, final_dur, layout_mode = _render_contain_blur_bg(source_clip, safe_dur, out_v)
+            out_v, final_dur, layout_mode = _render_contain_blur_bg(
+                source_clip, safe_dur, out_v, punch_zoom_peaks=punch_peaks, max_punch_zoom=punch_max_zoom
+            )
             auto_corrected = True
             ok2, reason2, metrics2 = audit_framed_video_zones(
                 out_v, layout_mode=layout_mode, blueprint=blueprint, check_audio=False, min_dur=6.0, max_dur=59.5
@@ -2923,23 +3182,125 @@ def build_packaging(manifest, transcript_text, active_mode, blueprint=None):
     }
 
 
+def _load_bold_overlay_font(size_px):
+    font_candidates = (
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    )
+    for fp in font_candidates:
+        if os.path.exists(fp):
+            try:
+                return ImageFont.truetype(fp, size=int(size_px))
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _wrap_headline_for_width(draw, text, font, max_width_px, stroke_w=4):
+    words = [w for w in str(text or "").strip().split() if w]
+    if not words:
+        return []
+    lines = []
+    cur = words[0]
+    for w in words[1:]:
+        cand = f"{cur} {w}"
+        bbox = draw.textbbox((0, 0), cand, font=font, stroke_width=stroke_w)
+        if (bbox[2] - bbox[0]) <= max_width_px:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w
+    lines.append(cur)
+    return lines
+
+
 def render_hook_overlay(hook_headline, top_px=165):
+    """Render a crisp 1080x1920 transparent gaming hook overlay PNG via Pillow (no Chromium)."""
     overlay_png = os.path.join(WORK_DIR, "overlay.png")
-    html_code = f"""<!DOCTYPE html><html><head><style>
-    body {{ width: 1080px; height: 1920px; background: transparent; font-family: 'Liberation Sans', sans-serif; overflow: hidden; margin: 0; }}
-    .box {{ position: absolute; top: {int(top_px)}px; left: 72px; right: 72px; display: flex; justify-content: center; }}
-    .title {{ background: rgba(10, 12, 18, 0.42); color: #FFFFFF; padding: 10px 26px; border-radius: 16px; font-size: 38px; font-weight: 900; text-align: center; max-width: 900px; line-height: 1.18; letter-spacing: 0.5px; text-shadow: 0 3px 10px rgba(0, 0, 0, 0.92), 0 0 22px rgba(0, 0, 0, 0.65); }}
-    </style></head><body><div class="box"><div class="title">{html.escape(hook_headline)}</div></div></body></html>"""
-    hp = os.path.join(WORK_DIR, "ov.html")
-    with open(hp, "w", encoding="utf-8") as f:
-        f.write(html_code)
-    with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        page = browser.new_page(viewport={"width": 1080, "height": 1920})
-        page.goto(f"file://{os.path.abspath(hp)}")
-        page.wait_for_timeout(120)
-        page.screenshot(path=overlay_png, omit_background=True)
-        browser.close()
+    os.makedirs(WORK_DIR, exist_ok=True)
+    canvas = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+
+    clean_text = re.sub(r"\s+", " ", str(hook_headline or "").strip())
+    if not clean_text:
+        canvas.save(overlay_png, "PNG")
+        return overlay_png
+
+    max_text_w = 840
+    stroke_w = 4
+    chosen_font = _load_bold_overlay_font(46)
+    lines = _wrap_headline_for_width(draw, clean_text, chosen_font, max_text_w, stroke_w=stroke_w)
+    for fsize in (42, 38, 34):
+        if len(lines) <= 2:
+            break
+        chosen_font = _load_bold_overlay_font(fsize)
+        lines = _wrap_headline_for_width(draw, clean_text, chosen_font, max_text_w, stroke_w=stroke_w)
+    lines = lines[:3]
+
+    line_metrics = []
+    max_line_w = 0
+    total_text_h = 0
+    line_gap = 10
+    for ln in lines:
+        bbox = draw.textbbox((0, 0), ln, font=chosen_font, stroke_width=stroke_w)
+        lw = max(1, bbox[2] - bbox[0])
+        lh = max(1, bbox[3] - bbox[1])
+        line_metrics.append((ln, lw, lh, bbox[1]))
+        max_line_w = max(max_line_w, lw)
+        total_text_h += lh
+    total_text_h += line_gap * max(0, len(lines) - 1)
+
+    pad_x, pad_y = 34, 20
+    box_w = min(960, max_line_w + pad_x * 2)
+    box_h = total_text_h + pad_y * 2
+    x0 = (1080 - box_w) // 2
+    y0 = max(24, min(1920 - box_h - 24, int(top_px)))
+    x1 = x0 + box_w
+    y1 = y0 + box_h
+
+    # Soft blurred drop shadow layer
+    shadow_layer = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    sh_draw = ImageDraw.Draw(shadow_layer)
+    sh_draw.rounded_rectangle([x0 + 4, y0 + 8, x1 + 4, y1 + 8], radius=20, fill=(0, 0, 0, 175))
+    shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=10))
+    canvas = Image.alpha_composite(canvas, shadow_layer)
+
+    # Dark gaming pill with subtle cyan border
+    card_layer = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    c_draw = ImageDraw.Draw(card_layer)
+    c_draw.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=20,
+        fill=(10, 14, 22, 192),
+        outline=(0, 229, 255, 210),
+        width=3,
+    )
+    canvas = Image.alpha_composite(canvas, card_layer)
+
+    # Text shadow + bold white text with dark outline stroke
+    t_shadow = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    ts_draw = ImageDraw.Draw(t_shadow)
+    t_draw = ImageDraw.Draw(canvas)
+    cur_y = y0 + pad_y
+    for ln, lw, lh, top_off in line_metrics:
+        tx = (1080 - lw) // 2
+        ty = cur_y - top_off
+        ts_draw.text((tx + 2, ty + 4), ln, font=chosen_font, fill=(0, 0, 0, 220), stroke_width=stroke_w + 1, stroke_fill=(0, 0, 0, 220))
+        cur_y += lh + line_gap
+    t_shadow = t_shadow.filter(ImageFilter.GaussianBlur(radius=3))
+    canvas = Image.alpha_composite(canvas, t_shadow)
+
+    t_draw = ImageDraw.Draw(canvas)
+    cur_y = y0 + pad_y
+    for ln, lw, lh, top_off in line_metrics:
+        tx = (1080 - lw) // 2
+        ty = cur_y - top_off
+        t_draw.text((tx, ty), ln, font=chosen_font, fill=(255, 255, 255, 255), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 245))
+        cur_y += lh + line_gap
+
+    canvas.save(overlay_png, "PNG")
     return overlay_png
 
 
@@ -3189,6 +3550,54 @@ def write_stage4_metadata(
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
 
+def master_audio_loudnorm(input_wav, output_wav, dur, fade_out_d=0.16, target_i=-14.0, target_tp=-1.5, target_lra=11.0):
+    """Apply two-pass EBU R128 loudness normalization (-14 LUFS, -1.5 dBTP), falling back to single-pass."""
+    fade_st = max(0.0, float(dur) - float(fade_out_d))
+    fades = f"afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d={float(fade_out_d):.2f}"
+    pass1_filter = f"loudnorm=I={target_i:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}:print_format=json"
+
+    stats = None
+    try:
+        res1 = run_cmd(
+            ["ffmpeg", "-y", "-i", input_wav, "-t", f"{dur:.2f}", "-af", pass1_filter, "-f", "null", "-"],
+            check=False,
+            timeout=60,
+        )
+        stderr_txt = (res1.stderr or "") + "\n" + (res1.stdout or "")
+        m_json = re.search(r"\{\s*\"input_i\".*?\}", stderr_txt, flags=re.DOTALL)
+        if m_json:
+            cand = json.loads(m_json.group(0))
+            in_i = str(cand.get("input_i", "")).strip().lower()
+            if in_i and "inf" not in in_i and "nan" not in in_i:
+                stats = cand
+    except Exception:
+        stats = None
+
+    if stats:
+        pass2_ln = (
+            f"loudnorm=I={target_i:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}:"
+            f"measured_I={stats['input_i']}:measured_TP={stats['input_tp']}:"
+            f"measured_LRA={stats['input_lra']}:measured_thresh={stats['input_thresh']}:"
+            f"offset={stats['target_offset']}:linear=true:print_format=summary"
+        )
+        mode_lbl = "two-pass linear"
+    else:
+        pass2_ln = f"loudnorm=I={target_i:.1f}:TP={target_tp:.1f}:LRA={target_lra:.1f}"
+        mode_lbl = "single-pass fallback"
+
+    print(f"🔊 [Audio Mastering] EBU R128 loudnorm ({mode_lbl}) -> {target_i:.1f} LUFS / {target_tp:.1f} dBTP.")
+    run_cmd(
+        [
+            "ffmpeg", "-y", "-i", input_wav, "-t", f"{dur:.2f}",
+            "-af", f"{pass2_ln},{fades}",
+            "-ar", "44100", "-ac", "2", output_wav,
+        ],
+        check=True,
+        timeout=75,
+    )
+    return mode_lbl
+
+
 def render_candidate_clip(
     cand,
     manifest,
@@ -3224,9 +3633,9 @@ def render_candidate_clip(
     camp_audio_info = overlays.get("campaign_audio")
     campaign_audio_used = ""
 
+    pre_master_wav = os.path.join(WORK_DIR, "pre_master.wav")
     master_wav = os.path.join(WORK_DIR, "master.wav")
     fade_out_d = 0.25 if archetype == "MUSIC_AUDIO_PROMO" else 0.16
-    fade_st = max(0.0, dur - fade_out_d)
     clip_has_audio = has_audio_stream(best_clip)
 
     if camp_audio_info and os.path.exists(camp_audio_info["path"]):
@@ -3235,39 +3644,38 @@ def render_candidate_clip(
         if clip_has_audio:
             v_clip, v_track = ("0.22", "0.95") if archetype == "MUSIC_AUDIO_PROMO" else ("1.00", "0.12")
             fc_a = (
-                f"[0:a]dynaudnorm=f=150:g=15:p=0.92,volume={v_clip}[a0];"
-                f"[1:a]dynaudnorm=f=150:g=15:p=0.90,volume={v_track}[a1];"
-                f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=2,"
-                f"afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d={fade_out_d:.2f}[aout]"
+                f"[0:a]volume={v_clip}[a0];"
+                f"[1:a]volume={v_track}[a1];"
+                f"[a0][a1]amix=inputs=2:duration=first:dropout_transition=2[aout]"
             )
             print(f"🎵 [Audio Mixer] Blending campaign audio '{campaign_audio_used}' (clip={v_clip}, track={v_track}).")
             run_cmd(
                 [
                     "ffmpeg", "-y", "-i", best_clip, "-stream_loop", "-1", "-i", ca_path,
                     "-t", f"{dur:.2f}", "-filter_complex", fc_a, "-map", "[aout]",
-                    "-ar", "44100", "-ac", "2", master_wav,
+                    "-ar", "48000", "-ac", "2", pre_master_wav,
                 ],
                 check=True,
                 timeout=75,
             )
         else:
-            af_chain = f"dynaudnorm=f=150:g=15:p=0.92,afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d={fade_out_d:.2f}"
             print(f"🎵 [Audio Track] Using campaign audio '{campaign_audio_used}' for silent primary clip.")
             run_cmd(
                 [
                     "ffmpeg", "-y", "-stream_loop", "-1", "-i", ca_path,
-                    "-vn", "-t", f"{dur:.2f}", "-af", af_chain, "-ar", "44100", "-ac", "2", master_wav,
+                    "-vn", "-t", f"{dur:.2f}", "-ar", "48000", "-ac", "2", pre_master_wav,
                 ],
                 check=True,
                 timeout=65,
             )
+        master_audio_loudnorm(pre_master_wav, master_wav, dur, fade_out_d=fade_out_d)
     elif clip_has_audio:
-        af_chain = f"dynaudnorm=f=150:g=15:p=0.92,afade=t=in:st=0:d=0.025,afade=t=out:st={fade_st:.2f}:d={fade_out_d:.2f}"
         run_cmd(
-            ["ffmpeg", "-y", "-i", best_clip, "-vn", "-t", f"{dur:.2f}", "-af", af_chain, "-ar", "44100", "-ac", "2", master_wav],
+            ["ffmpeg", "-y", "-i", best_clip, "-vn", "-t", f"{dur:.2f}", "-ar", "48000", "-ac", "2", pre_master_wav],
             check=True,
             timeout=65,
         )
+        master_audio_loudnorm(pre_master_wav, master_wav, dur, fade_out_d=fade_out_d)
     else:
         run_cmd(["ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=44100", "-t", f"{dur:.2f}", master_wav], check=True, timeout=30)
 

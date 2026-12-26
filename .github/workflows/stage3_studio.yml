@@ -63,11 +63,11 @@ jobs:
         with:
           path: |
             ~/.cache/pip
-            ~/.cache/ms-playwright
             ~/.cache/huggingface
             ~/.ollama/models
-          key: stage3-ai-stack-v1-${{ runner.os }}
+          key: stage3-ai-stack-v2-${{ runner.os }}
           restore-keys: |
+            stage3-ai-stack-v2-
             stage3-ai-stack-v1-
 
       - name: Start Fallback Local Ollama Brain (Qwen 2.5 1.5B)
@@ -98,8 +98,7 @@ jobs:
         if: env.HAS_POOL == 'true'
         run: |
           pip install --upgrade pip
-          pip install -U ruff requests opencv-python-headless numpy Pillow imagehash faster-whisper mediapipe "scenedetect[opencv]" playwright
-          playwright install --with-deps chromium
+          pip install -U ruff requests opencv-python-headless numpy Pillow imagehash librosa soundfile faster-whisper mediapipe "scenedetect[opencv]"
 
       - name: Run Stage 3 Video Studio
         if: env.HAS_POOL == 'true'

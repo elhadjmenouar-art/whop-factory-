@@ -1206,6 +1206,19 @@ def parse_brief_file(filepath):
     return meta
 
 
+def is_strict_gaming_campaign(title, rules_text, niche_hint=""):
+    if scout_analyzer and hasattr(scout_analyzer, "is_gaming_campaign"):
+        return bool(scout_analyzer.is_gaming_campaign(title, rules_text, ai_niche=niche_hint))
+    low = f"{title or ''}\n{rules_text or ''}".lower()
+    if any(bad in low for bad in ("no gaming", "no gameplay", "not a gaming", "non-gaming")):
+        return False
+    gaming_hits = sum(
+        1 for kw in ("gaming", "gameplay", "gta", "fortnite", "minecraft", "valorant", "warzone", "roblox", "twitch", "kick", "streamer", "esports", "ps5", "xbox", "nintendo", "steam", "clutch", "league of legends", "cs2", "apex legends")
+        if re.search(r"\b" + re.escape(kw) + r"\b", low)
+    )
+    return gaming_hits >= 1
+
+
 def select_target_briefs():
     target_fp = os.environ.get("TARGET_BRIEF_FILE", "").strip()
     if target_fp and os.path.exists(target_fp):
@@ -1217,6 +1230,9 @@ def select_target_briefs():
         clean_ok, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
         if not clean_ok:
             print(f"🚫 Rejected '{b_meta['campaign_name']}' by ethical filter ({bad_w}).")
+            return []
+        if not is_strict_gaming_campaign(b_meta["campaign_name"], f"{b_meta.get('full_brief_raw', '')}\n{b_meta['user_pasted_content']}", b_meta.get("niche", "")):
+            print(f"🎮🚫 Rejected '{b_meta['campaign_name']}': non-gaming campaign (strict gaming-only pipeline).")
             return []
         return [b_meta]
 
@@ -1234,6 +1250,9 @@ def select_target_briefs():
         clean_ok, bad_w = is_content_ethically_clean(f"{b_meta['campaign_name']} {b_meta['user_pasted_content']}")
         if not clean_ok:
             print(f"   🚫 Rejected '{b_meta['campaign_name']}' ({bad_w}).")
+            continue
+        if not is_strict_gaming_campaign(b_meta["campaign_name"], f"{b_meta.get('full_brief_raw', '')}\n{b_meta['user_pasted_content']}", b_meta.get("niche", "")):
+            print(f"   🎮🚫 Skipped '{b_meta['campaign_name']}': non-gaming campaign (strict gaming-only pipeline).")
             continue
         ready.append(b_meta)
 
@@ -3074,18 +3093,10 @@ def build_rules_schema_with_ai(full_text, campaign_name, creator_brand, explicit
     ai_mode = str(ai_res.get("content_mode", "")).lower()
     if archetype == "GAMING_STREAMER" or any(sig in urls_low for sig in ("/live", "/streams", "twitch.tv", "kick.com")):
         content_mode = "gaming_visual"
-    elif archetype == "APP_PRODUCT_DEMO":
-        content_mode = "product_demo"
-    elif archetype == "MUSIC_AUDIO_PROMO":
-        content_mode = "music_promo"
-    elif archetype == "SPORTS_ACTION":
-        content_mode = "sports_action"
-    elif archetype == "PODCAST_INTERVIEW":
-        content_mode = "podcast_speech"
-    elif ai_mode in ("gaming_visual", "podcast_speech"):
-        content_mode = ai_mode
+    elif ai_mode == "gaming_visual":
+        content_mode = "gaming_visual"
     else:
-        content_mode = "comedy_clips" if archetype == "COMEDY_CLIPS_REACTION" else "podcast_speech"
+        content_mode = "gaming_visual"
 
     ai_plats = [str(p).lower().strip() for p in ai_res.get("target_platforms", []) if str(p).lower().strip() in ("tiktok", "instagram", "youtube")]
     det_plats = []
@@ -3414,6 +3425,16 @@ def harvest_single_brief(b_meta):
         )
         return "EARLY_REJECTED"
 
+    if not is_strict_gaming_campaign(c_name, combined_rules_text, b_meta.get("niche", "")):
+        write_early_rejection_file(
+            campaign_name=c_name,
+            campaign_url=camp_u,
+            reason_detail="Full linked rules confirmed non-gaming campaign (strict gaming-only pipeline).",
+            brief_filepath=b_meta["filepath"],
+            reason_title="Non-gaming campaign excluded",
+        )
+        return "EARLY_REJECTED"
+
     rules = build_rules_schema_with_ai(
         combined_rules_text,
         c_name,
@@ -3715,7 +3736,7 @@ def harvest_single_brief(b_meta):
 
 
 def main():
-    print(f"🚀 [Stage 2] Universal AI Harvester + Asset Classifier + Pre-Harvest Scanner (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 2] Universal AI Harvester + Asset Classifier + Pre-Harvest Scanner (Brain: {ai_brain.get_active_ai_backend()})...")
     briefs = select_target_briefs()
     if not briefs:
         if os.environ.get("TARGET_BRIEF_FILE"):

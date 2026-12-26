@@ -17,6 +17,7 @@ import numpy as np
 from playwright.sync_api import sync_playwright
 
 import ai_brain
+import qa_utils
 
 try:
     import scout as scout_analyzer
@@ -25,7 +26,10 @@ except Exception:
 
 POOL_DIR = "Harvested_Pool"
 OUTPUT_DIR = "Ready_To_Publish"
+HISTORY_LOG = os.path.join("Published_History", "published_log.json")
 WORK_DIR = "temp_stage3_studio"
+TARGET_YOUTUBE_CHANNEL = "Clutch Chaos Daily"
+TARGET_TIKTOK_CHANNEL = "clutch.chaos.clips"
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 os.makedirs(WORK_DIR, exist_ok=True)
@@ -212,6 +216,39 @@ def is_campaign_ethically_clean(manifest):
         if re.search(r"\b" + re.escape(bad_brand) + r"\b", blob):
             return False, bad_brand
     return True, ""
+
+
+def is_gaming_manifest(manifest):
+    c_name = str(manifest.get("campaign_name") or "")
+    full_inst = str(manifest.get("full_instructions") or "")
+    niche = str(manifest.get("niche") or manifest.get("rules_schema", {}).get("niche") or "")
+    if scout_analyzer and hasattr(scout_analyzer, "is_gaming_campaign"):
+        return bool(scout_analyzer.is_gaming_campaign(c_name, full_inst, ai_niche=niche))
+    low = f"{c_name}\n{full_inst}".lower()
+    if any(b in low for b in ("no gaming", "no gameplay", "not a gaming", "non-gaming")):
+        return False
+    return any(re.search(r"\b" + re.escape(t) + r"\b", low) for t in GAMING_SIGNAL_TERMS)
+
+
+def load_dedup_history():
+    records = []
+    if os.path.exists(HISTORY_LOG):
+        try:
+            with open(HISTORY_LOG, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                records.extend(data)
+        except Exception:
+            pass
+    for meta_fp in glob.glob(os.path.join(OUTPUT_DIR, "*_meta.json")):
+        try:
+            with open(meta_fp, "r", encoding="utf-8") as f:
+                m_data = json.load(f)
+            if isinstance(m_data, dict):
+                records.append(m_data)
+        except Exception:
+            pass
+    return records
 
 
 def detect_campaign_alerts(manifest):
@@ -419,18 +456,18 @@ def resolve_production_blueprint(manifest):
         return scout_analyzer.analyze_campaign_production_blueprint(c_name, combined)
 
     return {
-        "archetype": "GENERAL_CREATOR_CLIPS",
-        "recommended_layout": "ADAPTIVE_VERTICAL_OR_CLEAN_SPLIT",
-        "framing_angle_mode": "ADAPTIVE_CENTER_FACE_SAFE",
-        "max_safe_zoom": "1.25x",
-        "split_screen_policy": "OPTIONAL_IF_HORIZONTAL_SILENT_BG_ONLY",
+        "archetype": "GAMING_STREAMER",
+        "recommended_layout": "GAMING_SMART_VERTICAL",
+        "framing_angle_mode": "GAMING_FACECAM_AND_HUD_SAFE",
+        "max_safe_zoom": "1.15x",
+        "split_screen_policy": "FORBIDDEN",
         "audio_policy": "PRIMARY_ONLY_MUTE_BG",
-        "subtitle_policy": "CLEAN_AUTO_CAPTIONS_AVOID_DOUBLE_SUBS",
+        "subtitle_policy": "CLEAN_AUTO_CAPTIONS_AVOID_EXISTING_SUBS",
         "duration_min_sec": 18,
         "duration_max_sec": 52,
         "duration_range": "18-52s",
-        "camera_framing_note": "Adaptive safe framing with zero aggressive zoom.",
-        "scanner_profile": "PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT",
+        "camera_framing_note": "Preserve streamer facecam and gameplay HUD; zero aggressive zoom.",
+        "scanner_profile": "PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFORCE_PRIMARY_AUDIO_ONLY | SMART_SILENCE_OUTRO_CUT | VERIFY_NO_EDGE_OR_FACE_CUTOFF",
     }
 
 
@@ -444,8 +481,8 @@ def _parse_max_zoom(val, default=1.25):
 
 def resolve_effective_content_mode(manifest, blueprint):
     rules_schema = manifest.get("rules_schema", {})
-    raw_mode = rules_schema.get("content_mode", "podcast_speech")
-    archetype = blueprint.get("archetype", "GENERAL_CREATOR_CLIPS")
+    raw_mode = rules_schema.get("content_mode", "gaming_visual")
+    archetype = blueprint.get("archetype", "GAMING_STREAMER")
 
     text = " ".join(
         [
@@ -459,23 +496,12 @@ def resolve_effective_content_mode(manifest, blueprint):
     has_podcast_signal = any(t in text for t in PODCAST_SIGNAL_TERMS)
     has_gaming_signal = any(t in text for t in GAMING_SIGNAL_TERMS)
 
-    if archetype == "APP_PRODUCT_DEMO":
-        return "product_demo", True
-    if archetype == "SPORTS_ACTION":
-        return "sports_action", False
-    if archetype == "MUSIC_AUDIO_PROMO":
-        return "music_promo", False
-    if archetype == "COMEDY_CLIPS_REACTION":
-        return "comedy_clips", False
-    if archetype == "PODCAST_INTERVIEW" or (has_podcast_signal and not has_gaming_signal):
-        if raw_mode != "podcast_speech":
-            print("🎙️ [Mode Guard] Podcast/interview campaign detected -> using PODCAST_SPEECH.")
-        return "podcast_speech", False
-    if archetype == "GAMING_STREAMER":
+    if archetype == "GAMING_STREAMER" or has_gaming_signal or raw_mode == "gaming_visual":
         return "gaming_visual", True
+    if archetype == "PODCAST_INTERVIEW" and has_podcast_signal and not has_gaming_signal:
+        return "podcast_speech", False
 
-    req_focus = bool(rules_schema.get("require_creator_focus", raw_mode == "gaming_visual"))
-    return raw_mode, req_focus
+    return "gaming_visual", True
 
 
 def resolve_adaptive_duration_bounds(manifest, blueprint):
@@ -2832,20 +2858,68 @@ def build_packaging(manifest, transcript_text, active_mode, blueprint=None):
     )
 
     pinned = _sanitize_public_copy(ai_plan.get("pinned_comment_bait") or "")
-    if not pinned or ai_brain.is_meta_placeholder(pinned):
+    if not pinned or ai_brain.is_meta_placeholder(pinned) or qa_utils.contains_placeholder_text(pinned):
         pinned = default_comment
+
+    rules_blob = "\n".join(
+        [
+            str(rules.get("owner_constraints") or ""),
+            str(manifest.get("full_instructions") or "")[:4000],
+        ]
+    )
+    directives = qa_utils.extract_caption_rule_directives(rules_blob, campaign_name=c_name, creator_brand=clean_creator)
+    fallback_body = f"{clean_creator}: {hook.title()}" if clean_creator else hook.title()
+
+    tt_cap_raw = format_platform_caption(ai_plan.get("tiktok_caption"), tt_mentions, "#fyp")
+    ig_cap_raw = format_platform_caption(ai_plan.get("instagram_caption"), ig_mentions, "#reels")
+    yt_desc_raw = format_platform_caption(ai_plan.get("youtube_description"), yt_mentions, "#shorts")
+
+    yt_title, rep_yt_t = qa_utils.verify_and_fix_platform_copy(
+        yt_title, "youtube_title", directives, yt_mentions, hashtags_list + ["#shorts"], fallback_body=fallback_body, max_len=95
+    )
+    tt_cap, rep_tt = qa_utils.verify_and_fix_platform_copy(
+        tt_cap_raw, "tiktok", directives, tt_mentions, hashtags_list + ["#fyp"], fallback_body=fallback_body, max_len=148
+    )
+    ig_cap, rep_ig = qa_utils.verify_and_fix_platform_copy(
+        ig_cap_raw, "instagram", directives, ig_mentions, hashtags_list + ["#reels"], fallback_body=fallback_body
+    )
+    yt_desc, rep_yt_d = qa_utils.verify_and_fix_platform_copy(
+        yt_desc_raw, "youtube", directives, yt_mentions, hashtags_list + ["#shorts"], fallback_body=fallback_body
+    )
+
+    qa_report = {
+        "forbid_all_mentions": directives["forbid_all_mentions"],
+        "require_mention_first_line": directives["require_mention_first_line"],
+        "youtube_title": rep_yt_t,
+        "tiktok_caption": rep_tt,
+        "instagram_caption": rep_ig,
+        "youtube_description": rep_yt_d,
+        "all_passed": all(r["passed"] for r in (rep_yt_t, rep_tt, rep_ig, rep_yt_d)),
+    }
+    print(
+        f"🛡️ [Caption QA Verifier] Passed={qa_report['all_passed']} | "
+        f"NoTags={directives['forbid_all_mentions']} | FirstLineTag={directives['require_mention_first_line']} | "
+        f"StrippedTT={rep_tt['stripped_mentions']}"
+    )
+
+    effective_mentions_summary = (
+        "NONE (forbidden by campaign rule)"
+        if directives["forbid_all_mentions"]
+        else f"TikTok: {' '.join(tt_mentions)} | IG/YT: {' '.join(ig_mentions)}"
+    )
 
     return {
         "hook_headline": hook,
         "target_platforms": target_platforms,
         "pinned_comment_bait": pinned,
         "youtube_title": yt_title,
-        "tiktok_caption": format_platform_caption(ai_plan.get("tiktok_caption"), tt_mentions, "#fyp"),
-        "instagram_caption": format_platform_caption(ai_plan.get("instagram_caption"), ig_mentions, "#reels"),
-        "youtube_description": format_platform_caption(ai_plan.get("youtube_description"), yt_mentions, "#shorts"),
-        "mentions_summary": f"TikTok: {' '.join(tt_mentions)} | IG/YT: {' '.join(ig_mentions)}",
+        "tiktok_caption": tt_cap,
+        "instagram_caption": ig_cap,
+        "youtube_description": yt_desc,
+        "mentions_summary": effective_mentions_summary,
         "hashtags_list": hashtags_list,
         "hashtags_str": hashtags_str,
+        "qa_verification": qa_report,
     }
 
 
@@ -3074,6 +3148,8 @@ def write_stage4_metadata(
     transcript_str="",
     applied_overlays=None,
     campaign_audio_used="",
+    clip_phash_sig=None,
+    transcript_fp="",
 ):
     rules_schema = manifest.get("rules_schema", {})
     payload = {
@@ -3084,6 +3160,8 @@ def write_stage4_metadata(
         "payout_rate": manifest.get("payout_rate", ""),
         "campaign_page_url": manifest.get("campaign_page_url", ""),
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "target_youtube_channel": TARGET_YOUTUBE_CHANNEL,
+        "target_tiktok_channel": TARGET_TIKTOK_CHANNEL,
         "archetype": blueprint.get("archetype", ""),
         "framing_angle_mode": blueprint.get("framing_angle_mode", ""),
         "active_mode": active_mode,
@@ -3099,8 +3177,11 @@ def write_stage4_metadata(
         "required_hashtags": ai_plan["hashtags_list"],
         "applied_overlays": list(applied_overlays or []),
         "campaign_audio_used": campaign_audio_used,
+        "clip_phash_signature": list(clip_phash_sig or []),
+        "transcript_fingerprint": transcript_fp or qa_utils.normalize_transcript_fingerprint(transcript_str),
+        "caption_qa": ai_plan.get("qa_verification") or {},
         "compliance_flags": manifest.get("compliance_flags") or rules_schema.get("compliance_flags") or {},
-        "owner_rules": str(rules_schema.get("owner_constraints") or "")[:300],
+        "owner_rules": str(rules_schema.get("owner_constraints") or "")[:500],
         "transcript_summary": str(transcript_str or "")[:400],
         "qa_passed": True,
     }
@@ -3366,6 +3447,15 @@ def render_candidate_clip(
             os.remove(final_mp4)
         return None
 
+    clip_phash_sig = qa_utils.compute_video_phash_signature(final_mp4)
+    transcript_fp = qa_utils.normalize_transcript_fingerprint(transcript_str)
+    is_dup, dup_reason = qa_utils.find_duplicate_in_history(clip_phash_sig, transcript_fp, load_dedup_history())
+    if is_dup:
+        print(f"♻️ [Dedup Guard] Blocked duplicate clip ({dup_reason}) -> removing rendered output.")
+        if os.path.exists(final_mp4):
+            os.remove(final_mp4)
+        return None
+
     write_promo_kit(
         promo_txt, manifest, ai_plan, final_dur, transcript_str,
         active_mode, layout_mode, has_native_subs, use_hook, blueprint, auto_corrected,
@@ -3375,6 +3465,7 @@ def render_candidate_clip(
         meta_json, final_mp4, promo_txt, manifest, ai_plan,
         final_dur, active_mode, layout_mode, blueprint, auto_corrected,
         transcript_str=transcript_str, applied_overlays=applied_overlays, campaign_audio_used=campaign_audio_used,
+        clip_phash_sig=clip_phash_sig, transcript_fp=transcript_fp,
     )
     return {
         "mp4": final_mp4,
@@ -3391,7 +3482,7 @@ def render_candidate_clip(
 
 
 def main():
-    print(f"🚀 [Stage 3] Adaptive AI Video Studio + Universal Overlay Engine (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 3] Gaming-Only AI Video Studio + Universal Overlay Engine (Brain: {ai_brain.get_active_ai_backend()})...")
     manifest_path = os.path.join(POOL_DIR, "manifest.json")
     if not os.path.exists(manifest_path):
         print("❌ No manifest.json found in Harvested_Pool/. Run Stage 2 first.")
@@ -3407,6 +3498,10 @@ def main():
     if not camp_clean:
         print(f"🚫 [Ethical Guard] Campaign blocked due to prohibited platform/theme ('{bad_brand}').")
         sys.exit(1)
+
+    if not is_gaming_manifest(manifest):
+        print(f"🎮🚫 [Gaming-Only Guard] Blocked non-gaming manifest '{manifest.get('campaign_name', '')}' (channel protected).")
+        sys.exit(0)
 
     manifest_primary = manifest.get("pool_videos") or []
     pool_videos = [

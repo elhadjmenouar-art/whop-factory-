@@ -3,14 +3,26 @@ import os
 import re
 import requests
 
+GITHUB_MODELS_ENDPOINT = os.environ.get(
+    "GITHUB_MODELS_ENDPOINT",
+    "https://models.github.ai/inference/chat/completions",
+).strip()
+GITHUB_MODELS_CANDIDATES = [
+    m.strip()
+    for m in os.environ.get("GITHUB_MODELS_MODEL", "").split(",")
+    if m.strip()
+] or ["openai/gpt-4o-mini", "meta/Meta-Llama-3.1-8B-Instruct"]
+_GH_MODELS_DISABLED_REASON = ""
+
 OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://" + "127.0.0.1:11434").rstrip("/")
 PREFERRED_MODELS = ["qwen2.5:1.5b", "qwen2.5:3b"]
 
 SYSTEM_ROLE = (
-    "You are a fast, precise JSON decision engine for an automated short-form video clipping pipeline "
-    "(TikTok, Instagram Reels, YouTube Shorts). Your job is to find clean, high-resolution VISUAL video "
-    "footage (official trailers, gameplay, podcasts, streams) and extract exact campaign rules. "
-    "Never echo placeholder instructions; always return real, ready-to-use values in strictly valid JSON only."
+    "You are a fast, precise JSON decision engine for a strictly GAMING-ONLY automated short-form video clipping "
+    "pipeline (YouTube Shorts: Clutch Chaos Daily | TikTok: clutch.chaos.clips | Instagram Reels). "
+    "Your job is to find clean, high-resolution gaming footage (official trailers, gameplay, streams), "
+    "extract exact campaign rules, and write punchy, authentic gaming copy. "
+    "Never echo prompt instructions or example phrases; always return strictly valid JSON only."
 )
 
 EXPLICIT_BANNED_SPONSORS = [
@@ -32,6 +44,10 @@ BANNED_META_PHRASES = [
     "complete 4", "4 to 6", "word hook", "reflecting the clip", "hook headline",
     "viral hook", "catchy shorts", "short engaging", "clean description",
     "placeholder", "insert ", "your hook", "in english", "in french", "json",
+    "he did not expect this", "il ne s'attendait pas à ça",
+    "best moment", "un moment fort",
+    "what do you think about this? drop a comment!",
+    "vous en pensez quoi en commentaire ?",
 ]
 
 TRUSTED_OFFICIAL_GAMING_CHANNELS = (
@@ -100,6 +116,13 @@ def get_active_ollama_model():
     return PREFERRED_MODELS[0]
 
 
+def get_active_ai_backend():
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if token and not _GH_MODELS_DISABLED_REASON:
+        return f"GitHub Models ({GITHUB_MODELS_CANDIDATES[0]}) -> Ollama ({get_active_ollama_model()}) fallback"
+    return f"Ollama ({get_active_ollama_model()})"
+
+
 def _parse_json_reply(raw_text):
     if not raw_text:
         return {}
@@ -112,6 +135,71 @@ def _parse_json_reply(raw_text):
             return data if isinstance(data, dict) else {}
         except Exception:
             pass
+    return {}
+
+
+def ask_github_models_json(instruction, payload_text, timeout_sec=45, max_chars=4500, max_tokens=450):
+    """Primary free-tier inference via GitHub Models using built-in GITHUB_TOKEN."""
+    global _GH_MODELS_DISABLED_REASON
+    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    if not token or _GH_MODELS_DISABLED_REASON:
+        return {}
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+    }
+    user_content = f"{instruction}\n\nINPUT:\n{str(payload_text or '')[:max_chars]}"
+
+    for model_id in GITHUB_MODELS_CANDIDATES:
+        body = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": SYSTEM_ROLE},
+                {"role": "user", "content": user_content},
+            ],
+            "temperature": 0.15,
+            "max_tokens": max_tokens,
+            "response_format": {"type": "json_object"},
+        }
+        try:
+            r = requests.post(
+                GITHUB_MODELS_ENDPOINT,
+                headers=headers,
+                json=body,
+                timeout=timeout_sec,
+            )
+            if r.status_code == 200:
+                choices = (r.json() or {}).get("choices") or []
+                content = ((choices[0] or {}).get("message") or {}).get("content", "") if choices else ""
+                parsed = _parse_json_reply(content)
+                if parsed:
+                    return parsed
+                print(f"🧠 [GitHub Models] Empty/non-JSON reply from {model_id}; trying fallback.")
+                continue
+
+            if r.status_code in (401, 403, 410):
+                _GH_MODELS_DISABLED_REASON = f"HTTP {r.status_code}"
+                print(
+                    f"🧠 [GitHub Models] Disabled for this run ({_GH_MODELS_DISABLED_REASON}): "
+                    f"falling back to local Ollama."
+                )
+                return {}
+
+            if r.status_code == 429:
+                print(f"🧠 [GitHub Models] Rate-limited (429) on {model_id}; trying next fallback.")
+                continue
+
+            if r.status_code == 404:
+                print(f"🧠 [GitHub Models] Model/endpoint 404 on {model_id}; trying next fallback.")
+                continue
+
+            print(f"🧠 [GitHub Models] HTTP {r.status_code} on {model_id}: {r.text[:160]}")
+        except Exception as exc:
+            print(f"🧠 [GitHub Models] Request error on {model_id}: {exc}")
+
     return {}
 
 
@@ -135,8 +223,36 @@ def ask_ollama_json(instruction, payload_text, timeout_sec=75, max_chars=2400, n
             if parsed:
                 return parsed
     except Exception as exc:
-        print(f"🧠 [AI Brain Note] Fallback used ({model_name}): {exc}")
+        print(f"🧠 [AI Brain Note] Ollama fallback unavailable ({model_name}): {exc}")
     return {}
+
+
+def ask_llm_json(
+    instruction,
+    payload_text,
+    timeout_sec=75,
+    max_chars=2400,
+    num_ctx=2048,
+    num_predict=260,
+):
+    """Route JSON inference to GitHub Models first, falling back to local Ollama only on missing token or error."""
+    res = ask_github_models_json(
+        instruction,
+        payload_text,
+        timeout_sec=min(45, timeout_sec),
+        max_chars=max(max_chars, 4000),
+        max_tokens=max(320, num_predict),
+    )
+    if res:
+        return res
+    return ask_ollama_json(
+        instruction,
+        payload_text,
+        timeout_sec=timeout_sec,
+        max_chars=max_chars,
+        num_ctx=num_ctx,
+        num_predict=num_predict,
+    )
 
 
 def _find_explicit_banned_term(text):
@@ -177,7 +293,7 @@ Return JSON ONLY:
 }
 """.strip()
     data = f"Title: {title}\nRPM: ${rpm_usd:.2f}/1K\nBudget Left: {remaining_label}\nText:\n{page_text[:1300]}"
-    res = ask_ollama_json(instruction, data, timeout_sec=60)
+    res = ask_llm_json(instruction, data, timeout_sec=60)
     if not res:
         return {
             "is_ethically_safe": True,
@@ -255,7 +371,7 @@ Return JSON ONLY:
         f"URLs: {json.dumps(discovered_urls)}\n"
         f"Full Combined Rules & Docs:\n{full_text[:3800]}"
     )
-    return ask_ollama_json(instruction, payload, timeout_sec=80, max_chars=4500, num_ctx=4096, num_predict=320)
+    return ask_llm_json(instruction, payload, timeout_sec=80, max_chars=4500, num_ctx=4096, num_predict=320)
 
 
 def _clean_campaign_core_subject(campaign_name, full_text=""):
@@ -362,7 +478,7 @@ Return JSON ONLY:
         f"Known Mentions: {json.dumps(mentions)}\n"
         f"Full Combined Rules & Docs:\n{full_text[:4000]}"
     )
-    res = ask_ollama_json(instruction, payload, timeout_sec=75, max_chars=4500, num_ctx=4096, num_predict=300)
+    res = ask_llm_json(instruction, payload, timeout_sec=75, max_chars=4500, num_ctx=4096, num_predict=300)
 
     can_search = bool(res.get("can_search_youtube", True)) if res else True
     src_type = str(res.get("source_type") or ("public_youtube_searchable" if can_search else "private_or_original_required")).strip()
@@ -525,32 +641,31 @@ def generate_packaging_stage3(manifest, transcript_text, active_mode):
     hashtags_str = " ".join(rules.get("required_hashtags", []))
     constraints = rules.get("owner_constraints", "")
 
-    ex_hook = "IL NE S'ATTENDAIT PAS À ÇA" if lang == "fr" else "HE DID NOT EXPECT THIS"
-    ex_title = f"{creator} — un moment fort #shorts" if lang == "fr" else f"{creator} — best moment #shorts"
-    ex_q = "Vous en pensez quoi en commentaire ?" if lang == "fr" else "What do you think about this? Drop a comment!"
-
     instruction = f"""
-Write real social media copy in {lang_name} for '{c_name}' by '{creator}' ({active_mode}).
+Write original, high-retention GAMING social media copy in {lang_name} for '{c_name}' by '{creator}' ({active_mode}).
+Target channels: YouTube Shorts (Clutch Chaos Daily) and TikTok (clutch.chaos.clips).
 TikTok Mentions: {tt_m or 'none'} | IG Mentions: {ig_m or 'none'} | YT Mentions: {yt_m or 'none'}
-Hashtags: {hashtags_str or 'none'}
-Rules: {constraints or 'Accurately reflect the clip; portray creator positively.'}
-Never output placeholders.
+Required Hashtags: {hashtags_str or '#gaming #shorts'}
+Owner Rules (strictly obey negative rules like no tags and position rules like line 1 tags): {constraints or 'Accurately reflect the gaming clip; portray creator positively.'}
 
-Return JSON ONLY (replace examples with real copy):
-{{
-  "hook_headline": "{ex_hook}",
-  "pinned_comment_bait": "{ex_q}",
-  "youtube_title": "{ex_title}",
-  "tiktok_caption": "{ex_title} {tt_m} {hashtags_str} #fyp",
-  "instagram_caption": "{ex_title} {ig_m} {hashtags_str} #reels",
-  "youtube_description": "{ex_title} {yt_m} {hashtags_str} #shorts"
-}}
+STRICT OUTPUT REQUIREMENTS:
+- Base every field directly on specific action, dialogue, or tension from the transcript below.
+- Never repeat generic filler slogans, placeholders, or template phrases.
+- Return a JSON object with exact string keys:
+  "hook_headline" (3 to 6 uppercase words, high-energy gaming angle),
+  "pinned_comment_bait" (one short gaming question inviting viewer replies),
+  "youtube_title" (max 85 chars, punchy gaming title ending with required hashtag and #shorts),
+  "tiktok_caption" (max 140 chars, punchy caption obeying all mention/tag rules),
+  "instagram_caption" (short Reels caption obeying all mention/tag rules),
+  "youtube_description" (1 to 2 sentences summarizing the play plus required mentions/hashtags).
 """.strip()
     payload = (
-        f"Rules:\n{manifest.get('full_instructions', '')[:500]}\n"
-        f"Transcript:\n{transcript_text[:800] or '(Creator & brand highlight clip)'}"
+        f"Rules:\n{manifest.get('full_instructions', '')[:600]}\n"
+        f"Transcript:\n{transcript_text[:900] or '(High-intensity gaming highlight clip)'}"
     )
-    res = ask_ollama_json(instruction, payload, timeout_sec=75)
-    if res and is_meta_placeholder(res.get("hook_headline", "")):
-        res["hook_headline"] = ""
+    res = ask_llm_json(instruction, payload, timeout_sec=75)
+    if res:
+        for key in ("hook_headline", "pinned_comment_bait", "youtube_title", "tiktok_caption", "instagram_caption", "youtube_description"):
+            if is_meta_placeholder(res.get(key, "")):
+                res[key] = ""
     return res

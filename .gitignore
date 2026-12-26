@@ -1,0 +1,14 @@
+# Ignore large raw harvested video binaries (passed via GitHub Actions artifacts)
+Harvested_Pool/*.mp4
+Harvested_Pool/*.mov
+Harvested_Pool/*.webm
+Harvested_Pool/*.mkv
+Harvested_Pool/*.avi
+
+# Ignore transient runtime directories and caches
+temp_*/
+__pycache__/
+*.pyc
+temp_pending_comments.json
+yt_cookies.txt
+.DS_Store

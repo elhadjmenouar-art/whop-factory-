@@ -9,6 +9,7 @@ on:
 permissions:
   contents: write
   actions: write
+  models: read
 
 concurrency:
   group: stage2-smart-harvester
@@ -51,16 +52,18 @@ jobs:
             fi
           fi
 
-      - name: Start Fast Local Ollama Brain (Qwen 2.5 1.5B)
+      - name: Start Fallback Local Ollama Brain (Qwen 2.5 1.5B)
         run: |
-          curl -fsSL https://ollama.com/install.sh | sh
+          if ! command -v ollama >/dev/null 2>&1; then
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
           nohup ollama serve >/tmp/ollama.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 1
           done
           for m in qwen2.5:1.5b qwen2.5:3b; do
-            if ollama pull "$m"; then
+            if ollama list | grep -q "^$m" || ollama pull "$m"; then
               echo "OLLAMA_MODEL=$m" >> "$GITHUB_ENV"
               break
             fi
@@ -99,6 +102,7 @@ jobs:
 
       - name: Run Stage 2 Smart Harvester
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           YT_COOKIES_TXT: ${{ secrets.YT_COOKIES_TXT }}
         run: python3 -u self_healer.py harvester.py
 

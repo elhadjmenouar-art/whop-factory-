@@ -17,6 +17,7 @@ PACKAGE_IMPORT_MAP = {
     "numpy": "numpy",
     "requests": "requests[socks]",
     "pypdf": "pypdf",
+    "imagehash": "imagehash",
 }
 
 

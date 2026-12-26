@@ -103,7 +103,10 @@ NON_GAMING_DISTRACTOR_SIGNALS = [
     "reviews", "review", "launch clips", "product showcase", "unboxing",
     "app demo", "mobile app", "web app", "website demo", "chrome extension",
     "ecommerce", "e-commerce", "podcast", "podcasts", "skincare", "eyewear",
-    "fashion", "beauty",
+    "fashion", "beauty", "finance", "investing", "stocks", "stock market",
+    "trading", "social media addiction", "social media justice", "politics",
+    "breaking news", "self help", "self-help", "motivation", "ai computer",
+    "saas", "invoicing", "accounting", "talk show", "interview",
 ]
 
 PRODUCT_APP_SIGNALS = [
@@ -1175,7 +1178,7 @@ def write_campaign_brief_files(top_campaigns):
 
 
 def main():
-    print(f"🚀 [Stage 1] AI Campaign Scout (Brain: {ai_brain.get_active_ollama_model()})...")
+    print(f"🚀 [Stage 1] AI Campaign Scout (Brain: {ai_brain.get_active_ai_backend()})...")
     candidates = scout_contentrewards_with_playwright()
     top_campaigns = select_top_5_campaigns(candidates, limit=TOP_CAMPAIGNS_LIMIT)
     if not top_campaigns:

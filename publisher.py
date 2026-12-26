@@ -7,6 +7,8 @@ import sys
 
 import requests
 
+import qa_utils
+
 OUTPUT_DIR = "Ready_To_Publish"
 HISTORY_DIR = "Published_History"
 HISTORY_LOG = os.path.join(HISTORY_DIR, "published_log.json")
@@ -996,6 +998,16 @@ def main():
         compliance = analyze_campaign_promo_compliance(meta, promo_details)
         eng_prompt = compliance["engagement_prompt"]
 
+        clip_phash_sig = meta.get("clip_phash_signature") or []
+        transcript_fp = str(meta.get("transcript_fingerprint") or "").strip() or qa_utils.normalize_transcript_fingerprint(
+            promo_details.get("transcript", "") or meta.get("transcript_summary", "")
+        )
+        is_dup, dup_reason = qa_utils.find_duplicate_in_history(clip_phash_sig, transcript_fp, history)
+        if is_dup:
+            print(f"♻️ [Stage 4 Dedup Guard] Blocked duplicate '{video_fn}' ({dup_reason}) -> cleaning queue.")
+            cleanup_queue_entry(meta_fp, meta)
+            continue
+
         targets = [p.lower() for p in (meta.get("target_platforms") or ["youtube", "tiktok"])]
         want_yt = bool(yt_channel) and ("youtube" in targets or not targets)
         want_tt = bool(tt_channel) and ("tiktok" in targets)
@@ -1009,17 +1021,59 @@ def main():
             f"YT={want_yt} | TT={want_tt} | AutoExternalPromo={compliance['external_promo_allowed']}"
         )
 
-        safe_yt_title = sanitize_yt_text(meta.get("youtube_title") or meta.get("campaign_name") or "Short Clip #shorts", YOUTUBE_TITLE_LIMIT)
-        safe_yt_desc = build_auto_promoted_youtube_description(
-            meta.get("youtube_description") or safe_yt_title,
-            engagement_prompt=eng_prompt,
-            required_hashtags=meta.get("required_hashtags", []),
+        rules_blob = "\n".join(
+            [
+                str(promo_details.get("owner_rules") or ""),
+                str(meta.get("owner_rules") or ""),
+            ]
         )
-        safe_tt_cap = build_safe_tiktok_caption(
-            meta.get("tiktok_caption") or safe_yt_title,
-            required_hashtags=meta.get("required_hashtags", []),
+        directives = qa_utils.extract_caption_rule_directives(
+            rules_blob,
+            campaign_name=meta.get("campaign_name", ""),
+            creator_brand=meta.get("creator_brand", ""),
+        )
+        req_tags = list(meta.get("required_hashtags") or [])
+        tt_mentions_in_cap = re.findall(r"(?<!\w)@[a-zA-Z0-9_.]{2,35}", str(meta.get("tiktok_caption") or ""))
+        yt_mentions_in_desc = re.findall(r"(?<!\w)@[a-zA-Z0-9_.]{2,35}", str(meta.get("youtube_description") or ""))
+        fallback_body = str(meta.get("youtube_title") or meta.get("campaign_name") or "Gaming Highlight").strip()
+
+        raw_yt_title = sanitize_yt_text(meta.get("youtube_title") or meta.get("campaign_name") or "Gaming Highlight #shorts", YOUTUBE_TITLE_LIMIT)
+        raw_yt_desc = build_auto_promoted_youtube_description(
+            meta.get("youtube_description") or raw_yt_title,
+            engagement_prompt=eng_prompt,
+            required_hashtags=req_tags,
+        )
+        raw_tt_cap = build_safe_tiktok_caption(
+            meta.get("tiktok_caption") or raw_yt_title,
+            required_hashtags=req_tags,
             engagement_prompt=eng_prompt,
             max_len=TIKTOK_SAFE_CAPTION_LIMIT,
+        )
+
+        safe_yt_title, rep_yt_t = qa_utils.verify_and_fix_platform_copy(
+            raw_yt_title, "youtube_title", directives, yt_mentions_in_desc, req_tags + ["#shorts"], fallback_body=fallback_body, max_len=YOUTUBE_TITLE_LIMIT
+        )
+        safe_yt_desc, rep_yt_d = qa_utils.verify_and_fix_platform_copy(
+            raw_yt_desc, "youtube", directives, yt_mentions_in_desc, req_tags + ["#shorts"], fallback_body=fallback_body, max_len=YOUTUBE_DESC_LIMIT
+        )
+        safe_tt_cap, rep_tt = qa_utils.verify_and_fix_platform_copy(
+            raw_tt_cap, "tiktok", directives, tt_mentions_in_cap, req_tags + ["#fyp"], fallback_body=fallback_body, max_len=TIKTOK_SAFE_CAPTION_LIMIT
+        )
+        meta = dict(meta)
+        meta["youtube_title"] = safe_yt_title
+
+        caption_qa = {
+            "forbid_all_mentions": directives["forbid_all_mentions"],
+            "require_mention_first_line": directives["require_mention_first_line"],
+            "youtube_title": rep_yt_t,
+            "youtube_description": rep_yt_d,
+            "tiktok_caption": rep_tt,
+            "all_passed": all(r["passed"] for r in (rep_yt_t, rep_yt_d, rep_tt)),
+        }
+        print(
+            f"🛡️ [Stage 4 Caption QA] Passed={caption_qa['all_passed']} | "
+            f"NoTags={directives['forbid_all_mentions']} | FirstLineTag={directives['require_mention_first_line']} | "
+            f"StrippedTT={rep_tt['stripped_mentions']}"
         )
 
         yt_res = None
@@ -1105,6 +1159,9 @@ def main():
                 "tiktok_caption": safe_tt_cap,
                 "auto_engagement_prompt": eng_prompt,
                 "external_promo_allowed": compliance["external_promo_allowed"],
+                "clip_phash_signature": clip_phash_sig,
+                "transcript_fingerprint": transcript_fp,
+                "caption_qa": caption_qa,
                 "transcript_summary": promo_details.get("transcript", "")[:500] or meta.get("transcript_summary", ""),
                 "owner_rules": promo_details.get("owner_rules", "") or meta.get("owner_rules", ""),
             }

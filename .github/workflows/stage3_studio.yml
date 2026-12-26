@@ -10,6 +10,7 @@ on:
 permissions:
   contents: write
   actions: read
+  models: read
 
 jobs:
   render_campaign_video:
@@ -69,17 +70,19 @@ jobs:
           restore-keys: |
             stage3-ai-stack-v1-
 
-      - name: Start Fast Local Ollama Brain (Qwen 2.5 1.5B)
+      - name: Start Fallback Local Ollama Brain (Qwen 2.5 1.5B)
         if: env.HAS_POOL == 'true'
         run: |
-          curl -fsSL https://ollama.com/install.sh | sh
+          if ! command -v ollama >/dev/null 2>&1; then
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
           nohup ollama serve >/tmp/ollama.log 2>&1 &
           for i in $(seq 1 30); do
             curl -sf http://127.0.0.1:11434/api/tags >/dev/null && break
             sleep 1
           done
           for m in qwen2.5:1.5b qwen2.5:3b; do
-            if ollama pull "$m"; then
+            if ollama list | grep -q "^$m" || ollama pull "$m"; then
               echo "OLLAMA_MODEL=$m" >> "$GITHUB_ENV"
               break
             fi
@@ -95,18 +98,20 @@ jobs:
         if: env.HAS_POOL == 'true'
         run: |
           pip install --upgrade pip
-          pip install -U ruff requests opencv-python-headless numpy faster-whisper mediapipe "scenedetect[opencv]" playwright
+          pip install -U ruff requests opencv-python-headless numpy Pillow imagehash faster-whisper mediapipe "scenedetect[opencv]" playwright
           playwright install --with-deps chromium
 
       - name: Run Stage 3 Video Studio
         if: env.HAS_POOL == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -u self_healer.py studio.py
 
       - name: Commit Verified Video & Promo Kit
         if: env.HAS_POOL == 'true'
         run: |
-          git config --local user.email "bot@apexmindsdaily.com"
-          git config --local user.name "Stage 3 Studio Bot"
+          git config --local user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
           git add -A Ready_To_Publish/
           if git diff --staged --quiet; then
             echo "ℹ️ No new Ready_To_Publish changes to commit."

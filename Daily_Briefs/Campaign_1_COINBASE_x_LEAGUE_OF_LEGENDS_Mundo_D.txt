@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Sydeon, QuarterJade & Masayoshi Gaming Campaign
-CREATOR_BRAND: Sydeon, QuarterJade & Masayoshi Gam
+CAMPAIGN_NAME: COINBASE x LEAGUE OF LEGENDS - Mundo Dodgeball
+CREATOR_BRAND: COINBASE
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.00 / 1K Views
-REMAINING_BUDGET: $3,573 left / $4,000 (89% remaining)
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $7,998 left / $10,000 (80% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
-AI_SCOUT_NOTE: Active gaming campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/5758a2a6-0fb5-49d4-92a3-cdbc14a3cdfe
+AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/736e22e1-bc63-4ff7-b6d2-679db5414744
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,8 +25,11 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Reach pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube, X. $3,572.64 of $4,000.00 budget left. Status: Accepting clips.
-- $15,000 ThreadGuy Clipping Campaign
-- $8,500 Hamzah Clipping Campaign
+- ClipHaus pays creators $1.00 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $7,997.72 of $10,000.00 budget left. Status: Accepting clips.
+- Content requirements
+- JORDAN WELCH CLIPPING
+- TUCKER CARLSON CLIPPING
+- GIRLS PODCAST CLIPPING
+- TrollHeim: Gnomes Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

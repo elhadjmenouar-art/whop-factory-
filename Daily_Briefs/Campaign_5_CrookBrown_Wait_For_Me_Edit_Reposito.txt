@@ -6,7 +6,7 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $1,486 left / $2,000 (74% remaining)
+REMAINING_BUDGET: $1,479 left / $2,000 (74% remaining)
 ALLOWED_PLATFORMS: tiktok
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/ac1fbc3c-4d08-491c-8c9a-ff02e266f5dc
@@ -25,7 +25,7 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Artist Influence pays creators $1.00 per 1,000 views. Platforms: TikTok. $1,485.04 of $2,000.00 budget left. Status: Accepting clips.
+- Artist Influence pays creators $1.00 per 1,000 views. Platforms: TikTok. $1,478.51 of $2,000.00 budget left. Status: Accepting clips.
 - CrookBrown - Wait For Me | Edit Repository Reposts
 - Creator requirements
 - Content requirements

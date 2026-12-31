@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: Skin.Club CS2 Clipping
-CREATOR_BRAND: Skin.Club CS2
+CAMPAIGN_NAME: LOADOUT [ROBLOX]
+CREATOR_BRAND: LOADOUT [ROBLOX]
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $3.00 / 1K Views
-REMAINING_BUDGET: $3,324 left / $3,500 (95% remaining)
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $1,255 left / $2,130 (59% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/18a8213e-7e3f-4d13-a532-2cead64c2ebd
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/fb653d6c-ab53-4f6f-8c0f-4052709f625b
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,11 +25,9 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- ClipLaunch pays creators $0.50 per 1,000 views. Platforms: TikTok, Instagram, YouTube. $3,323.77 of $3,500.00 budget left. Status: Accepting clips.
-- Skin.Club CS2 Clipping
-- SixFiveNine.io Clipping
-- Terror on Tubi Clipping
-- Rescue Drone Simulator: Second Chance Clipping
+- BloxClips pays creators Up to $1.50 per 1,000 views; varies by audience country. Platforms: TikTok, Instagram, YouTube. $1,254.90 of $2,130.00 budget left. Status: Accepting clips.
+- Creator requirements
+- Join to unlock 2 requirements and 1 file
 - TrollHeim: Gnomes Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

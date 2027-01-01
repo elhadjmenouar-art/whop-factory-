@@ -1,15 +1,15 @@
-CAMPAIGN_NAME: CrookBrown - Wait For Me | Edit Repository Reposts
-CREATOR_BRAND: CrookBrown
+CAMPAIGN_NAME: LOADOUT [ROBLOX]
+CREATOR_BRAND: LOADOUT [ROBLOX]
 STATUS: ACTIVE
 NICHE: gaming
 AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
-PAYOUT_RATE: $1.50 / 1K Views
-REMAINING_BUDGET: $1,479 left / $2,000 (74% remaining)
-ALLOWED_PLATFORMS: tiktok
+PAYOUT_RATE: $2.00 / 1K Views
+REMAINING_BUDGET: $1,197 left / $2,130 (56% remaining)
+ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
-CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/ac1fbc3c-4d08-491c-8c9a-ff02e266f5dc
+CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/fb653d6c-ab53-4f6f-8c0f-4052709f625b
 
 === SMART_PRODUCTION_BLUEPRINT ===
 CONTENT_ARCHETYPE: GAMING_STREAMER
@@ -25,11 +25,9 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- Artist Influence pays creators $1.00 per 1,000 views. Platforms: TikTok. $1,478.51 of $2,000.00 budget left. Status: Accepting clips.
-- CrookBrown - Wait For Me | Edit Repository Reposts
+- BloxClips pays creators Up to $1.50 per 1,000 views; varies by audience country. Platforms: TikTok, Instagram, YouTube. $1,196.50 of $2,130.00 budget left. Status: Accepting clips.
 - Creator requirements
-- Content requirements
-- Join to unlock 1 rule, 1 requirement, and 2 files
-- BABEL - AKIRA | Caption Memes, Film/TV Edits
+- Join to unlock 2 requirements and 1 file
+- TrollHeim: Gnomes Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---

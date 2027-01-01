@@ -31,3 +31,19 @@ EXTRACTED_CAMPAIGN_RULES:
 - TrollHeim: Gnomes Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
+
+https://docs.google.com/document/d/1alBhYGooFo7BoMZDLG_7b2F9rMjmJYsGNUgzm5h28hw/edit?usp=drivesdk
+
+Consignes
+Only creators with an applicable audience (Roblox FPS, shooter or game showcase accounts).
+Make the video about LOADOUT only and say or show "LOADOUT".
+LOADOUT launches Saturday, Dec 12. Before launch say "out tomorrow" or "this week"; once it's live say "out now".
+End with a CTA to join the Discord (discord.gg/xEZvqu5sxR), tied to the launch.
+Videos that are unrelated, don't convert to Discord joins or have low engagement won't be accepted.
+No rants and no sloppy videos.
+Keep at least a 1% engagement rate.
+
+Exigences pour les créateurs
+Roblox FPS, shooter or game showcase creators
+
+Applicable audience only: viewers who play FPS or shooter games

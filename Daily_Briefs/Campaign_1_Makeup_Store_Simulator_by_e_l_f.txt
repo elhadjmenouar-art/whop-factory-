@@ -6,7 +6,7 @@ AUDIENCE_RULE: WORLDWIDE / OPEN (YOUTUBE & TIKTOK SAFE)
 BIO_LINK_REQUIRED: NO (VERIFIED)
 ENGAGEMENT_REQUIRED: NO (VIEWS ONLY)
 PAYOUT_RATE: $2.00 / 1K Views
-REMAINING_BUDGET: $12,397 left / $17,500 (71% remaining)
+REMAINING_BUDGET: $12,200 left / $17,500 (70% remaining)
 ALLOWED_PLATFORMS: tiktok, instagram, youtube
 AI_SCOUT_NOTE: Active creator clipping campaign with strong payout.
 CAMPAIGN_PAGE_URL: https://contentrewards.com/c/campaigns/60e6cbf1-73fb-4c96-b7f8-3b94d5806a31
@@ -25,9 +25,10 @@ SCANNER_STRICT_PROFILE: PRE_RENDER_FRAME_AUDIT | REJECT_BLUR_OR_OVERZOOM | ENFOR
 REQUIRED_HASHTAGS: NONE
 REQUIRED_MENTIONS: NONE
 EXTRACTED_CAMPAIGN_RULES:
-- BloxClips pays creators $1.00 per 1,000 views. Platforms: YouTube, Instagram, TikTok. $12,396.55 of $17,500.00 budget left. Status: Accepting clips.
+- BloxClips pays creators $1.00 per 1,000 views. Platforms: YouTube, Instagram, TikTok. $12,199.36 of $17,500.00 budget left. Status: Accepting clips.
 - Creator requirements
 - Join to unlock 4 requirements and 1 file
 - TrollHeim: Gnomes Clipping
+- Skin.Club CS2 Clipping
 
 --- PASTE_OWNER_FILES_AND_RULES_BELOW ---
